@@ -1,18 +1,24 @@
 //! Preview layout, playback controls and editor interaction surfaces.
-use super::Preview;
-use crate::{
-    app::{actions::HidePreviewOverlay, transport::ScrubSource},
-    ui::{
-        components::time_grid,
-        workspace::operation_hints::{Hint, OperationHintExt as _},
-    },
-};
 use ::ui::{
     ActiveTheme as _, StyledExt as _, menu::context_menu::ContextMenuExt as _, slider::Slider,
 };
 use gpui::{
-    Context, Hsla, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Render, SharedString,
-    Window, div, prelude::*, px, relative, wgpu_surface,
+    Context, Hsla, Modifiers, MouseButton, MouseDownEvent, Render, SharedString, Window, div,
+    prelude::*, px, relative, wgpu_surface,
+};
+use zerium_core::time::Time;
+
+use crate::ui::components::MouseReleaseExt as _;
+use crate::{
+    app::{
+        actions::HidePreviewOverlay,
+        transport::{PlaybackSession, ScrubSource, TransportMode},
+    },
+    engine::processing::audio::PlaybackRate,
+    ui::{
+        components::operation_hints::{Hint, OperationHintExt as _},
+        panels::{preview::Preview, timeline::time_grid},
+    },
 };
 
 impl Preview {
@@ -32,25 +38,18 @@ impl Preview {
         let ratio = self.seekbar_progress(cx);
         let current_label = format!(
             "{}  {}f",
-            time_grid::format_timestamp(frame_rate.frame_to_seconds(current)),
+            time_grid::format_timestamp(Time::from_frame(current, frame_rate)),
             current.get()
         );
         let total_label = format!(
             "{}  {}f",
-            time_grid::format_timestamp(frame_rate.frame_to_seconds(end)),
+            time_grid::format_timestamp(Time::from_frame(end, frame_rate)),
             end.get()
         );
         let begin_scrub = cx.listener(|this, event: &MouseDownEvent, _, cx| {
             if event.button == MouseButton::Left {
                 this.transport.update(cx, |transport, cx| {
                     transport.begin_scrub(ScrubSource::Preview, cx)
-                });
-            }
-        });
-        let end_scrub = cx.listener(|this, event: &MouseUpEvent, _, cx| {
-            if event.button == MouseButton::Left {
-                this.transport.update(cx, |transport, cx| {
-                    transport.end_scrub(ScrubSource::Preview, cx)
                 });
             }
         });
@@ -89,7 +88,11 @@ impl Preview {
                             .id("preview-seekbar")
                             .w_full()
                             .capture_any_mouse_down(begin_scrub)
-                            .capture_any_mouse_up(end_scrub)
+                            .on_left_release(cx, |this, cx| {
+                                this.transport.update(cx, |transport, cx| {
+                                    transport.end_scrub(ScrubSource::Preview, cx)
+                                });
+                            })
                             .child(
                                 div()
                                     .relative()
@@ -126,12 +129,15 @@ impl Preview {
 
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.transport.read(cx).is_fast_forwarding()
+        if let TransportMode::Playing(PlaybackSession {
+            rate: PlaybackRate::DOUBLE,
+            ..
+        }) = self.transport.read(cx).mode()
             && !Self::playback_shortcuts_enabled(window, cx)
         {
             self.set_fast_forward(false, window, cx);
         }
-        if self.transport.read(cx).is_playing() {
+        if let TransportMode::Playing(_) = self.transport.read(cx).mode() {
             let transport = self.transport.clone();
             window.on_next_frame(move |_, cx| {
                 transport.update(cx, |transport, cx| transport.advance(cx));
@@ -160,37 +166,23 @@ impl Render for Preview {
             .clone()
             .filter(|surface| !surface.is_device_lost());
         let preview = cx.entity();
-        let (frame, resolution) = {
-            let editor = self.editor.read(cx);
-            (editor.playhead(), editor.resolution())
-        };
+        let resolution = self.editor.read(cx).resolution();
         let aspect_ratio = resolution.aspect_ratio();
-        let levels = if self.transport.read(cx).is_playing() {
+        let levels = if let TransportMode::Playing(_) = self.transport.read(cx).mode() {
             self.transport.read(cx).audio_levels(cx)
         } else {
             let editor = self.editor.read(cx);
-            self.audio_level_sampler.levels_at(editor)
+            self.audio_level_sampler
+                .levels_at(editor.audio_snapshot(), editor.playhead())
         };
         let error = self
             .render_runtime
             .read(cx)
             .error()
-            .map(SharedString::from)
+            .map(|error| SharedString::from(error.to_string()))
             .or_else(|| self.error.clone())
             .or_else(|| self.frame_error.clone());
-        let overlay = if self.editor_overlay_hidden || self.color_pick.is_some() {
-            None
-        } else {
-            self.selected_editor_overlay(frame, cx)
-        };
-        if overlay.is_none()
-            || self
-                .editor_drag
-                .as_ref()
-                .is_some_and(|drag| !drag.edit.is_current(self.editor.read(cx)))
-        {
-            self.end_editor_drag(cx);
-        }
+        let overlay = self.editor_overlay(resolution, colors.primary, cx);
 
         div()
             .size_full()
@@ -238,14 +230,7 @@ impl Render for Preview {
                                                 .size_full()
                                                 .defer_resize_until_mouse_up(true),
                                         )
-                                        .when_some(overlay, |this, overlay| {
-                                            this.child(self.editor_overlay(
-                                                overlay,
-                                                resolution,
-                                                colors.primary,
-                                                cx,
-                                            ))
-                                        })
+                                        .children(overlay)
                                         .when(self.color_pick.is_some(), |this| {
                                             this.child(self.color_pick_overlay(cx))
                                         }),
@@ -264,21 +249,29 @@ impl Render for Preview {
                                         .child(error),
                                 )
                             })
-                            .when(self.transport.read(cx).is_fast_forwarding(), |this| {
-                                this.child(
-                                    div()
-                                        .absolute()
-                                        .right_2()
-                                        .bottom_2()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(gpui::black().opacity(0.65))
-                                        .text_color(gpui::white())
-                                        .text_sm()
-                                        .font_semibold()
-                                        .child("x2"),
-                                )
+                            .map(|this| {
+                                if let TransportMode::Playing(PlaybackSession {
+                                    rate: PlaybackRate::DOUBLE,
+                                    ..
+                                }) = self.transport.read(cx).mode()
+                                {
+                                    this.child(
+                                        div()
+                                            .absolute()
+                                            .right_2()
+                                            .bottom_2()
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(gpui::black().opacity(0.65))
+                                            .text_color(gpui::white())
+                                            .text_sm()
+                                            .font_semibold()
+                                            .child("x2"),
+                                    )
+                                } else {
+                                    this
+                                }
                             }),
                     )
                     .child(render_audio_meter(
@@ -289,8 +282,15 @@ impl Render for Preview {
             )
             .child(self.render_controls(cx))
             .operation_hints([
-                Hint::action(HidePreviewOverlay, "hints.hide_preview_overlay"),
-                Hint::gesture("hints.key_l", "hints.fast_forward", Modifiers::default()),
+                Hint::action(
+                    HidePreviewOverlay,
+                    rust_i18n::t!("hints.hide_preview_overlay").to_string(),
+                ),
+                Hint::gesture(
+                    rust_i18n::t!("hints.key_l").to_string(),
+                    rust_i18n::t!("hints.fast_forward").to_string(),
+                    Modifiers::default(),
+                ),
             ])
     }
 }

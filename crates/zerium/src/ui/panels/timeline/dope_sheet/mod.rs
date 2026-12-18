@@ -2,5 +2,5 @@
 mod interaction;
 mod render;
 
-pub(super) use interaction::{StopKeys, StopSelection};
-pub(super) use render::animation_row;
+pub(crate) use interaction::{StopKeys, StopSelection};
+pub(crate) use render::animation_row;

@@ -1,4 +1,17 @@
+use ::ui::{
+    ContextModal as _,
+    slider::{SliderEvent, SliderState},
+};
+use futures::StreamExt as _;
+use gpui::{
+    App, Context, Entity, SharedString, Subscription, Task, WgpuSurfaceHandle, Window, prelude::*,
+};
 use overlays::color_pick;
+use rust_i18n::t;
+use zerium_core::{
+    project::TimelineEditor,
+    time::{Frame, Time},
+};
 
 use self::overlays::editor::PreviewEditorDrag;
 use crate::{
@@ -13,27 +26,18 @@ use crate::{
         audio::metering::AudioLevelSampler,
         visual::{RenderError, RenderScene, RenderSize, SceneEvaluator},
     },
-    ui::workspace::notifications::UiNotifications,
+    ui::{panels::selection::InspectorSelection, workspace::notifications::UiNotifications},
 };
-use ::ui::{
-    ContextModal as _,
-    slider::{SliderEvent, SliderState},
-};
-use futures::StreamExt as _;
-use gpui::{
-    App, Context, Entity, SharedString, Subscription, Task, WgpuSurfaceHandle, Window, prelude::*,
-};
-use rust_i18n::t;
-use zerium_core::timeline::{Frame, TimelineEditor, TimelineTime};
 
 mod image;
 mod overlays;
 mod render;
 
-pub(in crate::ui) use self::overlays::color_pick::color_input;
+pub(crate) use self::overlays::color_pick::color_input;
 
 pub(crate) struct PreviewDependencies {
     pub(crate) editor: Entity<TimelineEditor>,
+    pub(crate) inspector_selection: Entity<InspectorSelection>,
     pub(crate) transport: Entity<TransportController>,
     pub(crate) session: Entity<ProjectSession>,
     pub(crate) notifications: Entity<UiNotifications>,
@@ -49,6 +53,7 @@ struct RenderedFrame {
 
 pub(crate) struct Preview {
     editor: Entity<TimelineEditor>,
+    inspector_selection: Entity<InspectorSelection>,
     transport: Entity<TransportController>,
     session: Entity<ProjectSession>,
     session_id: ProjectSessionId,
@@ -84,6 +89,7 @@ impl Preview {
         color_pick::register(window, cx);
         let PreviewDependencies {
             editor,
+            inspector_selection,
             transport,
             session,
             notifications,
@@ -104,6 +110,7 @@ impl Preview {
             preview.sync_seekbar(window, cx);
             cx.notify();
         });
+        let inspector_subscription = cx.observe(&inspector_selection, |_, _, cx| cx.notify());
         let transport_subscription = cx.observe(&transport, |_, _, cx| cx.notify());
         let activation_subscription = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
@@ -136,17 +143,13 @@ impl Preview {
         let renderer = surface
             .as_ref()
             .ok_or_else(|| {
-                RenderError::backend("Cannot create a WGPUI GPU surface on this platform")
+                RenderError::Backend("Cannot create a WGPUI GPU surface on this platform".into())
             })
             .and_then(|surface| render_runtime.read(cx).create_preview_session(surface));
-        let error: Option<SharedString> = renderer
-            .as_ref()
-            .err()
-            .map(|error| error.to_string().into());
-        if let Some(error) = error.clone() {
+        if let Err(error) = &renderer {
             notifications.update(cx, |notifications, cx| {
                 notifications.push(
-                    t!("preview.initialize_failed", error = error).to_string(),
+                    t!("preview.initialize_failed", error = error.to_string()).to_string(),
                     cx,
                 );
             });
@@ -180,6 +183,7 @@ impl Preview {
 
         Self {
             editor,
+            inspector_selection,
             transport,
             session,
             session_id,
@@ -198,6 +202,7 @@ impl Preview {
             color_pick: None,
             image_task: None,
             _subscriptions: vec![
+                inspector_subscription,
                 editor_subscription,
                 transport_subscription,
                 session_subscription,
@@ -215,7 +220,7 @@ impl Preview {
         }
     }
 
-    pub(in crate::ui) fn set_fast_forward(
+    pub(crate) fn set_fast_forward(
         &mut self,
         enabled: bool,
         window: &mut Window,
@@ -314,7 +319,7 @@ impl Preview {
             Err(error) => {
                 self.surface = Some(surface);
                 self.report_error(
-                    t!("preview.initialize_failed", error = error).to_string(),
+                    t!("preview.initialize_failed", error = error.to_string()).to_string(),
                     cx,
                 );
             }
@@ -323,19 +328,18 @@ impl Preview {
 
     fn prepare_scene(
         &mut self,
-        render_time: TimelineTime,
+        render_time: Time,
         size: RenderSize,
         cx: &mut Context<Self>,
     ) -> Result<(RenderScene, PreviewFrameStatus), RenderError> {
         self.frame_scheduler.begin_frame_demand();
-        let editor = self.editor.clone();
-        let editor = editor.read(cx);
+        let timeline = self.editor.read(cx).preview_snapshot();
         let playback = &mut self.frame_scheduler;
-        let scene = self
-            .scene_evaluator
-            .evaluate(editor, render_time, size, |request| {
-                Ok::<_, RenderError>(playback.request_frame(&request))
-            });
+        let scene =
+            self.scene_evaluator
+                .evaluate(&timeline, render_time, size, |stream, request| {
+                    Ok::<_, RenderError>(playback.request_frame(stream, request))
+                });
         let snapshot = playback.finish_frame_demand();
         // Reconcile workers and status even when image planning fails. Planning
         // publishes no media requests until the complete image graph is valid.
@@ -343,11 +347,7 @@ impl Preview {
         Ok((scene?, snapshot))
     }
 
-    pub(super) fn handle_frame_status(
-        &mut self,
-        playback: &PreviewFrameStatus,
-        cx: &mut Context<Self>,
-    ) {
+    fn handle_frame_status(&mut self, playback: &PreviewFrameStatus, cx: &mut Context<Self>) {
         self.frame_error = playback.error.clone().map(Into::into);
         for message in &playback.notifications {
             self.notifications.update(cx, |notifications, cx| {
@@ -356,7 +356,7 @@ impl Preview {
         }
     }
 
-    pub(super) fn render_latest_frame(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn render_latest_frame(&mut self, cx: &mut Context<Self>) {
         let Some(surface) = self.surface.clone() else {
             return;
         };
@@ -370,11 +370,7 @@ impl Preview {
         let size = RenderSize { width, height };
         let (render_time, revision) = {
             let editor = self.editor.read(cx);
-            let frame_rate = editor.frame_rate();
-            let render_time = editor
-                .playback_time_seconds()
-                .and_then(|seconds| TimelineTime::from_seconds(seconds, frame_rate))
-                .unwrap_or_else(|| TimelineTime::from_frame(editor.playhead()));
+            let render_time = editor.playhead_time();
             (render_time, editor.render_revision())
         };
         // Decoder events keep demand progressing even while this scene is unchanged.
@@ -446,7 +442,7 @@ impl Preview {
         }
     }
 
-    pub(super) fn report_error(&mut self, message: String, cx: &mut Context<Self>) {
+    fn report_error(&mut self, message: String, cx: &mut Context<Self>) {
         let message = SharedString::from(message);
         if self.error.as_ref() == Some(&message) {
             return;

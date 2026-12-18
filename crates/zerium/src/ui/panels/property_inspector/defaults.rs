@@ -1,17 +1,14 @@
 //! Inspector commands capture values; the app owns preference persistence.
-use std::collections::BTreeMap;
-
 use ::ui::menu::PopupMenu;
 use rust_i18n::t;
 
-use super::*;
-use crate::app::{
-    defaults::{self, DefaultsTarget},
-    storage::config::ConfigStore,
+use crate::{
+    app::storage::config::{ConfigStore, defaults::DefaultsTarget},
+    ui::panels::property_inspector::*,
 };
 
 impl PropertyInspector {
-    pub(super) fn defaults_menu(
+    pub(crate) fn defaults_menu(
         &self,
         menu: PopupMenu,
         effect_id: Option<EffectInstanceId>,
@@ -24,23 +21,10 @@ impl PropertyInspector {
         let Some(target) = DefaultsTarget::for_item(item, effect_id) else {
             return menu;
         };
-        let time = TimelineTime::from_frame(editor.playhead());
-        let values = editor
-            .property_schemas(item, effect_id)
-            .filter_map(|schema| {
-                let address = PropertyAddress {
-                    item_id: item.id,
-                    effect_id,
-                    property_id: schema.id().to_owned(),
-                    element_id: None,
-                    scalar_index: None,
-                };
-                let value = editor.evaluated_property_value(&address, time)?;
-                schema
-                    .accepts_value(&value)
-                    .then(|| (schema.id().to_owned(), value))
-            })
-            .collect::<BTreeMap<_, _>>();
+        let time = Time::from_frame(editor.playhead(), editor.frame_rate());
+        let Some(values) = editor.sample_properties(item, effect_id, time) else {
+            return menu;
+        };
         let context = editor.edit_context();
         let inspector = cx.entity();
         menu.menu_handler_with_icon(
@@ -52,7 +36,7 @@ impl PropertyInspector {
                         return;
                     }
                     let result = ConfigStore::update(cx, |config| {
-                        config.creation_defaults.store(&target, values.clone());
+                        config.creation_defaults.store(&target, &values)
                     });
                     this.notifications
                         .update(cx, |notifications, cx| match result {
@@ -68,61 +52,4 @@ impl PropertyInspector {
             },
         )
     }
-
-    pub(super) fn property_reset_menu(
-        &self,
-        menu: PopupMenu,
-        address: PropertyAddress,
-        cx: &Context<Self>,
-    ) -> PopupMenu {
-        let editor = self.editor.read(cx);
-        if editor.item(address.item_id).is_none() {
-            return menu;
-        }
-        if editor.property_schema(&address).is_none() {
-            return menu;
-        }
-        let disabled = self
-            .store
-            .tree
-            .roots
-            .iter()
-            .any(|control| property_is_driven(control, &address));
-        let context = editor.edit_context();
-        let inspector = cx.entity();
-        menu.menu_handler_with_icon_and_disabled(
-            t!("inspector.use_default").to_string(),
-            IconName::Undo,
-            disabled,
-            move |_, cx| {
-                inspector.update(cx, |this, cx| {
-                    if context.is_current(this.editor.read(cx)) {
-                        this.reset_property(address.clone(), cx);
-                    }
-                })
-            },
-        )
-    }
-
-    pub(super) fn saved_property_default(
-        &self,
-        address: &PropertyAddress,
-        cx: &App,
-    ) -> Option<PropertyValue> {
-        let editor = self.editor.read(cx);
-        let item = editor.item(address.item_id)?;
-        let target = DefaultsTarget::for_item(item, address.effect_id)?;
-        defaults::property(cx, &target, editor.property_schema(address)?)
-    }
-}
-
-fn property_is_driven(control: &control::Control, address: &PropertyAddress) -> bool {
-    control.common().is_some_and(|common| {
-        common.target.item_id == address.item_id
-            && common.target.effect_id == address.effect_id
-            && common.target.property_id == address.property_id
-            && (common.is_bound() || common.animation_enabled)
-    }) || control
-        .children()
-        .any(|child| property_is_driven(child, address))
 }

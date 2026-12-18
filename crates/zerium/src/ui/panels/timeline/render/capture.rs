@@ -1,21 +1,19 @@
-use super::Timeline;
-use crate::ui::panels::timeline::LAYER_HEIGHT;
-use crate::ui::{
-    components::pane::PANE_HEADER_HEIGHT,
-    panels::timeline::{LAYER_HEADER_WIDTH, layer_scroll_base},
-};
 use ::ui::ThemeColor;
 use gpui::{Bounds, ContentMask, Context, canvas, point, prelude::*, px, quad};
-use zerium_core::timeline::LayerId;
+use zerium_core::project::LayerId;
+
+use crate::ui::{
+    components::pane::PANE_HEADER_HEIGHT,
+    panels::timeline::{LAYER_HEADER_WIDTH, LAYER_HEIGHT, layer_scroll_base, render::Timeline},
+};
 
 impl Timeline {
-    pub(super) fn capture_ranges(
+    pub(crate) fn capture_ranges(
         &self,
         colors: ThemeColor,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
         let editor = self.editor.read(cx);
-        let frame_rate = editor.frame_rate();
         let mut ranges = Vec::new();
         for id in editor.selected_item_ids() {
             let Some(item) = editor.item(id) else {
@@ -24,7 +22,7 @@ impl Timeline {
             let Some(source_layer) = editor.item_layer(id) else {
                 continue;
             };
-            for settings in editor.resolved_item(item).render_result_ranges() {
+            for settings in editor.render_result_ranges(item) {
                 let Some((top, bottom)) = settings.layer_bounds(source_layer) else {
                     continue;
                 };
@@ -34,15 +32,11 @@ impl Timeline {
                     .layer_row(LayerId::new(bottom.get().saturating_add(1)));
                 let range = Bounds::from_corners(
                     point(
-                        px(self
-                            .viewport
-                            .x_at_seconds(frame_rate.frame_to_seconds(item.start()))),
+                        px(self.viewport.x_at_frame(item.start())),
                         px(top_row as f32 * LAYER_HEIGHT),
                     ),
                     point(
-                        px(self.viewport.x_at_seconds(
-                            frame_rate.frame_to_seconds(item.end_exclusive(frame_rate)),
-                        )),
+                        px(self.viewport.x_at_frame(item.end_exclusive())),
                         px(end_row as f32 * LAYER_HEIGHT),
                     ),
                 );

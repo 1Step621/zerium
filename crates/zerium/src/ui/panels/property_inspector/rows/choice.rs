@@ -1,20 +1,22 @@
-use crate::ui::panels::property_inspector::{
-    PropertyInspector, control::ControlMeta, render::binding::control_binding_button,
-};
-use ::ui::{
-    Sizable as _,
-    button::Button,
-    menu::{PopupMenuItem, popup_menu::PopupMenuExt as _},
-    switch::Switch,
-};
+use ::ui::{Sizable as _, switch::Switch};
 use gpui::{Entity, SharedString, div, prelude::*};
-
-use zerium_core::{property::PropertyValue, timeline::PropertyAddress};
-
-use super::{PropertyRow, RenderCtx};
 use rust_i18n::t;
+use zerium_core::{
+    project::ScalarAddress,
+    property::{EnumPropertyType, ScalarValue},
+};
 
-pub(in crate::ui::panels::property_inspector) fn toggle_row(
+use crate::ui::{
+    panels::property_input::enum_input,
+    panels::property_inspector::{
+        PropertyInspector,
+        control::ControlMeta,
+        render::binding::control_binding_button,
+        rows::{PropertyRow, RenderCtx},
+    },
+};
+
+pub(super) fn toggle_row(
     common: &ControlMeta,
     value: bool,
     label: Option<gpui::AnyElement>,
@@ -36,7 +38,7 @@ pub(in crate::ui::panels::property_inspector) fn toggle_row(
 }
 
 fn bool_switch(
-    target: &PropertyAddress,
+    target: &ScalarAddress,
     value: bool,
     inspector: &Entity<PropertyInspector>,
 ) -> Switch {
@@ -53,7 +55,7 @@ fn bool_switch(
         })
         .on_click(move |checked, _, cx| {
             inspector.update(cx, |inspector, cx| {
-                let changed = inspector.set_scalar(&target, PropertyValue::Bool(*checked), cx);
+                let changed = inspector.set_scalar(&target, ScalarValue::Bool(*checked), cx);
                 if changed {
                     cx.notify();
                 }
@@ -61,10 +63,10 @@ fn bool_switch(
         })
 }
 
-pub(in crate::ui::panels::property_inspector) fn dropdown_row(
+pub(super) fn dropdown_row(
     common: &ControlMeta,
     current: u32,
-    options: &[(String, u32)],
+    variants: &EnumPropertyType,
     label: Option<gpui::AnyElement>,
     ctx: &RenderCtx,
 ) -> PropertyRow {
@@ -78,50 +80,21 @@ pub(in crate::ui::panels::property_inspector) fn dropdown_row(
             .items_center()
             .gap_1()
             .when(!bound, |row| {
-                row.child(choice_dropdown(
-                    &common.target,
+                let inspector = ctx.inspector.clone();
+                let target = common.target.clone();
+                row.child(enum_input(
+                    SharedString::from(format!("{target:?}")),
                     current,
-                    options,
-                    &ctx.inspector,
+                    variants,
+                    move |value, cx| {
+                        inspector.update(cx, |inspector, cx| {
+                            if inspector.set_scalar(&target, ScalarValue::Enum(value), cx) {
+                                cx.notify();
+                            }
+                        });
+                    },
                 ))
             })
             .when_some(binding_button, |row, button| row.child(button)),
     )
-}
-
-fn choice_dropdown(
-    target: &PropertyAddress,
-    current: u32,
-    options: &[(String, u32)],
-    inspector: &Entity<PropertyInspector>,
-) -> impl IntoElement {
-    let selected_label = options
-        .iter()
-        .find(|(_, value)| *value == current)
-        .map(|(label, _)| label.clone())
-        .unwrap_or_default();
-    let options = options.to_vec();
-    let inspector = inspector.clone();
-    let target = target.clone();
-    Button::new(SharedString::from(format!("{target:?}")))
-        .small()
-        .outline()
-        .w_full()
-        .label(selected_label)
-        .dropdown_caret(true)
-        .popup_menu(move |menu, _, _| {
-            options.iter().fold(menu, |menu, (label, value)| {
-                let inspector = inspector.clone();
-                let target = target.clone();
-                let value = *value;
-                menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
-                    inspector.update(cx, |inspector, cx| {
-                        let changed = inspector.set_scalar(&target, PropertyValue::Enum(value), cx);
-                        if changed {
-                            cx.notify();
-                        }
-                    });
-                }))
-            })
-        })
 }

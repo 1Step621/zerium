@@ -1,13 +1,8 @@
-//! Zerium domain models and editing operations, independent of application adapters.
-
-#![deny(unreachable_pub)]
-
-pub mod animation;
+//! Zerium domains and shared property, localization, and time representations.
+#![deny(private_bounds, private_interfaces, unreachable_pub)]
 pub mod localized_text;
 pub mod media;
-pub mod persistence;
 pub mod plugin;
+pub mod project;
 pub mod property;
-pub mod timeline;
-
-pub mod script;
+pub mod time;

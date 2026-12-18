@@ -1,4 +1,3 @@
-use image::{ExtendedColorType, ImageEncoder as _, codecs::png::PngEncoder};
 use std::{
     sync::{
         Arc,
@@ -6,24 +5,29 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use zerium_core::timeline::{
+
+use image::{ExtendedColorType, ImageEncoder as _, codecs::png::PngEncoder};
+use zerium_core::project::{
     ExportBitDepth, ExportColorSettings, ExportColorSpace, ExportContainer, VideoCodec,
 };
 
-use super::{
-    EncodingError, EncodingSettings, VideoDimensions, VideoEncoderFrame, VideoEncoderInput,
-    VideoPixelFormat,
+use crate::engine::{
+    output::{
+        EncodingError, EncodingSettings, VideoDimensions, VideoEncoderFrame, VideoEncoderInput,
+        VideoPixelFormat,
+    },
+    processing::visual::{RenderScene, RenderSession, RenderSize},
 };
-use crate::engine::processing::visual::{RenderScene, RenderSession, RenderSize};
 
 mod backend;
 mod color;
+
+pub(crate) use backend::MediaWriter;
 
 use self::{
     backend::Backend,
     color::{ColorConversion, plane_formats},
 };
-pub(crate) use backend::MediaWriter;
 
 const WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -33,7 +37,7 @@ pub(crate) fn render_png(
     scene: &RenderScene,
 ) -> Result<Vec<u8>, EncodingError> {
     if renderer.gpu().is_lost() {
-        return Err(EncodingError::backend("GPU device was lost"));
+        return Err(EncodingError::DeviceLost);
     }
     let device = &renderer.gpu().device;
     validate_size(device, scene.size)?;
@@ -55,7 +59,7 @@ pub(crate) fn render_png(
             .as_ref()
             .map(|surface| surface.submit_guard());
         if renderer.gpu().is_lost() {
-            return Err(EncodingError::backend("GPU device was lost"));
+            return Err(EncodingError::DeviceLost);
         }
         readback.submit(0, renderer, &conversion, scene)?;
     }
@@ -70,7 +74,7 @@ pub(crate) fn render_png(
         )?
         .expect("submitted image readback");
     let image = image::RgbaImage::from_raw(scene.size.width, scene.size.height, frame.data)
-        .ok_or(EncodingError::Invalid("Invalid image buffer dimensions"))?;
+        .ok_or(EncodingError::InvalidImageBuffer)?;
     let mut png = Vec::new();
     PngEncoder::new(&mut png)
         .write_image(
@@ -79,7 +83,7 @@ pub(crate) fn render_png(
             image.height(),
             ExtendedColorType::Rgba8,
         )
-        .map_err(EncodingError::backend)?;
+        .map_err(|error| EncodingError::Backend(error.to_string()))?;
     Ok(png)
 }
 
@@ -92,9 +96,7 @@ fn validate_size(device: &wgpu::Device, size: RenderSize) -> Result<(), Encoding
     if size.width > device.limits().max_texture_dimension_2d
         || size.height > device.limits().max_texture_dimension_2d
     {
-        return Err(EncodingError::Invalid(
-            "Export dimensions exceed the renderer's GPU limits",
-        ));
+        return Err(EncodingError::GpuDimensionLimit);
     }
     Ok(())
 }
@@ -132,9 +134,7 @@ impl VideoOutput {
         if format != VideoPixelFormat::Rgba
             && (!dimensions.width.is_multiple_of(2) || !dimensions.height.is_multiple_of(2))
         {
-            return Err(EncodingError::Invalid(
-                "YUV420 output requires even dimensions",
-            ));
+            return Err(EncodingError::UnevenDimensions);
         }
         let size = RenderSize {
             width: dimensions.width,
@@ -212,10 +212,10 @@ impl VideoOutput {
     ) -> Result<(), EncodingError> {
         self.cancellation(cancelled).check()?;
         if self.is_full() {
-            return Err(EncodingError::Invalid("Export frame pipeline is full"));
+            return Err(EncodingError::PipelineFull);
         }
         if scene.size != self.size {
-            return Err(EncodingError::Invalid("Export dimensions changed"));
+            return Err(EncodingError::DimensionsChanged);
         }
         let _submission_guard = self
             .renderer
@@ -224,7 +224,7 @@ impl VideoOutput {
             .as_ref()
             .map(|surface| surface.submit_guard());
         if self.renderer.gpu().is_lost() {
-            return Err(EncodingError::backend("GPU device was lost"));
+            return Err(EncodingError::DeviceLost);
         }
         match &mut self.backend {
             Backend::Readback(readback) => {
@@ -307,7 +307,7 @@ fn wait_for_submission(
         }) {
             Ok(_) => return Ok(()),
             Err(wgpu::PollError::Timeout) if Instant::now() < deadline => {}
-            Err(error) => return Err(EncodingError::backend(error)),
+            Err(error) => return Err(EncodingError::Backend(error.to_string())),
         }
     }
 }
@@ -324,9 +324,7 @@ impl Cancellation<'_> {
             return Err(EncodingError::Cancelled);
         }
         if self.failed.load(Ordering::Acquire) {
-            return Err(EncodingError::Invalid(
-                "Video encoder terminated before export finished",
-            ));
+            return Err(EncodingError::EncoderStopped);
         }
         Ok(())
     }

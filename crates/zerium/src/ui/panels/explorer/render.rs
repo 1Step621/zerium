@@ -1,4 +1,6 @@
 //! File rows, drag payload preparation, and drag preview rendering.
+use std::rc::Rc;
+
 use ::ui::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, ThemeColor,
     button::{Button, ButtonVariants as _},
@@ -9,10 +11,11 @@ use gpui::{
     prelude::*, px,
 };
 use rust_i18n::t;
-use std::rc::Rc;
 
-use super::{Explorer, directory::ExplorerEntry};
-use crate::ui::components::input::file::import::FileImport;
+use crate::{
+    app::project::import::FileImport,
+    ui::panels::explorer::{Explorer, directory::ExplorerEntry},
+};
 
 #[derive(Clone)]
 pub(crate) struct ExplorerFileDrag {

@@ -1,16 +1,18 @@
 //! Shader tools shared by the application and plugin CLI, without GPU or UI dependencies.
+#![deny(private_bounds, private_interfaces, unreachable_pub)]
+mod error;
+pub use error::ShaderError;
 
-#![deny(unreachable_pub)]
-
-use self::compile::source::{read_manifest, require_shader_modules};
-use generate::contract::shader_contracts;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use thiserror::Error;
+
+use generate::contract::shader_contracts;
 use wesl::resolver::FileResolver;
-use zerium_core::plugin::{PluginError, PluginRegistry};
+use zerium_core::plugin::PluginRegistry;
+
+use self::compile::source::{read_manifest, require_shader_modules};
 
 mod compile;
 mod generate;
@@ -21,12 +23,8 @@ pub use compile::source::{
 };
 pub use generate::{IMAGE_SAMPLER_BINDING, ImageBinding};
 pub use validate::{
-    WgslModule,
-    descriptor::{
-        ComputeShaderDescriptor, EffectShaderDescriptor, EffectShaderId, ItemShaderDescriptor,
-        ItemShaderId, ValidatedEffectShader, ValidatedPluginShaders,
-    },
-    validate_plugins,
+    EffectShader, EffectShaderId, ItemShader, ItemShaderId, RasterShader, ValidatedPluginShaders,
+    WgslModule, validate_plugins,
 };
 pub use wesl::syntax::ModulePath;
 pub use zerium_core::plugin::MAX_TEXTURE_INPUTS;
@@ -53,25 +51,10 @@ fn plugin_directory(path: Option<&Path>) -> Result<PathBuf, ShaderError> {
     let root = path
         .map(Path::to_owned)
         .map_or_else(std::env::current_dir, Ok)
-        .map_err(|error| ShaderError::operation(error.to_string()))?;
-    root.canonicalize()
-        .map_err(|error| ShaderError::io("access plugin directory", &root, error))
-}
-
-#[derive(Debug, Error)]
-pub enum ShaderError {
-    #[error("{0}")]
-    Operation(String),
-    #[error(transparent)]
-    Plugin(#[from] PluginError),
-}
-
-impl ShaderError {
-    pub(crate) fn operation(message: impl Into<String>) -> Self {
-        Self::Operation(message.into())
-    }
-
-    pub(crate) fn io(action: &str, path: &Path, error: std::io::Error) -> Self {
-        Self::operation(format!("cannot {action} '{}': {error}", path.display()))
-    }
+        .map_err(ShaderError::WorkingDirectory)?;
+    root.canonicalize().map_err(|error| ShaderError::Io {
+        action: "access plugin directory",
+        path: root.clone(),
+        source: error,
+    })
 }

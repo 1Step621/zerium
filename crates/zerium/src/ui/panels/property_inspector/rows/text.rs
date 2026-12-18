@@ -1,21 +1,42 @@
-use crate::ui::panels::property_inspector::{
-    control::ControlMeta, render::binding::control_binding_button,
-};
-use ::ui::{
-    Sizable as _,
-    input::{Input, InputState},
-};
-use gpui::{Entity, div, prelude::*, px};
+use gpui::{SharedString, div, prelude::*};
+use zerium_core::property::{ScalarValue, TextEditor};
 
-use super::{PropertyRow, RenderCtx};
+use crate::ui::{
+    panels::property_input::string_input,
+    panels::property_inspector::{
+        control::ControlMeta,
+        render::binding::control_binding_button,
+        rows::{PropertyRow, RenderCtx},
+    },
+};
 
-pub(in crate::ui::panels::property_inspector) fn text_row(
+pub(super) fn text_row(
     common: &ControlMeta,
-    multiline: bool,
-    input: &Entity<InputState>,
+    value: &str,
+    editor: TextEditor,
     label: Option<gpui::AnyElement>,
     ctx: &RenderCtx,
 ) -> PropertyRow {
+    let target = common.target.clone();
+    let key = SharedString::from(format!("input-{}-{:?}", ctx.input_generation, common.id()));
+    let inspector = ctx.inspector.clone();
+    let font_target = target.clone();
+    let input = string_input(
+        key,
+        &ctx.inspector,
+        value,
+        editor,
+        move |this, input, event, window, cx| {
+            this.apply_string_text(&target, input, event, window, cx)
+        },
+        move |font, cx| {
+            inspector.update(cx, |inspector, cx| {
+                if inspector.set_scalar(&font_target, ScalarValue::String(font), cx) {
+                    cx.notify();
+                }
+            });
+        },
+    );
     let is_bound = common.is_bound();
     let binding_button = control_binding_button(common, ctx);
     PropertyRow::new(
@@ -25,14 +46,7 @@ pub(in crate::ui::panels::property_inspector) fn text_row(
             .flex()
             .items_center()
             .gap_1()
-            .when(!is_bound, |this| this.child(text_editor(input, multiline)))
+            .when(!is_bound, |this| this.child(input))
             .when_some(binding_button, |this, button| this.child(button)),
     )
-}
-
-fn text_editor(input: &Entity<InputState>, multiline: bool) -> impl IntoElement {
-    Input::new(input)
-        .small()
-        .w_full()
-        .when(multiline, |input| input.h(px(72.)))
 }

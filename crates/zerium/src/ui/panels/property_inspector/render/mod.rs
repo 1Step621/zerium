@@ -1,21 +1,30 @@
-pub(super) mod animation;
-pub(super) mod binding;
-use super::{
-    control::{Control, EffectControl},
-    rows::{RenderCtx, elements_section, group_box, property_grid, scalar_full_row},
-    *,
+use gpui::ElementId;
+
+use crate::ui::components::MouseReleaseExt as _;
+use crate::ui::{
+    components::input::choice::choice_menu,
+    panels::property_inspector::effects::effect_search_picker,
 };
-use crate::ui::components::pane::{settings_section, settings_section_header};
+pub(crate) mod animation;
+pub(crate) mod binding;
 use rust_i18n::t;
-use zerium_core::timeline::BlendMode;
+use zerium_core::project::BlendMode;
+
+use crate::ui::{
+    components::pane::{settings_section, settings_section_header},
+    panels::property_inspector::{
+        control::{ControlResolution, PropertyControl},
+        rows::{RenderCtx, property_rows},
+        *,
+    },
+};
 
 impl Render for PropertyInspector {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let item = self
             .inspector_item_id(cx)
-            .and_then(|id| self.editor.read(cx).item(id))
-            .cloned();
+            .and_then(|id| self.editor.read(cx).item(id));
 
         div()
             .relative()
@@ -24,24 +33,11 @@ impl Render for PropertyInspector {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
-                this.finish_animation_value_edit();
-            }))
-            .on_mouse_down_out(cx.listener(|this, _, _, _| {
-                this.finish_animation_value_edit();
-            }))
-            .on_drag_move(cx.listener(Self::handle_number_drag))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.finish_number_drag(cx)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.finish_number_drag(cx)),
-            )
+            .on_drag_move(cx.listener(Self::move_number_drag))
+            .on_left_release(cx, Self::finish_number_drag)
             .bg(colors.background)
             .text_color(colors.foreground)
-            .when_some(item, |this, item| this.child(self.item_element(&item, cx)))
+            .when_some(item, |this, item| this.child(self.item_element(item, cx)))
             .when_some(self.effect_picker.clone(), |this, picker| {
                 this.child(
                     div()
@@ -64,40 +60,33 @@ impl Render for PropertyInspector {
 }
 
 impl PropertyInspector {
-    fn render_context<'a>(&'a self, item: &TimelineItem, cx: &mut Context<Self>) -> RenderCtx<'a> {
+    fn render_context<'a>(&'a self, item: &TimelineItem, cx: &Context<Self>) -> RenderCtx<'a> {
         RenderCtx {
             colors: cx.theme().colors,
             editor: &self.editor,
+            inspector_selection: &self.inspector_selection,
             animation_address: self
                 .animation_selection
                 .read(cx)
                 .address()
-                .filter(|address| address.item_id == item.id)
+                .filter(|address| address.item_id() == item.id())
                 .cloned(),
             inspector: cx.entity(),
-            store: &self.store,
-            font_names: &self.font_names,
-            selecting_file: self.file_input.read(cx).is_selecting(),
-            file_input: self.file_input.clone(),
-            scene_overrides: item
-                .scene_id()
-                .map(|_| {
-                    item.properties
-                        .iter()
-                        .map(|(id, _)| id.to_owned())
-                        .collect()
-                })
-                .unwrap_or_default(),
-            item_id: item.id,
+            edit_context: self.editor.read(cx).edit_context(),
+            input_generation: self.input_generation,
+            property_layout_revision: self.editor.read(cx).property_layout_revision(),
+            selecting_file: self.file_selection.read(cx).is_selecting(),
+            file_selection: self.file_selection.clone(),
+            item_id: item.id(),
         }
     }
 
-    fn item_element(&self, item: &TimelineItem, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn item_element(&self, item: &TimelineItem, cx: &Context<Self>) -> gpui::AnyElement {
         let selector = self.target_selector(cx);
         let render = self.render_context(item, cx);
         let collapsed = self
             .collapsed_sections
-            .contains(&PropertySection::Item(item.id));
+            .contains(&PropertySection::Item(item.id()));
         let defaults_inspector = render.inspector.clone();
         let header = item_header(item, collapsed, &render, selector)
             .id("item-properties-header")
@@ -107,24 +96,22 @@ impl PropertyInspector {
                 })
             });
         let has_visual = self.can_add_effect(cx);
-        let mut controls = Vec::new();
-        let mut effect_controls = Vec::new();
-        for control in &self.store.tree.roots {
-            match control {
-                Control::Effect(effect) => {
-                    let collapsed = self
-                        .collapsed_sections
-                        .contains(&PropertySection::Effect(item.id, effect.id));
-                    effect_controls.push(effect_element(effect, collapsed, &render, cx))
-                }
-                control if !collapsed => {
-                    if let Some(control) = control_element(control.clone(), &render) {
-                        controls.push(control);
-                    }
-                }
-                _ => {}
-            }
-        }
+        let controls = ControlResolution::new(self.editor.read(cx), item);
+        let effect_controls: Vec<_> = item
+            .effects()
+            .iter()
+            .map(|effect| {
+                let collapsed = self
+                    .collapsed_sections
+                    .contains(&PropertySection::Effect(item.id(), effect.id()));
+                let controls = if collapsed {
+                    Vec::new()
+                } else {
+                    controls.property_controls(Some(effect.id()))
+                };
+                effect_element(effect, &controls, collapsed, &render, cx)
+            })
+            .collect();
         let effects = (!effect_controls.is_empty() || has_visual).then(|| {
             div()
                 .id("effect-stack")
@@ -149,20 +136,21 @@ impl PropertyInspector {
                     ))
                 })
         });
+        let item_selection = render.inspector_selection.clone();
         let item_editor = render.editor.clone();
-        let item_controls = property_grid().p_3().gap_y_3().children(
-            controls
-                .into_iter()
-                .flat_map(crate::ui::panels::property_inspector::rows::PropertyRow::into_cells),
-        );
         let item_section = settings_section(render.colors)
             .capture_any_mouse_down(move |event, _, cx| {
                 if event.button == MouseButton::Left {
-                    activate_edit_target(&item_editor, None, cx);
+                    item_selection.update(cx, |selection, cx| {
+                        selection.set_effect(&item_editor, None, cx)
+                    });
                 }
             })
             .child(header)
-            .when(!collapsed, |this| this.child(item_controls));
+            .when(!collapsed, |this| {
+                let controls = controls.property_controls(None);
+                this.child(property_rows(&controls, &render).p_3().gap_y_3())
+            });
         div()
             .id("property-inspector-scroll")
             .track_scroll(&self.scroll_handle)
@@ -178,125 +166,6 @@ impl PropertyInspector {
             .when_some(effects, |this, effects| this.child(effects))
             .into_any_element()
     }
-
-    pub(crate) fn can_add_effect(&self, cx: &App) -> bool {
-        let editor = self.editor.read(cx);
-        self.inspector_item_id(cx)
-            .and_then(|id| editor.item(id))
-            .is_some_and(|item| {
-                item.scene_id().is_some()
-                    || item
-                        .schema()
-                        .is_some_and(|schema| schema.render().is_some())
-            })
-    }
-
-    pub(crate) fn open_effect_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(picker) = self.effect_picker.clone() {
-            picker.focus_handle(cx).focus(window, cx);
-            return;
-        }
-        if !self.can_add_effect(cx) {
-            return;
-        }
-        let picker = effect_search_picker(&self.editor, cx.entity(), window, cx);
-        cx.subscribe(&picker, |this, _, _: &DismissEvent, cx| {
-            this.effect_picker = None;
-            cx.notify();
-        })
-        .detach();
-        picker.focus_handle(cx).focus(window, cx);
-        self.effect_picker = Some(picker);
-        cx.notify();
-    }
-}
-
-fn effect_search_picker(
-    editor: &Entity<TimelineEditor>,
-    inspector: Entity<PropertyInspector>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<SearchPicker<EffectPickerTarget>> {
-    let entries = editor
-        .read(cx)
-        .plugin_registry()
-        .effects()
-        .map(|(plugin_id, effect)| {
-            SearchPickerEntry::from_plugin_schema(
-                plugin_id,
-                effect,
-                (plugin_id.to_owned(), effect.id().to_owned()),
-            )
-        })
-        .collect();
-    cx.new(|cx| {
-        SearchPicker::new(
-            entries,
-            t!("inspector.search_effects").to_string(),
-            move |target, _, cx| add_effect(&inspector, target, cx),
-            window,
-            cx,
-        )
-    })
-}
-
-fn add_effect(inspector: &Entity<PropertyInspector>, target: EffectPickerTarget, cx: &mut App) {
-    let (plugin_id, effect_id) = target;
-    inspector.update(cx, |inspector, cx| {
-        let Some(item_id) = inspector.inspector_item_id(cx) else {
-            return;
-        };
-        let result = inspector.editor.update(cx, |editor, cx| {
-            let target = crate::app::defaults::DefaultsTarget::Effect {
-                plugin_id: plugin_id.clone(),
-                effect_id: effect_id.clone(),
-            };
-            let properties = editor
-                .plugin_registry()
-                .effect(&plugin_id, &effect_id)
-                .map(|schema| crate::app::defaults::properties(cx, &target, schema.properties()))
-                .unwrap_or_default();
-            let result = editor.add_item_effect(item_id, &plugin_id, &effect_id, properties);
-            if let Ok(instance_id) = result.as_ref() {
-                editor.set_active_edit_effect(Some(*instance_id));
-                cx.notify();
-            }
-            result
-        });
-        if let Err(error) = result {
-            inspector.notifications.update(cx, |notifications, cx| {
-                notifications.push(
-                    t!("inspector.add_effect_failed", error = error).to_string(),
-                    cx,
-                );
-            });
-        }
-    });
-}
-
-fn control_element(
-    control: Control,
-    render: &RenderCtx,
-) -> Option<crate::ui::panels::property_inspector::rows::PropertyRow> {
-    let address = match &control {
-        Control::Tuple(tuple) => tuple.target.clone(),
-        Control::Array(array) => array.target.clone(),
-        Control::Effect(_) => return None,
-        leaf => leaf.common()?.target.clone(),
-    };
-    let row = match control {
-        Control::Tuple(tuple) => Some(group_box(
-            ControlId::Group(tuple.target),
-            tuple.label,
-            &tuple.children,
-            tuple.aspect_ratio_lock.as_ref(),
-            render,
-        )),
-        Control::Array(array) => Some(elements_section(&array, render, render.colors.border)),
-        Control::Effect(_) => None,
-        leaf => scalar_full_row(&leaf, render),
-    }?;
-    Some(row.with_reset_menu(address, render))
 }
 
 fn item_header(
@@ -307,9 +176,9 @@ fn item_header(
 ) -> Div {
     let editor = render.editor.clone();
     let blend_editor = render.editor.clone();
-    let item_id = item.id;
-    let blend_mode = item.blend_mode;
-    let item_hidden = item.hidden;
+    let item_id = item.id();
+    let blend_mode = item.blend_mode();
+    let item_hidden = item.is_hidden();
     settings_section_header(render.colors)
         .flex()
         .items_center()
@@ -329,29 +198,20 @@ fn item_header(
                 .overflow_hidden()
                 .child(selector),
         )
-        .child(
+        .child(choice_menu(
             Button::new("selected-item-blend-mode")
-                .small()
-                .compact()
                 .ghost()
-                .dropdown_caret(true)
                 .label(t!(format!("blend_mode.{}", blend_mode.id())).to_string())
-                .tooltip(t!("inspector.blend_mode").to_string())
-                .popup_menu(move |menu, _, _| {
-                    BlendMode::ALL.into_iter().fold(menu, |menu, mode| {
-                        let editor = blend_editor.clone();
-                        menu.item(
-                            PopupMenuItem::new(t!(format!("blend_mode.{}", mode.id())).to_string())
-                                .checked(blend_mode == mode)
-                                .on_click(move |_, _, cx| {
-                                    editor.update_if_changed(cx, |editor| {
-                                        editor.set_item_blend_mode(item_id, mode)
-                                    });
-                                }),
-                        )
-                    })
-                }),
-        )
+                .tooltip(t!("inspector.blend_mode").to_string()),
+            Some(blend_mode),
+            BlendMode::ALL
+                .into_iter()
+                .map(|mode| (mode, t!(format!("blend_mode.{}", mode.id())).to_string())),
+            move |mode, _, cx| {
+                blend_editor
+                    .update_if_changed(cx, |editor| editor.set_item_blend_mode(item_id, *mode));
+            },
+        ))
         .child(
             Button::new("toggle-selected-item-visibility")
                 .small()
@@ -373,26 +233,19 @@ fn item_header(
         )
 }
 
-fn activate_edit_target(
-    editor: &Entity<TimelineEditor>,
-    effect_id: Option<EffectInstanceId>,
-    cx: &mut App,
-) {
-    editor.update_if_changed(cx, |editor| editor.set_active_edit_effect(effect_id));
-}
-
 fn effect_header(
-    effect: &EffectControl,
+    effect: &zerium_core::project::EffectInstance,
     collapsed: bool,
     can_move_up: bool,
     can_move_down: bool,
     focused: bool,
     render: &RenderCtx<'_>,
 ) -> Div {
-    let effect_id = effect.id;
+    let effect_id = effect.id();
     let item_id = render.item_id;
-    let hidden = effect.hidden;
-    let label = effect.label.clone();
+    let hidden = effect.is_hidden();
+    let label = effect.schema().label().to_owned();
+    let title_selection = render.inspector_selection.clone();
     let title_editor = render.editor.clone();
     let visibility_editor = render.editor.clone();
     let move_up_editor = render.editor.clone();
@@ -426,7 +279,9 @@ fn effect_header(
                 })
                 .cursor_pointer()
                 .on_click(move |_, _, cx| {
-                    activate_edit_target(&title_editor, Some(effect_id), cx);
+                    title_selection.update(cx, |selection, cx| {
+                        selection.set_effect(&title_editor, Some((item_id, effect_id)), cx)
+                    });
                 })
                 .child(section_toggle(
                     PropertySection::Effect(item_id, effect_id),
@@ -460,10 +315,8 @@ fn effect_header(
                         t!("inspector.disable_effect")
                     })
                     .on_click(move |_, _, cx| {
-                        visibility_editor.update(cx, |editor, cx| {
-                            if editor.toggle_effect_visibility(item_id, effect_id) {
-                                cx.notify();
-                            }
+                        visibility_editor.update_if_changed(cx, |editor| {
+                            editor.toggle_effect_visibility(item_id, effect_id)
                         });
                     }),
                 )
@@ -479,10 +332,8 @@ fn effect_header(
                     .tooltip(t!("common.move_up").to_string())
                     .disabled(!can_move_up)
                     .on_click(move |_, _, cx| {
-                        move_up_editor.update(cx, |editor, cx| {
-                            if editor.move_effect(item_id, effect_id, -1) {
-                                cx.notify();
-                            }
+                        move_up_editor.update_if_changed(cx, |editor| {
+                            editor.move_effect(item_id, effect_id, -1)
                         });
                     }),
                 )
@@ -498,10 +349,8 @@ fn effect_header(
                     .tooltip(t!("common.move_down").to_string())
                     .disabled(!can_move_down)
                     .on_click(move |_, _, cx| {
-                        move_down_editor.update(cx, |editor, cx| {
-                            if editor.move_effect(item_id, effect_id, 1) {
-                                cx.notify();
-                            }
+                        move_down_editor.update_if_changed(cx, |editor| {
+                            editor.move_effect(item_id, effect_id, 1)
                         });
                     }),
                 )
@@ -540,13 +389,20 @@ fn add_effect_picker(
 }
 
 fn effect_element(
-    effect: &EffectControl,
+    effect: &zerium_core::project::EffectInstance,
+    controls: &[PropertyControl],
     collapsed: bool,
     render: &RenderCtx<'_>,
     cx: &Context<PropertyInspector>,
 ) -> gpui::AnyElement {
-    let effect_id = effect.id;
-    let focused = render.editor.read(cx).active_edit_effect() == Some(effect_id);
+    let effect_id = effect.id();
+    let item_id = render.item_id;
+    let focused = render
+        .inspector_selection
+        .read(cx)
+        .effect(render.editor.read(cx))
+        == Some((item_id, effect_id));
+    let effect_selection = render.inspector_selection.clone();
     let effect_editor = render.editor.clone();
     let (can_move_up, can_move_down) = {
         let editor = render.editor.read(cx);
@@ -579,22 +435,13 @@ fn effect_element(
         )))
         .relative()
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            activate_edit_target(&effect_editor, Some(effect_id), cx);
+            effect_selection.update(cx, |selection, cx| {
+                selection.set_effect(&effect_editor, Some((item_id, effect_id)), cx)
+            });
         })
         .child(header)
         .when(!collapsed, |this| {
-            this.child(
-                property_grid().p_3().gap_y_2().children(
-                    effect
-                        .children
-                        .iter()
-                        .cloned()
-                        .filter_map(|control| control_element(control, render))
-                        .flat_map(
-                            crate::ui::panels::property_inspector::rows::PropertyRow::into_cells,
-                        ),
-                ),
-            )
+            this.child(property_rows(controls, render).p_3().gap_y_2())
         })
         .into_any_element()
 }
@@ -605,8 +452,12 @@ fn section_toggle(
     inspector: &Entity<PropertyInspector>,
 ) -> Button {
     let id = match section {
-        PropertySection::Item(item_id) => ("toggle-item-properties", item_id.get()),
-        PropertySection::Effect(_, effect_id) => ("toggle-effect-properties", effect_id.get()),
+        PropertySection::Item(item_id) => {
+            (ElementId::from(item_id.get()), "toggle-item-properties")
+        }
+        PropertySection::Effect(_, effect_id) => {
+            (ElementId::from(effect_id.get()), "toggle-effect-properties")
+        }
     };
     let inspector = inspector.clone();
     Button::new(id)

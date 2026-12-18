@@ -149,7 +149,6 @@ _version: 1
 "inspector.show_item": "Show item"
 "inspector.hide_item": "Hide item"
 "inspector.clear_file": "Clear"
-"inspector.use_default": "Use default"
 "inspector.choose_file": "Choose file"
 "inspector.choose_folder": "Choose folder"
 "inspector.sequence_info": "%{count} images · %{width}×%{height}"
@@ -176,7 +175,6 @@ _version: 1
 "curve.stop_from_next": "From next stop"
 "args.scene_settings": "Scene settings"
 "args.scene_name": "Scene name"
-"args.scene_arguments": "Scene arguments"
 "args.create": "Create argument"
 "args.number": "Number"
 "args.integer": "Integer"
@@ -202,7 +200,6 @@ _version: 1
 "context.group_scene": "Group into scene"
 "rows.bind_tooltip": "Bind to a scene variable"
 "rows.unbind": "Disconnect"
-"rows.aspect_auto": "Aspect ratio locked"
 "rows.unanimate": "Remove animation"
 "rows.animate": "Enable animation"
 "rows.choose_font": "Choose font"
@@ -269,12 +266,9 @@ _version: 1
 "transport.audio_device_failed": "Audio device error: %{error}"
 "transport.audio_worker_panicked": "Audio processing thread terminated unexpectedly"
 "inspector.edit_failed": "Could not update property: %{error}"
-"edit.aspect_lock": "Lock ratio"
-"edit.unlock_ratio": "Unlock aspect ratio"
-"edit.lock_ratio": "Lock aspect ratio"
+
 
 "args.file": "File"
-
 "curve.repeat": "Repeat"
 "curve.repeat_none": "None"
 "curve.repeat_loop": "Loop"
@@ -319,7 +313,6 @@ _version: 1
 "hints.zoom_time": "Zoom time"
 "hints.scroll_layers": "Scroll layers"
 
-"calc.title": "Calculations"
 "calc.create": "Add calculation"
 "calc.new": "Calculation %{number}"
 "calc.add_input": "Add input variable"
@@ -364,7 +357,6 @@ _version: 1
 "placement.clear": "Clear"
 "placement.clear_hint": "Also delete from timeline"
 "placement.timing_done": "Timing Complete"
-"text_placement.choose_layer": "Open Text Placement from a layer header."
 "export.color_space": "Color space"
 "export.color_range": "Range"
 "export.bit_depth": "Bit depth"
@@ -389,3 +381,5 @@ _version: 1
 "common.off": "Off"
 
 "timeline.animation_rows": "Expand or collapse animation"
+
+"args.enum": "Enum"

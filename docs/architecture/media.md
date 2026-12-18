@@ -7,10 +7,18 @@
 [`engine/input`](../../crates/zerium/src/engine/input/) owns source discovery and
 audio/visual reader contracts. Native-library adapters live with their readers.
 Scene evaluation requests media by asset, source time, and raster size.
-Reader IDs resolve directly to the bundled implementations. Selection is stateless;
-only metadata observations and decoder sessions retain consumer state.
+`MediaReader` resolves plugin reader IDs and dispatches revision checks and
+metadata probes. `AudioDecodeSession` owns an asset and a fixed output format.
+`VisualDecodeSession` selects a concrete decoder for a video, image sequence,
+raster image, or SVG and reuses it while the requested asset is unchanged.
 Preview and export own separate evaluators and decode sessions. Video selection
 uses presentation timestamps; images are rasterized at the requested size.
+Source durations and presentation timestamps use `Time` throughout metadata,
+playback mapping, decoder interfaces and preview/export caches. Readers convert
+native timestamps on input and seek positions on output at their library calls.
+Audio sample positions use signed `Frame` values at the stream sample rate.
+Buffer lengths and indices are converted to integers only for buffer accesses;
+source and playback clocks use `Time`.
 Decoded frames retain the same `Arc<VisualFrame>` identity when reusing a
 presentation interval. Raster images, SVG, and text share a byte-budgeted cache
 implementation; keys include raster size and, for text, content and style.
@@ -25,7 +33,12 @@ modification times without changing authored intervals. See
 H.264 uses `gpu-video` when available, with a GStreamer software fallback.
 `VideoDecodeSession` owns decoder lifetime and the fallback policy;
 `PlaybackCursor` selects presentation intervals, while `DecodeBackend` supplies
-frames and keyframe seeking. Encoded GPU input preserves the keyframe headers and
+frames and keyframe seeking. Adjacent pictures share one boundary at the next
+presentation timestamp minus one nanosecond to account for timestamp rounding.
+The boundary belongs to the next picture. The final picture extends through the
+remaining media duration, including any audio tail.
+
+Encoded GPU input preserves the keyframe headers and
 reference-picture preroll needed to decode before selecting a visible frame.
 GPU decoder teardown retains synchronization resources until outstanding consumer
 queue dependencies have completed.
@@ -40,19 +53,33 @@ Neither evaluates unrelated visual or gain calculations.
 Each reader observes its source revision; metadata refreshes when that revision
 changes. Revisions belong to each reader/target observation,
 so one interpretation cannot invalidate another interpretation of the same path.
+[`app/project/media.rs`](../../crates/zerium/src/app/project/media.rs) tracks the
+project session and authored project revision to select the sources to observe.
+Rapid edit notifications are coalesced before background dependency discovery.
+Each changed project is resolved through its declared media inputs and scene
+bindings; editing commands do not predict dependency changes by comparing raw
+file properties. Unchanged reader observations reuse their cached metadata.
+[`engine/input/metadata.rs`](../../crates/zerium/src/engine/input/metadata.rs)
+keeps source observations and performs filesystem and reader operations.
 An unreadable replacement invalidates only its failed interpretation; missing
-sources retain their previous observation. Failures are retried when the source
-changes or its file property is selected again. Background results are committed
+sources retain their previous observation. A returning file clears the missing-file
+warning even when its revision matches the cache. A new failure can then be
+reported. Retry occurs on a revision change or explicit file selection. Background results are committed
 only while their baseline observation is current, so they cannot overwrite a
 newer import. Core stores observations without filesystem access.
 Observations and revisions exist only in runtime snapshots and caches. Project
 files and clipboard payloads carry file references and authored timing without
 metadata; loading and pasting trigger discovery through the same dependency path.
 
-Import discovery has the same failure policy for every source. The first media
-selection on an item initializes its size and temporal range through the same
-document operation as a file drop. Picker presentation does not determine import
-semantics.
+File drops create items from prepared media, initializing size and temporal range
+before ordinary document insertion. Changing a file property on an existing item
+uses an ordinary property edit and preserves its authored placement and size.
+Metadata discovery follows the changed file reference.
+
+`MediaPlayback` uses `item_duration` to check whether a timeline item is active.
+The reader supplies `source_duration` to `sample` so stop, loop, and hold use
+the actual end of that stream. `AudioPlayback` combines this shared timing
+with the source's pitch setting.
 
 ## Audio
 
@@ -73,17 +100,21 @@ Mixing is independent of block size. Preview retains authored gains on calculati
 failure; export reports diagnostics from contributing frames.
 
 Playback workers accept new snapshots at block boundaries. The mixer invalidates
-gain caches and reconciles sources, preserving decoders for unchanged clip IDs
-and assets. Replacements open before an update commits; placement changes retain
-the output stream and clock.
+gain caches and reconciles sources. A decoder is reused when both the clip ID
+and its open asset match the new request, including file path and revision.
+Replacements open before an update commits. Placement changes retain the
+output stream and clock.
 
 CPAL plays the mix; export passes it to the encoder. Device failure stops the
 worker and invalidates the audio clock immediately, letting transport continue
-on its wall clock. Frame-based starts use exact rational sample boundaries;
-starts during playback use the continuous position, rounded down to a sample.
+on its wall clock. Every playback start uses `Time`, rounded down to a sample,
+including starts from integer video frames. Floating-point rounding differences
+from exact rational frame boundaries are accepted.
 Device discovery, decoder opening and initial buffering run in a preparation
-worker. Transport holds the requested position until preparation finishes, then
-switches to the audio clock or anchors the wall clock there. Cancellation removes
+worker. If the timeline changes during preparation, the engine discards the
+outdated buffer and prepares the latest snapshot at the requested position.
+Transport holds that position until preparation finishes, then switches to the
+audio clock or anchors the wall clock there. Cancellation removes
 the preparation handle and signals its worker, so late results cannot start a
 stream after stop or project replacement. An unchanged failed snapshot is not
 retried on each UI tick. CPAL streams remain on their owning UI thread.
@@ -118,21 +149,29 @@ uploads before publication. Drawing uses the same GPU queue ordering. Worker
 cancellation releases resources on the worker thread without blocking UI teardown;
 unexpected termination is reported against the pending request.
 
-`MediaInputId` identifies a placed source input. `DecodeStreamKey` adds its sampling
-consumer branch, so original and retimed images can keep independent decoder
-positions. All samples of one temporal reduction share a branch and are requested
-in source-time order in both preview and export. Decode sessions are released when
-their streams leave current demand.
+The scene planner assigns a `DecodeStreamKey` from the placed texture input and
+its sampling branch. This key chooses a decoder session; it is not part of the
+`FrameRequest` that a decoder receives. A frame request specifies only the asset,
+raster size, and source time. All samples of one temporal reduction share a
+branch and are requested in source-time order in both preview and export. Decode
+sessions are released when their streams leave current demand.
 
 The ready-frame cache shares images by asset, raster size and presentation
-interval across streams. Presentation state belongs to the full request, including
-its decoder stream, and redraw compares image identity. Decode failures remain
-associated with current demand; removing a failed source removes its error status.
+interval across streams. Redraw compares what was presented for each stream with
+the current image. Worker replies return the stream, request generation, and
+outcome; the scheduler already has the original frame request. Decode failures
+remain associated with current demand.
 
 ## Export
 
-The UI owns destination selection, progress, cancellation, and the background
-task. [`app/export.rs`](../../crates/zerium/src/app/export.rs) orchestrates the
+The UI owns destination selection and overwrite confirmation.
+[`ExportController`](../../crates/zerium/src/app/export/controller.rs) owns the
+background job, progress, cancellation, and project-operation registration.
+The worker sends at most 100 frame progress updates and a terminal result
+through `ExportEvent`. The controller exposes a read-only `ExportProgress`
+snapshot to the UI.
+Dropping its job signals cancellation; the worker releases its resources.
+[`app/export/mod.rs`](../../crates/zerium/src/app/export/mod.rs) orchestrates the
 frozen timeline workflow through engine input, processing, and output stages.
 Project replacement cancels active work. Destination, container, codecs, color,
 bitrates, and audio format belong to the project and are saved with it.

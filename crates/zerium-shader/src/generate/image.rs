@@ -20,8 +20,8 @@ impl ImageBinding {
         Self::at(index)
     }
 
-    pub fn all() -> impl ExactSizeIterator<Item = Self> {
-        (0..IMAGE_COUNT).map(Self::at)
+    pub fn all() -> [Self; IMAGE_COUNT] {
+        std::array::from_fn(Self::at)
     }
 
     pub const fn texture(self) -> u32 {
@@ -39,14 +39,14 @@ impl ImageBinding {
     }
 }
 
-pub(super) fn shared_interface() -> String {
+pub(crate) fn shared_interface() -> String {
     format!(
         "{}\n@group(1) @binding({IMAGE_SAMPLER_BINDING})\nvar _image_sampler: sampler;\n",
         include_str!("wesl/internal/image.wesl"),
     )
 }
 
-pub(super) fn interface(binding: ImageBinding) -> String {
+pub(crate) fn interface(binding: ImageBinding) -> String {
     let texture_binding = binding.texture();
     let metadata_binding = binding.metadata();
 

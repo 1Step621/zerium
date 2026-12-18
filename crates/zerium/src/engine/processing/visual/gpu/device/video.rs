@@ -1,17 +1,19 @@
 //! Convert CPU pixels and imported video planes into owned linear RGB textures.
 use std::{collections::BTreeMap, sync::Mutex};
+
 use wgpu::util::DeviceExt;
 use zerium_shader::WgslModule;
 
-use super::shaders::raster_pipeline;
 use crate::engine::{
     input::{PixelPlane, VideoColor, YuvFormat},
-    processing::visual::{RenderError, RenderSize, SCENE_FORMAT, texture_2d},
+    processing::visual::{
+        RenderError, RenderSize, SCENE_FORMAT, gpu::device::shaders::raster_pipeline, texture_2d,
+    },
 };
 
-pub(in crate::engine::processing::visual::gpu) struct YuvUploadPipeline(VideoConversionPipeline);
+pub(crate) struct YuvUploadPipeline(VideoConversionPipeline);
 
-pub(in crate::engine::processing::visual::gpu) struct YuvUpload {
+pub(crate) struct YuvUpload {
     planes: [wgpu::Texture; 3],
     uniform: wgpu::Buffer,
     binding: wgpu::BindGroup,
@@ -20,9 +22,7 @@ pub(in crate::engine::processing::visual::gpu) struct YuvUpload {
 }
 
 impl YuvUploadPipeline {
-    pub(in crate::engine::processing::visual::gpu) fn new(
-        device: &wgpu::Device,
-    ) -> Result<Self, RenderError> {
+    pub(crate) fn new(device: &wgpu::Device) -> Result<Self, RenderError> {
         Ok(Self(VideoConversionPipeline::new(
             device,
             "zerium.yuv.input",
@@ -30,7 +30,7 @@ impl YuvUploadPipeline {
         )?))
     }
 
-    pub(in crate::engine::processing::visual::gpu) fn create_upload(
+    pub(crate) fn create_upload(
         &self,
         device: &wgpu::Device,
         width: u32,
@@ -69,7 +69,7 @@ impl YuvUploadPipeline {
         }
     }
 
-    pub(in crate::engine::processing::visual::gpu) fn convert(
+    pub(crate) fn convert(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -102,23 +102,16 @@ impl YuvUploadPipeline {
 }
 
 impl YuvUpload {
-    pub(in crate::engine::processing::visual::gpu) fn matches(
-        &self,
-        width: u32,
-        height: u32,
-        yuv: &YuvFormat,
-    ) -> bool {
+    pub(crate) fn matches(&self, width: u32, height: u32, yuv: &YuvFormat) -> bool {
         self.shape == (width, height, yuv.subsampling, yuv.bytes_per_sample())
             && self.color == yuv.color
     }
 }
 
-pub(in crate::engine::processing::visual::gpu) struct VideoPlanePipeline(VideoConversionPipeline);
+pub(crate) struct VideoPlanePipeline(VideoConversionPipeline);
 
 impl VideoPlanePipeline {
-    pub(in crate::engine::processing::visual::gpu) fn new(
-        device: &wgpu::Device,
-    ) -> Result<Self, RenderError> {
+    pub(crate) fn new(device: &wgpu::Device) -> Result<Self, RenderError> {
         Ok(Self(VideoConversionPipeline::new(
             device,
             "zerium.gpu.video",
@@ -126,7 +119,7 @@ impl VideoPlanePipeline {
         )?))
     }
 
-    pub(in crate::engine::processing::visual::gpu) fn convert(
+    pub(crate) fn convert(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -263,12 +256,10 @@ impl VideoConversionPipeline {
     }
 }
 
-pub(in crate::engine::processing::visual::gpu) struct RgbaUploadPipeline(VideoConversionPipeline);
+pub(crate) struct RgbaUploadPipeline(VideoConversionPipeline);
 
 impl RgbaUploadPipeline {
-    pub(in crate::engine::processing::visual::gpu) fn new(
-        device: &wgpu::Device,
-    ) -> Result<Self, RenderError> {
+    pub(crate) fn new(device: &wgpu::Device) -> Result<Self, RenderError> {
         Ok(Self(VideoConversionPipeline::new(
             device,
             "zerium.rgba.input",
@@ -276,7 +267,7 @@ impl RgbaUploadPipeline {
         )?))
     }
 
-    pub(in crate::engine::processing::visual::gpu) fn convert(
+    pub(crate) fn convert(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

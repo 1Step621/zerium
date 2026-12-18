@@ -81,7 +81,6 @@ Items optionally declare one top-level `playback` block:
   "playback": {
     "source": { "type": "media", "id": "source" },
     "source_start": "source_start",
-    "source_duration": "source_duration",
     "playback_speed": "rate",
     "end_behavior": "end_behavior"
   }
@@ -90,30 +89,32 @@ Items optionally declare one top-level `playback` block:
 
 `source` identifies the primary input for initial duration and size discovery.
 Use `type: "media"` for a named visual media input or `type: "audio"` for a named
-audio input. Only first selection of that input initializes the source interval;
-secondary inputs and later metadata changes preserve it. Visual media, audio,
+audio input. Creating an item from an imported file initializes its source start
+and clip duration;
+editing file references and later metadata changes preserve it. Visual media, audio,
 and media inputs inside effects all use this one resolved playback setting.
 The remaining fields reference ordinary properties defined by the item:
 
 | Reference | Property type | Meaning |
 | --- | --- | --- |
 | `source_start` | `f32` | Nonnegative source start, seconds |
-| `source_duration` | `f32` | Positive source duration, seconds |
 | `playback_speed` | `f32` | Multiplier, 0.25–4 |
 | `end_behavior` | Enum `[0, 1, 2]` | Stop, loop, hold |
 
-The three time-mapping references must be distinct. All properties in this table
+The source-start and playback-speed references must be distinct. All properties in this table
 must disable animation and set `scene_bindable: false`.
 
-Playback reads from `source_start` to `source_start + source_duration` at the
-specified speed. Intervals may exceed the stream. At EOF, stop produces
-transparent video/silent audio; loop wraps; hold retains the last video frame
-and produces silent audio. EOF behavior does not change clip length.
+Every item stores its start and positive duration in integer timeline frames.
+Playback maps the local clip time to `source_start + local_seconds * playback_speed`.
+The mapped interval may exceed the stream. At EOF, stop produces transparent
+video/silent audio; loop wraps; hold retains the last video frame and produces
+silent audio. EOF behavior does not change clip length.
 
-With playback, the clip duration is `ceil(source_duration / playback_speed * FPS)`
-frames and is not stored separately. Source-range edits retain speed; speed edits
-retain the authored range. The source interval is not rounded back to frame
-boundaries. Without playback, the item stores a fixed frame duration.
+Changing source start, playback speed, source FPS, or a file reference preserves
+clip duration and animation timing. Trimming changes the clip interval and, when
+moving the left edge, the source start. Stretching changes the clip duration and
+playback speed together to preserve the sampled source range. Import initializes
+the duration once from the source's duration and the initial playback speed.
 
 Time controls are ordinary declared properties, using the same Inspector and
 Undo paths as other properties.
@@ -178,7 +179,8 @@ follows evaluation: `12.3` at two places displays `12.30`. See the bundled
 ```
 
 Offsets are `u32` properties constrained to `1..=30`, relative to the owning layer
-within its scene. `1` is immediately behind it. The inclusive range accepts
+within its scene. The offset properties cannot be animated; scene bindings are
+allowed. `1` is immediately behind it. The inclusive range accepts
 either order; out-of-range layers are transparent. The `hide_original` bool
 removes captured layers from normal output, without removing other captures'
 dependencies.

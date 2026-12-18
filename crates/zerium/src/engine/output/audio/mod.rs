@@ -1,17 +1,16 @@
+mod error;
+pub(crate) use error::AudioPlaybackError;
 mod output;
 mod preparation;
 mod session;
 
+use zerium_core::{project::AudioTimelineSnapshot, time::Time};
+
 use self::{
-    preparation::{AudioPreparation, PlaybackPosition, PreparedAudio},
+    preparation::{AudioPreparation, PreparedAudio},
     session::{AudioPlaybackSession, AudioWorker},
 };
-use std::collections::VecDeque;
-
-use thiserror::Error;
-
 use crate::engine::processing::audio::{AudioTimelineError, PlaybackRate};
-use zerium_core::timeline::{AudioTimelineSnapshot, Frame};
 
 const MIX_BLOCK_SAMPLE_FRAMES: usize = 2_048;
 
@@ -29,21 +28,9 @@ pub(crate) enum AudioPlaybackEvent {
     WorkerPanicked,
 }
 
-#[derive(Clone, Debug, Error, PartialEq, Eq)]
-pub(crate) enum AudioPlaybackError {
-    #[error("No audio output device was found")]
-    DeviceUnavailable,
-    #[error("{0}")]
-    Configuration(String),
-    #[error("{0}")]
-    Stream(String),
-    #[error("{0}")]
-    Worker(String),
-    #[error(transparent)]
-    Timeline(#[from] AudioTimelineError),
-}
-
+#[derive(Default)]
 enum AudioPlaybackState {
+    #[default]
     Idle,
     Preparing(AudioPreparation),
     Playing(AudioPlaybackSession),
@@ -59,65 +46,34 @@ impl AudioPlaybackState {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct AudioPlaybackEngine {
     requested_timeline: Option<AudioTimelineSnapshot>,
     state: AudioPlaybackState,
     retiring: Vec<AudioWorker>,
-    completed_events: VecDeque<AudioPlaybackEvent>,
+    events: Vec<AudioPlaybackEvent>,
 }
 
 impl AudioPlaybackEngine {
-    pub(crate) fn new() -> Self {
-        Self {
-            requested_timeline: None,
-            state: AudioPlaybackState::Idle,
-            retiring: Vec::new(),
-            completed_events: VecDeque::new(),
-        }
-    }
-
     pub(crate) fn play(
         &mut self,
         timeline: AudioTimelineSnapshot,
-        start_frame: Frame,
-    ) -> Result<PlaybackClock, AudioPlaybackError> {
-        self.start(
-            timeline,
-            PlaybackPosition::Frame(start_frame),
-            PlaybackRate::Normal,
-        )
-    }
-
-    pub(crate) fn restart_at(
-        &mut self,
-        timeline: AudioTimelineSnapshot,
-        seconds: f64,
-        rate: PlaybackRate,
-    ) -> Result<PlaybackClock, AudioPlaybackError> {
-        self.start(timeline, PlaybackPosition::Seconds(seconds), rate)
-    }
-
-    fn start(
-        &mut self,
-        timeline: AudioTimelineSnapshot,
-        position: PlaybackPosition,
+        time: Time,
         rate: PlaybackRate,
     ) -> Result<PlaybackClock, AudioPlaybackError> {
         self.request_stop();
         self.requested_timeline = Some(timeline.clone());
-        self.state =
-            AudioPlaybackState::Preparing(AudioPreparation::spawn(timeline, position, rate)?);
+        self.state = AudioPlaybackState::Preparing(AudioPreparation::spawn(timeline, time, rate)?);
         Ok(PlaybackClock::Preparing)
     }
 
     fn start_prepared(
         &mut self,
         prepared: PreparedAudio,
-        timeline: AudioTimelineSnapshot,
     ) -> Result<PlaybackClock, AudioPlaybackError> {
-        let session = AudioPlaybackSession::new(prepared, timeline)?;
+        let session = AudioPlaybackSession::new(prepared)?;
         if let Err(error) = session.play() {
-            self.retire_session(session);
+            self.retiring.push(session.retire(&mut self.events));
             return Err(error);
         }
         self.state = AudioPlaybackState::Playing(session);
@@ -129,128 +85,86 @@ impl AudioPlaybackEngine {
     pub(crate) fn update_timeline(
         &mut self,
         timeline: AudioTimelineSnapshot,
-        seconds: f64,
+        time: Time,
         rate: PlaybackRate,
     ) -> Result<PlaybackClock, AudioPlaybackError> {
-        self.reap_finished_workers();
-        if self.session_stopped() {
-            self.stop_session();
-        }
+        self.reap_workers();
+        self.retire_stopped_session();
         let changed = self
             .requested_timeline
             .as_ref()
             .is_none_or(|previous| !previous.same_content(&timeline));
-        if changed {
-            self.requested_timeline = Some(timeline.clone());
-        }
-        if let AudioPlaybackState::Preparing(preparation) = &self.state {
+        if let AudioPlaybackState::Preparing(preparation) = &mut self.state {
             if !preparation.is_finished() {
                 return Ok(PlaybackClock::Preparing);
             }
-            let AudioPlaybackState::Preparing(preparation) =
-                std::mem::replace(&mut self.state, AudioPlaybackState::Idle)
-            else {
-                unreachable!("checked preparation")
-            };
-            let superseded = !preparation.matches_timeline(&timeline);
-            return match preparation.finish() {
-                Ok(Some(prepared)) => self.start_prepared(prepared, timeline),
-                Ok(None) | Err(_) if superseded => {
-                    self.start(timeline, PlaybackPosition::Seconds(seconds), rate)
-                }
-                Ok(None) => Ok(PlaybackClock::Wall),
-                Err(error) => Err(error),
+            // Coalesce edits while the worker runs. Its queued samples belong
+            // to the original snapshot and must never start a newer session.
+            if changed {
+                return self.play(timeline, time, rate);
+            }
+            let prepared = preparation.finish();
+            self.state = AudioPlaybackState::Idle;
+            return match prepared? {
+                Some(prepared) => self.start_prepared(prepared),
+                None => Ok(PlaybackClock::Wall),
             };
         }
         if !changed {
             return Ok(self.state.clock());
         }
-        let AudioPlaybackState::Playing(session) = &mut self.state else {
-            return self.start(timeline, PlaybackPosition::Seconds(seconds), rate);
+        let AudioPlaybackState::Playing(session) = &self.state else {
+            return self.play(timeline, time, rate);
         };
+        self.requested_timeline = Some(timeline.clone());
         session.update_timeline(timeline);
         Ok(PlaybackClock::Audio)
     }
 
-    pub(crate) fn request_stop(&mut self) -> bool {
-        self.reap_finished_workers();
+    pub(crate) fn request_stop(&mut self) {
         self.requested_timeline = None;
-        match std::mem::replace(&mut self.state, AudioPlaybackState::Idle) {
-            AudioPlaybackState::Idle => false,
-            AudioPlaybackState::Preparing(preparation) => {
-                preparation.cancel();
-                true
-            }
-            AudioPlaybackState::Playing(session) => {
-                self.retire_session(session);
-                true
-            }
+        self.retire_session();
+        self.reap_workers();
+    }
+
+    fn retire_session(&mut self) {
+        if let AudioPlaybackState::Playing(session) = std::mem::take(&mut self.state) {
+            self.retiring.push(session.retire(&mut self.events));
         }
     }
 
     /// Keep the requested revision after a worker failure, so an unchanged
     /// timeline does not repeatedly restart a failed decoder or output device.
-    fn stop_session(&mut self) -> bool {
-        let AudioPlaybackState::Playing(_) = self.state else {
-            return false;
-        };
-        let AudioPlaybackState::Playing(session) =
-            std::mem::replace(&mut self.state, AudioPlaybackState::Idle)
-        else {
-            unreachable!("checked session")
-        };
-        self.retire_session(session);
-        true
-    }
-
-    fn retire_session(&mut self, session: AudioPlaybackSession) {
-        self.retire_worker(session.retire());
-    }
-
-    fn retire_worker(&mut self, worker: AudioWorker) {
-        worker.poll_events(&mut self.completed_events);
-        if worker.is_finished() {
-            worker.finish(&mut self.completed_events);
-        } else {
-            self.retiring.push(worker);
+    fn retire_stopped_session(&mut self) {
+        if let AudioPlaybackState::Playing(session) = &self.state
+            && session.has_stopped()
+        {
+            self.retire_session();
         }
     }
 
-    fn reap_finished_workers(&mut self) {
-        let mut index = 0;
-        while index < self.retiring.len() {
-            let worker = &mut self.retiring[index];
-            worker.poll_events(&mut self.completed_events);
-            if worker.is_finished() {
-                self.retiring
-                    .remove(index)
-                    .finish(&mut self.completed_events);
-            } else {
-                index += 1;
+    /// Retiring workers never block the UI thread.
+    fn reap_workers(&mut self) {
+        for worker in self.retiring.extract_if(.., |worker| worker.is_finished()) {
+            match worker.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => self.events.push(AudioPlaybackEvent::DecodeFailed(error)),
+                Err(_) => self.events.push(AudioPlaybackEvent::WorkerPanicked),
             }
         }
     }
 
     pub(crate) fn take_events(&mut self) -> Vec<AudioPlaybackEvent> {
-        if self.session_stopped() {
-            self.stop_session();
-        }
-        self.reap_finished_workers();
-        if let AudioPlaybackState::Playing(session) = &mut self.state {
-            session.poll_events(&mut self.completed_events);
-        }
-        self.completed_events.drain(..).collect()
+        self.retire_stopped_session();
+        self.reap_workers();
+        std::mem::take(&mut self.events)
     }
 
-    fn session_stopped(&self) -> bool {
-        matches!(&self.state, AudioPlaybackState::Playing(session) if session.has_stopped())
-    }
-
-    pub(crate) fn playhead_seconds(&self) -> Option<f64> {
+    pub(crate) fn playhead_time(&self) -> Option<Time> {
         let AudioPlaybackState::Playing(session) = &self.state else {
             return None;
         };
-        session.playhead_seconds()
+        session.playhead_time()
     }
 
     pub(crate) fn levels(&self) -> [f32; 2] {
@@ -258,11 +172,5 @@ impl AudioPlaybackEngine {
             AudioPlaybackState::Playing(session) => session.levels(),
             _ => [0.; 2],
         }
-    }
-}
-
-impl Drop for AudioPlaybackEngine {
-    fn drop(&mut self) {
-        self.request_stop();
     }
 }

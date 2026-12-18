@@ -1,5 +1,6 @@
 //! Per-user integration for Velopack installs; portable copies do not run these hooks.
 use std::{io, path::Path};
+
 use winreg::{
     HKCU,
     enums::{KEY_READ, KEY_WRITE},

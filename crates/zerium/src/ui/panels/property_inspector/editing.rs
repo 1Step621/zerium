@@ -1,106 +1,110 @@
-use crate::ui::components::input::color_input_value;
 use rust_i18n::t;
 
-use super::*;
-
-#[derive(Clone, Copy)]
-pub(super) enum ArrayEdit {
-    MoveUp(PropertyElementId),
-    MoveDown(PropertyElementId),
-    Remove(PropertyElementId),
-}
-
-impl ArrayEdit {
-    pub(super) fn element_id(self) -> PropertyElementId {
-        match self {
-            Self::MoveUp(id) | Self::MoveDown(id) | Self::Remove(id) => id,
-        }
-    }
-}
+use crate::ui::{components::input::color::color_input_value, panels::property_inspector::*};
 
 impl PropertyInspector {
-    pub(super) fn reset_property(&mut self, address: PropertyAddress, cx: &mut Context<Self>) {
-        let default = self.saved_property_default(&address, cx);
-        let result = self.editor.update(cx, |editor, cx| {
-            if !editor.is_item_selected(address.item_id) {
-                return Ok(false);
-            }
-            let result = editor.reset_property(&address, default);
-            if result.as_ref().is_ok_and(|changed| *changed) {
-                cx.notify();
-            }
-            result
-        });
-        if let Err(error) = result {
-            self.notifications.update(cx, |notifications, cx| {
-                notifications.push(t!("inspector.edit_failed", error = error).to_string(), cx)
-            });
-        }
-    }
-
-    pub(super) fn bind_scene_argument(
-        &mut self,
-        argument_id: &str,
-        target: SceneBindingTarget,
+    pub(super) fn toggle_scene_binding(
+        &self,
+        variable_id: &str,
+        target: &ScalarAddress,
+        currently_bound: bool,
         cx: &mut Context<Self>,
     ) {
         let result = self.editor.update(cx, |editor, cx| {
-            let result = editor.connect_scene_variable(argument_id, target);
+            let result = if currently_bound {
+                editor.disconnect_scene_variable(variable_id, target)
+            } else {
+                editor.connect_scene_variable(variable_id, target)
+            };
             if result.is_ok() {
                 cx.notify();
             }
             result
         });
         if result.is_err() {
+            let message = if currently_bound {
+                t!("rows.unbind_failed")
+            } else {
+                t!("rows.bind_failed")
+            };
             self.notifications.update(cx, |notifications, cx| {
-                notifications.push(t!("rows.bind_failed").to_string(), cx)
+                notifications.push(message.to_string(), cx)
             });
         }
     }
 
-    pub(super) fn inspector_item_id(&self, cx: &App) -> Option<ItemId> {
+    pub(crate) fn inspector_item_id(&self, cx: &App) -> Option<ItemId> {
         let editor = self.editor.read(cx);
         self.item_id
-            .filter(|id| editor.is_item_active_selected(*id))
-            .or_else(|| editor.active_selected_item_ids().next())
+            .filter(|id| {
+                editor.is_item_selected(*id)
+                    && editor
+                        .item(*id)
+                        .is_some_and(|item| item.contains(editor.playhead()))
+            })
+            .or_else(|| {
+                editor.selected_item_ids().into_iter().find(|id| {
+                    editor
+                        .item(*id)
+                        .is_some_and(|item| item.contains(editor.playhead()))
+                })
+            })
     }
 
-    fn inspector_value_at_playhead(
+    pub(crate) fn value_at_playhead(
         &self,
-        target: &PropertyAddress,
+        target: &ScalarAddress,
         cx: &App,
-    ) -> Option<PropertyValue> {
-        if self.inspector_item_id(cx)? != target.item_id {
-            return None;
-        }
+    ) -> Option<ScalarValue> {
         let editor = self.editor.read(cx);
-        editor.evaluated_property_value(target, TimelineTime::from_frame(editor.playhead()))
+        editor.property_value_at(
+            target,
+            Time::from_frame(editor.playhead(), editor.frame_rate()),
+        )
     }
 
     /// The single domain write channel for every resolved scalar control.
     /// Parsing, clamping, and event filtering stay at the UI boundary; this
     /// method applies the validated value to the displayed item.
-    pub(super) fn set_scalar(
+    pub(crate) fn set_scalar(
         &mut self,
-        target: &PropertyAddress,
-        value: PropertyValue,
+        target: &ScalarAddress,
+        value: ScalarValue,
         cx: &mut Context<Self>,
     ) -> bool {
-        let item_id = target.item_id;
+        let item_id = target.item_id();
         if self.inspector_item_id(cx) != Some(item_id) {
             return false;
         }
-        let editor = self.editor.read(cx);
-        if editor.animation_track(target).is_some() {
-            return false;
+        self.apply_property_edit(cx, |editor| editor.edit_property(target, value))
+    }
+
+    pub(super) fn edit_array(
+        &mut self,
+        address: &PropertyAddress,
+        edit: ArrayEdit,
+        revision: u64,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editor.read(cx).property_layout_revision() != revision {
+            return;
         }
-        let result = self.editor.update(cx, |editor, cx| {
-            let result = editor.edit_property(target, value);
-            if result == Ok(true) {
-                cx.notify();
-            }
-            result
-        });
+        if self.apply_property_edit(cx, |editor| editor.edit_array(address, edit))
+            && !matches!(edit, ArrayEdit::Push)
+        {
+            let revision = self.editor.read(cx).property_layout_revision();
+            self.animation_selection.update(cx, |selection, cx| {
+                selection.remap_array(address, &edit, revision, cx)
+            });
+        }
+    }
+
+    fn apply_property_edit(
+        &self,
+        cx: &mut Context<Self>,
+        update: impl FnOnce(&mut TimelineEditor) -> Result<bool, TimelineEditError>,
+    ) -> bool {
+        let result = self.editor.try_update_if_changed(cx, update);
         match result {
             Ok(changed) => changed,
             Err(error) => {
@@ -112,122 +116,30 @@ impl PropertyInspector {
         }
     }
 
-    fn live_numeric_value(&self, target: &PropertyAddress, cx: &App) -> Option<f64> {
-        self.inspector_value_at_playhead(target, cx)?
-            .numeric_scalar()
-    }
-
-    pub(super) fn update_numeric_scalar(
-        &mut self,
-        target: &PropertyAddress,
-        value: f64,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(updated) = self
-            .inspector_value_at_playhead(target, cx)
-            .and_then(|current| current.with_numeric_scalar(value))
-        else {
-            return false;
+    pub(super) fn animation_stop_value(&self, id: &ControlId, cx: &App) -> Option<ScalarValue> {
+        let ControlId::AnimationStop { property, stop } = id else {
+            return None;
         };
-        self.set_scalar(target, updated, cx)
+        (self.inspector_item_id(cx) == Some(property.item_id())).then_some(())?;
+        let track = self.editor.read(cx).animation_track(property)?;
+        Some(track.stops().get(*stop)?.value().clone())
     }
 
-    pub(super) fn apply_scalar_step(
-        &mut self,
-        target: &PropertyAddress,
-        spec: &NumericInputSpec,
-        input: &Entity<InputState>,
-        event: &NumberInputEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let value = spec
-            .parse_number(&input.read(cx).value())
-            .or_else(|| self.live_numeric_value(target, cx))
-            .unwrap_or(spec.min);
-        let value = spec.stepped_value(value, event);
-        self.update_numeric_scalar(target, value, cx);
-    }
-
-    fn animation_stop_value(&self, id: &ControlId, cx: &App) -> Option<PropertyValue> {
-        let stop = self.store.tree.animation_stop(id)?;
-        let address = stop.plan.address();
-        let editor = self.editor.read(cx);
-        Some(
-            editor
-                .animation_track(address)?
-                .stops()
-                .get(stop.plan.index())?
-                .value()
-                .clone(),
-        )
-    }
-
-    fn set_animation_stop_value(
+    pub(super) fn set_animation_stop_value(
         &mut self,
         id: &ControlId,
-        value: PropertyValue,
+        value: ScalarValue,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(stop) = self
-            .store
-            .tree
-            .animation_stop(id)
-            .map(|stop| stop.plan.clone())
-        else {
-            self.finish_animation_value_edit();
+        let ControlId::AnimationStop { property, stop } = id else {
             return false;
         };
-        let needs_begin = self.store.animation_value_edit.as_ref().is_none_or(|edit| {
-            !edit.matches_animation(&stop) || !edit.is_current(self.editor.read(cx))
-        });
-        if needs_begin {
-            self.store.animation_value_edit = self.editor.read(cx).begin_animation_value_edit(stop);
+        if self.inspector_item_id(cx) != Some(property.item_id()) {
+            return false;
         }
-        let Some(edit) = self.store.animation_value_edit.as_mut() else {
-            return false;
-        };
-        self.editor
-            .update_if_changed(cx, |editor| editor.update_value_edit(edit, &[value]))
-    }
-
-    pub(super) fn finish_animation_value_edit(&mut self) {
-        self.store.animation_value_edit = None;
-    }
-
-    pub(super) fn update_animation_stop_numeric(
-        &mut self,
-        id: &ControlId,
-        displayed_value: f64,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(value) = self
-            .animation_stop_value(id, cx)
-            .and_then(|value| value.with_numeric_scalar(displayed_value))
-        else {
-            return false;
-        };
-        self.set_animation_stop_value(id, value, cx)
-    }
-
-    pub(super) fn apply_animation_stop_step(
-        &mut self,
-        id: &ControlId,
-        spec: &NumericInputSpec,
-        input: &Entity<InputState>,
-        event: &NumberInputEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let value = spec
-            .parse_number(&input.read(cx).value())
-            .or_else(|| {
-                self.animation_stop_value(id, cx)
-                    .and_then(|value| value.numeric_scalar())
-            })
-            .unwrap_or(spec.min);
-        let value = spec.stepped_value(value, event);
-        self.update_animation_stop_numeric(id, value, cx);
+        self.apply_property_edit(cx, |editor| {
+            editor.edit_animation_stop_value(property, *stop, value)
+        })
     }
 
     pub(super) fn apply_animation_stop_color(
@@ -236,15 +148,15 @@ impl PropertyInspector {
         event: &ColorPickerEvent,
         cx: &mut Context<Self>,
     ) {
-        if let Some(value) = color_input_value(event) {
+        if let Some(value) = color_input_value(event).map(ScalarValue::Color) {
             self.set_animation_stop_value(id, value, cx);
         }
     }
 
     /// Single update channel for string text input.
-    pub(super) fn apply_string_text(
+    pub(crate) fn apply_string_text(
         &mut self,
-        target: &PropertyAddress,
+        target: &ScalarAddress,
         input: &Entity<InputState>,
         event: &InputEvent,
         _: &mut Window,
@@ -254,42 +166,48 @@ impl PropertyInspector {
             return;
         };
         let value = input.read(cx).value().to_string();
-        self.set_scalar(target, PropertyValue::String(value), cx);
+        self.set_scalar(target, ScalarValue::String(value), cx);
     }
 
     /// Single update channel for color pickers.
-    pub(super) fn apply_color(
+    pub(crate) fn apply_color(
         &mut self,
-        target: &PropertyAddress,
+        target: &ScalarAddress,
         event: &ColorPickerEvent,
         cx: &mut Context<Self>,
     ) {
-        if let Some(value) = color_input_value(event) {
+        if let Some(value) = color_input_value(event).map(ScalarValue::Color) {
             self.set_scalar(target, value, cx);
         }
     }
 
-    pub(super) fn select_animation(&mut self, address: &PropertyAddress, cx: &mut Context<Self>) {
-        if self.inspector_item_id(cx) != Some(address.item_id)
+    pub(crate) fn select_animation(&mut self, address: &ScalarAddress, cx: &mut Context<Self>) {
+        if self.inspector_item_id(cx) != Some(address.item_id())
             || self.editor.read(cx).animation_track(address).is_none()
         {
             return;
         }
-        self.editor.update_if_changed(cx, |editor| {
-            editor.set_active_edit_effect(address.effect_id)
+        self.inspector_selection.update(cx, |selection, cx| {
+            selection.set_effect(
+                &self.editor,
+                address
+                    .effect_id()
+                    .map(|effect_id| (address.item_id(), effect_id)),
+                cx,
+            );
         });
         self.animation_selection
             .update(cx, |selection, cx| selection.select(address.clone(), cx));
     }
 
-    pub(super) fn set_animation_enabled(
+    pub(crate) fn set_animation_enabled(
         &mut self,
-        address: &PropertyAddress,
+        address: &ScalarAddress,
         enabled: bool,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.inspector_item_id(cx) != Some(address.item_id) {
+        if self.inspector_item_id(cx) != Some(address.item_id()) {
             return;
         }
         let changed = self.editor.update_if_changed(cx, |editor| {
@@ -307,40 +225,4 @@ impl PropertyInspector {
         });
         cx.notify();
     }
-}
-
-pub(super) fn edit_array(
-    editor: &mut TimelineEditor,
-    address: &PropertyAddress,
-    edit: ArrayEdit,
-) -> bool {
-    let Some(PropertyValue::Array(mut elements)) = editor.property_value(address) else {
-        return false;
-    };
-    let Some(index) = elements
-        .iter()
-        .position(|element| element.element_id() == edit.element_id())
-    else {
-        return false;
-    };
-    match edit {
-        ArrayEdit::MoveUp(_) if index > 0 => elements.swap(index, index - 1),
-        ArrayEdit::MoveDown(_) if index + 1 < elements.len() => elements.swap(index, index + 1),
-        ArrayEdit::Remove(_) => {
-            elements.remove(index);
-        }
-        _ => return false,
-    }
-    editor.update_property(address, PropertyValue::Array(elements))
-}
-
-pub(super) fn push_element(
-    editor: &mut TimelineEditor,
-    address: &PropertyAddress,
-    value: PropertyValue,
-) -> bool {
-    let Some(mut updated) = editor.property_value(address) else {
-        return false;
-    };
-    updated.push_element(value) && editor.update_property(address, updated)
 }

@@ -1,25 +1,32 @@
-pub(super) mod file;
+mod editor;
+mod file;
+pub(crate) mod file_selection;
+pub(crate) mod import;
 pub(crate) mod media;
 mod scene;
 mod session;
 
-pub(crate) use file::validate_scene_file;
-pub(crate) use session::{ProjectActivity, ProjectOperation, ProjectSession, ProjectSessionId};
-
-use rust_i18n::t;
 use std::path::{Path, PathBuf};
 
+pub(crate) use editor::TimelineEditorEntityExt;
+pub(crate) use file::validate_scene_file;
 use gpui::{App, AppContext as _, Context, Entity, PathPromptOptions, Task, Window};
-
-use self::file as project_files;
-use super::transport::TransportController;
-use crate::ui::{
-    animation_selection::AnimationSelection, dialogs::project as project_dialog,
-    workspace::notifications::UiNotifications,
+use rust_i18n::t;
+pub(crate) use session::{
+    ProjectActivity, ProjectOperation, ProjectSession, ProjectSessionEntityExt, ProjectSessionId,
 };
 use zerium_core::{
-    persistence::{LoadedDocument, LoadedProject, PROJECT_EXTENSION},
-    timeline::{Frame, FrameRate, ProjectResolution, TimelineEditor},
+    project::{
+        ProjectResolution, SceneId, TimelineEditor,
+        persistence::{LoadedDocument, LoadedProject, PROJECT_EXTENSION, SCENE_FILE_SUFFIX},
+    },
+    time::{Frame, FrameRate},
+};
+
+use self::file as project_files;
+use crate::{
+    app::transport::TransportController,
+    ui::{dialogs::project as project_dialog, workspace::notifications::UiNotifications},
 };
 
 #[derive(Clone, Copy)]
@@ -31,16 +38,40 @@ enum OpenMode {
 #[derive(Clone)]
 enum PendingProjectChange {
     New,
-    Open(PathBuf, LoadedProject),
+    Open(PathBuf, Box<LoadedProject>),
+}
+
+#[derive(Clone, Copy)]
+enum SaveDocument {
+    Project,
+    Scene(SceneId),
+}
+
+impl SaveDocument {
+    fn ensure_extension(self, path: &mut PathBuf) {
+        match self {
+            Self::Project if !has_extension(path, PROJECT_EXTENSION) => {
+                path.set_extension(PROJECT_EXTENSION);
+            }
+            Self::Scene(_)
+                if !path.file_name().is_some_and(|name| {
+                    name.to_string_lossy()
+                        .to_ascii_lowercase()
+                        .ends_with(SCENE_FILE_SUFFIX)
+                }) =>
+            {
+                path.set_extension(SCENE_FILE_SUFFIX.trim_start_matches('.'));
+            }
+            _ => {}
+        }
+    }
 }
 
 pub(crate) struct ProjectController {
     editor: Entity<TimelineEditor>,
     transport: Entity<TransportController>,
-    animation_selection: Entity<AnimationSelection>,
     session: Entity<ProjectSession>,
     notifications: Entity<UiNotifications>,
-    saved_revision: u64,
     operation: Option<ProjectOperation>,
     _task: Task<()>,
 }
@@ -49,17 +80,14 @@ impl ProjectController {
     pub(crate) fn new(
         editor: Entity<TimelineEditor>,
         transport: Entity<TransportController>,
-        animation_selection: Entity<AnimationSelection>,
         session: Entity<ProjectSession>,
         notifications: Entity<UiNotifications>,
     ) -> Self {
         Self {
             editor,
             transport,
-            animation_selection,
             session,
             notifications,
-            saved_revision: 0,
             operation: None,
             _task: Task::ready(()),
         }
@@ -92,11 +120,15 @@ impl ProjectController {
     }
 
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
-        self.save_to(self.session.read(cx).path().map(Path::to_path_buf), cx);
+        self.save_to(
+            SaveDocument::Project,
+            self.session.read(cx).path().map(Path::to_path_buf),
+            cx,
+        );
     }
 
     pub(crate) fn save_as(&mut self, cx: &mut Context<Self>) {
-        self.save_to(None, cx);
+        self.save_to(SaveDocument::Project, None, cx);
     }
 
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -111,8 +143,14 @@ impl ProjectController {
         }
     }
 
+    fn is_dirty(&self, cx: &App) -> bool {
+        self.session
+            .read(cx)
+            .is_dirty(self.editor.read(cx).project_revision())
+    }
+
     pub(crate) fn window_title(&self, cx: &App) -> String {
-        let dirty = self.editor.read(cx).project_revision() != self.saved_revision;
+        let dirty = self.is_dirty(cx);
         let name = self
             .session
             .read(cx)
@@ -133,11 +171,7 @@ impl ProjectController {
         if self.operation.is_some() {
             return None;
         }
-        let operation = self.session.update(cx, |session, cx| {
-            let operation = session.begin(activity);
-            cx.notify();
-            operation
-        });
+        let operation = self.session.begin_operation(cx, activity);
         self.operation = Some(operation);
         cx.notify();
         Some(operation)
@@ -148,13 +182,7 @@ impl ProjectController {
             return false;
         }
         self.operation = None;
-        let current = self.session.update(cx, |session, cx| {
-            let current = session.finish(operation);
-            if current {
-                cx.notify();
-            }
-            current
-        });
+        let current = self.session.finish_operation(cx, operation);
         cx.notify();
         current
     }
@@ -165,19 +193,17 @@ impl ProjectController {
         update: impl FnOnce(&mut TimelineEditor),
         cx: &mut Context<Self>,
     ) {
-        self.session.update(cx, |session, cx| {
-            session.advance(path);
-            cx.notify();
-        });
         self.transport
             .update(cx, |transport, cx| transport.reset_for_project_change(cx));
-        self.animation_selection
-            .update(cx, |selection, cx| selection.clear(cx));
         self.editor.update(cx, |editor, cx| {
             update(editor);
             cx.notify();
         });
-        self.saved_revision = self.editor.read(cx).project_revision();
+        let revision = self.editor.read(cx).project_revision();
+        self.session.update(cx, |session, cx| {
+            session.advance(path, revision);
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -190,7 +216,7 @@ impl ProjectController {
         if self.operation.is_some() {
             return;
         }
-        if self.editor.read(cx).project_revision() == self.saved_revision {
+        if !self.is_dirty(cx) {
             self.perform_project_change(operation, cx);
             return;
         }
@@ -232,7 +258,7 @@ impl ProjectController {
         self.replace_project(
             None,
             |editor| {
-                editor.reset(ProjectResolution::DEFAULT, FrameRate::FPS_30, Frame::new(0));
+                editor.reset(ProjectResolution::DEFAULT, FrameRate::FPS_30, Frame::ZERO);
             },
             cx,
         );
@@ -255,7 +281,7 @@ impl ProjectController {
         let Some(operation) = self.begin_operation(activity, cx) else {
             return;
         };
-        let plugins = self.editor.read(cx).plugin_registry_arc();
+        let plugins = self.editor.read(cx).plugin_registry().clone();
         let session = self.session.clone();
         self._task = cx.spawn_in(window, async move |controller, cx| {
             let result: Result<_, String> = async {
@@ -318,7 +344,7 @@ impl ProjectController {
                     match result {
                         Ok(Some((path, LoadedDocument::Project(project)))) => {
                             controller.request_project_change(
-                                PendingProjectChange::Open(path, project),
+                                PendingProjectChange::Open(path, Box::new(project)),
                                 window,
                                 cx,
                             );
@@ -336,13 +362,44 @@ impl ProjectController {
         });
     }
 
-    fn save_to(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub(crate) fn save_scene_file(&mut self, cx: &mut Context<Self>) {
+        let root = self.editor.read(cx).active_scene_id();
+        self.save_to(SaveDocument::Scene(root), None, cx);
+    }
+
+    fn save_to(&mut self, document: SaveDocument, path: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(operation) = self.begin_operation(ProjectActivity::Save, cx) else {
             return;
         };
         let current_path = self.session.read(cx).path().map(Path::to_path_buf);
-        // Save captures the current edit immediately; Save As captures after path selection.
-        let snapshot = path.as_ref().map(|_| self.editor.read(cx).snapshot());
+        let editor = self.editor.read(cx);
+        let suggested_name = match document {
+            SaveDocument::Project => current_path
+                .as_deref()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                .unwrap_or("project.zero")
+                .to_owned(),
+            SaveDocument::Scene(root) => {
+                let name: String = editor
+                    .scene(root)
+                    .expect("active scene exists")
+                    .name()
+                    .chars()
+                    .map(|ch| {
+                        if ch.is_control() || "<>:\"/\\|?*".contains(ch) {
+                            '_'
+                        } else {
+                            ch
+                        }
+                    })
+                    .collect();
+                format!("{name}{SCENE_FILE_SUFFIX}")
+            }
+        };
+        // Save As captures after path selection; Save and Save Scene capture now.
+        let snapshot = (path.is_some() || matches!(document, SaveDocument::Scene(_)))
+            .then(|| editor.snapshot());
         let editor = self.editor.clone();
         let session = self.session.clone();
         self._task = cx.spawn(async move |controller, cx| {
@@ -356,13 +413,8 @@ impl ProjectController {
                             .map(Path::to_path_buf)
                             .or_else(|| std::env::current_dir().ok())
                             .unwrap_or_else(|| PathBuf::from("."));
-                        let suggested_name = current_path
-                            .as_deref()
-                            .and_then(Path::file_name)
-                            .and_then(|name| name.to_str())
-                            .unwrap_or("project.zero");
                         let receiver = cx.update(|cx| {
-                            cx.prompt_for_new_path(&initial_directory, Some(suggested_name))
+                            cx.prompt_for_new_path(&initial_directory, Some(&suggested_name))
                         });
                         receiver
                             .await
@@ -377,9 +429,7 @@ impl ProjectController {
                 let Some(mut path) = path else {
                     return Ok(None);
                 };
-                if !has_extension(&path, PROJECT_EXTENSION) {
-                    path.set_extension(PROJECT_EXTENSION);
-                }
+                document.ensure_extension(&mut path);
                 if !session.read_with(cx, |session, _| session.operation_is_current(operation)) {
                     return Ok(None);
                 }
@@ -387,9 +437,19 @@ impl ProjectController {
                     snapshot.unwrap_or_else(|| editor.read_with(cx, |editor, _| editor.snapshot()));
                 let revision = snapshot.project_revision();
                 let output = path.clone();
-                cx.background_spawn(async move { project_files::save(&snapshot, &output) })
-                    .await
-                    .map_err(|error| t!("project.save_failed", error = error).to_string())?;
+                cx.background_spawn(async move {
+                    match document {
+                        SaveDocument::Project => project_files::save(&snapshot, &output),
+                        SaveDocument::Scene(root) => {
+                            project_files::save_scene(&snapshot, root, &output)
+                        }
+                    }
+                })
+                .await
+                .map_err(|error| match document {
+                    SaveDocument::Project => t!("project.save_failed", error = error).to_string(),
+                    SaveDocument::Scene(_) => t!("scene.save_failed", error = error).to_string(),
+                })?;
                 Ok(Some((path, revision)))
             }
             .await;
@@ -400,23 +460,22 @@ impl ProjectController {
                     }
                     match result {
                         Ok(Some((path, revision))) => {
-                            controller.session.update(cx, |session, cx| {
-                                session.set_path(Some(path.clone()));
-                                cx.notify();
-                            });
-                            controller.saved_revision = revision;
+                            if matches!(document, SaveDocument::Project) {
+                                controller.session.update(cx, |session, cx| {
+                                    session.mark_saved(Some(path.clone()), revision);
+                                    cx.notify();
+                                });
+                            }
+                            let name = path
+                                .file_name()
+                                .map(|name| name.to_string_lossy())
+                                .unwrap_or_default();
+                            let message = match document {
+                                SaveDocument::Project => t!("project.save_complete", name = name),
+                                SaveDocument::Scene(_) => t!("scene.save_complete", name = name),
+                            };
                             controller.notifications.update(cx, |notifications, cx| {
-                                notifications.push_success(
-                                    t!(
-                                        "project.save_complete",
-                                        name = path
-                                            .file_name()
-                                            .map(|name| name.to_string_lossy())
-                                            .unwrap_or_default()
-                                    )
-                                    .to_string(),
-                                    cx,
-                                );
+                                notifications.push_success(message.to_string(), cx);
                             });
                         }
                         Ok(None) => {}
@@ -451,7 +510,7 @@ impl ProjectController {
             });
             return false;
         }
-        if self.editor.read(cx).project_revision() == self.saved_revision {
+        if !self.is_dirty(cx) {
             return true;
         }
 

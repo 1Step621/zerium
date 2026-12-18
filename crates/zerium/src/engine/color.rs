@@ -1,6 +1,6 @@
 //! Scalar sRGB transfer functions shared by CPU image processing.
 
-pub(super) fn srgb_to_linear(value: f32) -> f32 {
+pub(crate) fn srgb_to_linear(value: f32) -> f32 {
     let value = value.clamp(0., 1.);
     if value <= 0.04045 {
         value / 12.92
@@ -9,7 +9,7 @@ pub(super) fn srgb_to_linear(value: f32) -> f32 {
     }
 }
 
-pub(super) fn linear_to_srgb(value: f32) -> f32 {
+pub(crate) fn linear_to_srgb(value: f32) -> f32 {
     let value = value.max(0.);
     if value <= 0.0031308 {
         value * 12.92

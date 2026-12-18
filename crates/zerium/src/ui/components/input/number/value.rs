@@ -1,7 +1,6 @@
 use ::ui::input::{NumberInputEvent, StepAction};
-use zerium_core::property::{PropertySchema, PropertyValue, ScalarPropertyType};
 
-pub(in crate::ui) fn snap_to_step(value: f64, step: f64) -> f64 {
+pub(crate) fn snap_to_step(value: f64, step: f64) -> f64 {
     if !step.is_finite() || step <= 0. {
         value
     } else {
@@ -12,86 +11,65 @@ pub(in crate::ui) fn snap_to_step(value: f64, step: f64) -> f64 {
 }
 
 /// An adjustment relative to the value at mouse-down, preserving off-grid values.
-#[derive(Clone)]
-pub(in crate::ui) struct NumericDrag {
-    pub start_x: f32,
-    pub start_value: f64,
-    pub step: f64,
-    pub sensitivity: f64,
+pub(crate) struct NumericDrag {
+    start_x: f32,
+    start_value: f64,
+    step: f64,
+    sensitivity: f64,
 }
 
 impl NumericDrag {
-    pub(in crate::ui) fn value_at(&self, pointer_x: f32, fine: bool) -> f64 {
+    pub(crate) fn new(start_x: f32, start_value: f64, step: f64, sensitivity: f64) -> Self {
+        Self {
+            start_x,
+            start_value,
+            step,
+            sensitivity,
+        }
+    }
+
+    pub(crate) fn value_at(&self, event: &gpui::MouseMoveEvent) -> f64 {
+        let pointer_x = f32::from(event.position.x);
+        let fine = event.modifiers.shift;
         let scale = if fine { 0.1 } else { 1. };
         let delta = f64::from(pointer_x - self.start_x) * self.sensitivity * scale;
         self.start_value + snap_to_step(delta, self.sensitivity.min(self.step) * scale)
     }
 }
 
-/// Numeric display rules shared by inspector controls and animation curves.
+/// Display bounds, units, and gesture steps for one numeric input.
 #[derive(Clone)]
-pub(in crate::ui) struct NumericInputSpec {
-    pub(in crate::ui) suffix: String,
-    pub(in crate::ui) min: f64,
-    pub(in crate::ui) max: f64,
-    pub(in crate::ui) step: f64,
-    pub(in crate::ui) drag_step: Option<f64>,
-    pub(in crate::ui) number: NumericInput,
+pub(crate) struct NumericInputSpec {
+    pub(crate) suffix: String,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    pub(crate) step: f64,
+    pub(crate) drag_step: Option<f64>,
+    pub(crate) number: NumericInput,
 }
 
 impl NumericInputSpec {
-    pub(in crate::ui) fn drag_sensitivity(&self) -> f64 {
+    pub(crate) fn drag_sensitivity(&self) -> f64 {
         if let Some(step) = self.drag_step {
             return step;
         }
         range_drag_sensitivity(self.min, self.max, self.step)
     }
 
-    pub(in crate::ui) fn parse_number(&self, text: &str) -> Option<f64> {
-        self.number.parse_number(text)
-    }
-
-    pub(in crate::ui) fn stepped_value(&self, value: f64, event: &NumberInputEvent) -> f64 {
+    pub(crate) fn stepped_value(&self, value: f64, event: &NumberInputEvent) -> f64 {
         (value + self.number.step_delta(self.step, event)).clamp(self.min, self.max)
     }
 }
 
-pub(in crate::ui) fn numeric_input_spec(
-    property: &PropertySchema,
-    scalar_index: Option<usize>,
-) -> Option<NumericInputSpec> {
-    let scalar_type = property.value_schema().scalar(scalar_index)?.ty.clone();
-    if !property.configuration_ui(scalar_index).is_visible() {
-        return None;
-    }
-    let number = NumericInput::from_scalar(&scalar_type)?;
-    let (min, max) = property
-        .configuration_constraints(scalar_index)
-        .numeric_bounds(&scalar_type)?;
-    let ui = property.configuration_ui(scalar_index);
-    let step = match number {
-        NumericInput::I32 | NumericInput::U32 => f64::from(ui.step()).max(1.),
-        NumericInput::F32 => f64::from(ui.step()),
-    };
-    Some(NumericInputSpec {
-        suffix: ui.unit().to_owned(),
-        min,
-        max,
-        step,
-        drag_step: ui.drag_step().map(f64::from),
-        number,
-    })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::ui) enum NumericInput {
+pub(crate) enum NumericInput {
     F32,
     I32,
     U32,
 }
 
 impl NumericInput {
-    pub(in crate::ui) fn step_delta(&self, step: f64, event: &NumberInputEvent) -> f64 {
+    pub(crate) fn step_delta(&self, step: f64, event: &NumberInputEvent) -> f64 {
         let NumberInputEvent::Step { action, fine } = event;
         let step = step * if *fine { 0.1 } else { 1. };
         let step = match self {
@@ -104,24 +82,11 @@ impl NumericInput {
         }
     }
 
-    pub(in crate::ui) fn from_scalar(scalar: &ScalarPropertyType) -> Option<Self> {
-        match scalar {
-            ScalarPropertyType::F32 => Some(Self::F32),
-            ScalarPropertyType::I32 => Some(Self::I32),
-            ScalarPropertyType::U32 => Some(Self::U32),
-            _ => None,
-        }
-    }
-
-    pub(in crate::ui) fn for_schema(schema: &PropertySchema) -> Option<Self> {
-        Self::from_scalar(schema.scalar_type(None, None)?)
-    }
-
-    pub(in crate::ui) fn step(&self, float_step: f64) -> f64 {
+    pub(crate) fn step(&self, float_step: f64) -> f64 {
         if let Self::F32 = self { float_step } else { 1. }
     }
 
-    pub(in crate::ui) fn format(&self, value: f64) -> String {
+    pub(crate) fn format(&self, value: f64) -> String {
         if *self == Self::F32 && (value as f32).is_finite() {
             (value as f32).to_string()
         } else {
@@ -129,47 +94,45 @@ impl NumericInput {
         }
     }
 
-    pub(in crate::ui) fn value_from_number(&self, value: f64) -> Option<PropertyValue> {
-        let scalar = match self {
-            Self::F32 => ScalarPropertyType::F32,
-            Self::I32 => ScalarPropertyType::I32,
-            Self::U32 => ScalarPropertyType::U32,
-        };
-        scalar.value_from_number(value)
+    pub(crate) fn normalize(&self, value: f64) -> Option<f64> {
+        let (min, max) = self.bounds();
+        if !value.is_finite() || !(min..=max).contains(&value) {
+            return None;
+        }
+        Some(match self {
+            Self::F32 => f64::from(value as f32),
+            Self::I32 => f64::from(value.round() as i32),
+            Self::U32 => f64::from(value.round() as u32),
+        })
     }
 
-    pub(in crate::ui) fn parse_number(&self, text: &str) -> Option<f64> {
-        self.parse(text).and_then(|value| value.numeric_scalar())
+    pub(crate) fn parse(&self, text: &str) -> Option<f64> {
+        let text = text.trim();
+        match self {
+            Self::F32 => {
+                let value = text.parse::<f32>().ok()?;
+                value.is_finite().then_some(f64::from(value))
+            }
+            Self::I32 | Self::U32 => {
+                let value = text.parse::<f64>().ok()?;
+                (value.fract() == 0.)
+                    .then(|| self.normalize(value))
+                    .flatten()
+            }
+        }
     }
 
-    pub(in crate::ui) fn bounds(&self) -> (f64, f64) {
+    pub(crate) fn bounds(&self) -> (f64, f64) {
         match self {
             Self::F32 => (f64::from(f32::MIN), f64::from(f32::MAX)),
             Self::I32 => (f64::from(i32::MIN), f64::from(i32::MAX)),
             Self::U32 => (0., f64::from(u32::MAX)),
         }
     }
-
-    pub(in crate::ui) fn parse(&self, text: &str) -> Option<PropertyValue> {
-        let text = text.trim();
-        match self {
-            // Parse directly into the declared type to avoid double rounding.
-            Self::F32 => {
-                let value = text.parse::<f32>().ok()?;
-                value.is_finite().then_some(PropertyValue::F32(value))
-            }
-            Self::I32 | Self::U32 => {
-                let value: f64 = text.parse().ok()?;
-                (value.fract() == 0.)
-                    .then(|| self.value_from_number(value))
-                    .flatten()
-            }
-        }
-    }
 }
 
 /// Keep range-based drags responsive without making large ranges jump too far.
-pub(in crate::ui) fn range_drag_sensitivity(min: f64, max: f64, step: f64) -> f64 {
+pub(crate) fn range_drag_sensitivity(min: f64, max: f64, step: f64) -> f64 {
     let range = max - min;
     if range == 0. {
         0.

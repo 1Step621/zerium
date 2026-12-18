@@ -1,11 +1,14 @@
-//! Raster and vector still-image readers.
+//! Raster and vector images, including directories of numbered frames.
 mod raster;
 mod resize;
 mod sequence;
 mod svg;
 
+pub(super) use self::{
+    raster::RasterDecodeSession, sequence::SequenceDecodeSession, svg::SvgDecodeSession,
+};
 pub(in crate::engine::input) use self::{
-    raster::{ImageReader, READER_ID as IMAGE_READER_ID},
-    sequence::{ImageSequenceReader, READER_ID as SEQUENCE_READER_ID},
-    svg::{READER_ID as SVG_READER_ID, SvgMediaReader},
+    raster::probe as probe_raster,
+    sequence::{directory_revision, probe as probe_sequence},
+    svg::probe as probe_svg,
 };

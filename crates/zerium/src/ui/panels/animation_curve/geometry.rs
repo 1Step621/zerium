@@ -1,5 +1,5 @@
 //! One plot rectangle for painting, hit testing, and pointer conversion.
-use super::*;
+use crate::ui::panels::animation_curve::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct GraphGeometry {

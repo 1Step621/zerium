@@ -1,66 +1,48 @@
-pub(in crate::engine::processing::visual::gpu) mod cache;
-pub(in crate::engine::processing::visual::gpu) mod textures;
+pub(super) mod textures;
 
-use super::RenderSession;
+use zerium_core::project::BlendMode;
+
 use crate::engine::processing::visual::{
     gpu::{
         PROPERTY_WORD_SIZE, SCENE_FORMAT,
-        device::interface::{GpuComposite, GpuItem},
+        device::{
+            RenderDevice,
+            interface::{GpuComposite, GpuItem},
+        },
         plan::{PassKind, execution::RenderData},
-        texture_2d,
+        session::RenderSession,
+        surface_size_bytes, texture_2d,
     },
-    scene::{
-        RenderEffect, RenderEffectPassKind, RenderError, RenderNodeContent, RenderScene,
-        RenderSize, RenderView, SurfaceRect,
-    },
+    scene::{RenderError, RenderScene, RenderSize, RenderView, SurfaceRect},
 };
-use zerium_core::timeline::BlendMode;
 
 /// Immutable data shared by all draws in one frame.
-pub(in crate::engine::processing::visual::gpu) struct FrameBuffers {
-    pub item_buffer: wgpu::Buffer,
-    pub properties: wgpu::Buffer,
+struct FrameBuffers {
+    item_buffer: wgpu::Buffer,
+    properties: wgpu::Buffer,
 }
 
-pub(in crate::engine::processing::visual::gpu) struct FrameResources {
-    pub(in crate::engine::processing::visual::gpu) composition_size: RenderSize,
-    pub(in crate::engine::processing::visual::gpu) buffers: FrameBuffers,
-    pub(in crate::engine::processing::visual::gpu) scene: RenderTarget,
-    pub(in crate::engine::processing::visual::gpu) output_input: wgpu::BindGroup,
-    pub(in crate::engine::processing::visual::gpu) transparent: RenderTarget,
+pub(super) struct FrameResources {
+    pub(super) composition_size: RenderSize,
+    buffers: FrameBuffers,
+    pub(super) scene: wgpu::TextureView,
+    pub(super) output_input: wgpu::BindGroup,
+    pub(super) transparent: wgpu::TextureView,
 }
 
 /// Render targets and the small uniform that varies with the node's raster extent.
-pub(in crate::engine::processing::visual::gpu) struct NodeResources {
-    pub uniform: Option<wgpu::Buffer>,
-    pub target: RenderTarget,
+pub(super) struct NodeResources {
+    uniform: Option<wgpu::Buffer>,
+    pub(super) target: wgpu::TextureView,
 }
 
-pub(in crate::engine::processing::visual::gpu) struct RenderTarget {
-    pub(in crate::engine::processing::visual::gpu) texture: wgpu::Texture,
-    pub(in crate::engine::processing::visual::gpu) view: wgpu::TextureView,
-}
-
-impl RenderTarget {
-    pub(in crate::engine::processing::visual::gpu) fn size(&self) -> RenderSize {
-        RenderSize {
-            width: self.texture.width(),
-            height: self.texture.height(),
-        }
-    }
-
-    pub(in crate::engine::processing::visual::gpu) fn new(
-        device: &wgpu::Device,
-        size: RenderSize,
-        usage: wgpu::TextureUsages,
-        label: &str,
-    ) -> Self {
-        let texture = texture_2d(device, size, SCENE_FORMAT, usage, label);
-        Self {
-            view: texture.create_view(&Default::default()),
-            texture,
-        }
-    }
+fn render_target(
+    device: &wgpu::Device,
+    size: RenderSize,
+    usage: wgpu::TextureUsages,
+    label: &str,
+) -> wgpu::TextureView {
+    texture_2d(device, size, SCENE_FORMAT, usage, label).create_view(&Default::default())
 }
 
 impl FrameBuffers {
@@ -71,35 +53,29 @@ impl FrameBuffers {
 }
 
 impl FrameResources {
-    pub(in crate::engine::processing::visual::gpu) fn matches_scene(
-        &self,
-        scene: &RenderScene,
-    ) -> bool {
-        self.scene.size() == scene.size && self.composition_size == scene.composition_size
+    pub(super) fn matches_scene(&self, scene: &RenderScene) -> bool {
+        RenderSize::from(&self.scene) == scene.size
+            && self.composition_size == scene.composition_size
     }
 }
 
-pub(in crate::engine::processing::visual::gpu) fn surface_size_bytes(size: RenderSize) -> usize {
-    (size.width as usize)
-        .saturating_mul(size.height as usize)
-        .saturating_mul(8)
-}
-
 impl NodeResources {
-    pub(in crate::engine::processing::visual::gpu) fn satisfies(
-        &self,
-        size: RenderSize,
-        uniform_size: u64,
-    ) -> bool {
-        self.target.size() == size
+    pub(super) fn uniform(&self) -> &wgpu::Buffer {
+        self.uniform
+            .as_ref()
+            .expect("shader allocations have a uniform buffer")
+    }
+
+    pub(super) fn satisfies(&self, size: RenderSize, uniform_size: u64) -> bool {
+        RenderSize::from(&self.target) == size
             && match &self.uniform {
                 Some(buffer) => uniform_size > 0 && buffer.size() == uniform_size,
                 None => uniform_size == 0,
             }
     }
 
-    pub(in crate::engine::processing::visual::gpu) fn size_bytes(&self) -> usize {
-        surface_size_bytes(self.target.size()).saturating_add(
+    pub(super) fn size_bytes(&self) -> usize {
+        surface_size_bytes(RenderSize::from(&self.target)).saturating_add(
             self.uniform
                 .as_ref()
                 .map_or(0, |buffer| buffer.size() as usize),
@@ -108,103 +84,58 @@ impl NodeResources {
 }
 
 impl RenderSession {
-    fn storage_buffer(&self, size: usize, label: &str) -> Result<wgpu::Buffer, RenderError> {
-        let limits = self.shared.gpu.device.limits();
-        if size as u64 > limits.max_buffer_size
-            || size as u64 > limits.max_storage_buffer_binding_size
-        {
-            return Err(RenderError::resource_limit(format!(
-                "{label} exceeds GPU limits"
-            )));
-        }
-        Ok(self
-            .shared
-            .gpu
-            .device
-            .create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: size as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }))
-    }
-
-    fn create_frame_buffers(&self, plan: &RenderData) -> Result<FrameBuffers, RenderError> {
-        let capacity = |len: usize, minimum| {
-            len.max(minimum)
-                .checked_next_power_of_two()
-                .ok_or_else(|| RenderError::resource_limit("frame buffer capacity overflow"))
-        };
-        let item_capacity = capacity(plan.items.len(), 1)?;
-        let property_capacity = capacity(plan.properties.len(), PROPERTY_WORD_SIZE)?;
-        let item_bytes = item_capacity
-            .checked_mul(size_of::<GpuItem>())
-            .ok_or_else(|| RenderError::resource_limit("item buffer size overflow"))?;
-        let item_buffer = self.storage_buffer(item_bytes, "zerium-frame-items")?;
-        let properties = self.storage_buffer(property_capacity, "zerium-frame-properties")?;
-        Ok(FrameBuffers {
-            item_buffer,
-            properties,
-        })
-    }
-
-    pub(in crate::engine::processing::visual::gpu) fn item_bind_group(
+    pub(super) fn item_bind_group(
         &self,
-        items: &wgpu::Buffer,
-        properties: &wgpu::Buffer,
-        surface: &wgpu::Buffer,
+        frame: &FrameResources,
+        resources: &NodeResources,
     ) -> wgpu::BindGroup {
         self.shared
             .gpu
             .device
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("zerium-item-bindings"),
-                layout: &self.shared.item_bind_group_layout,
+                layout: &self.shared.layouts.item,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: items.as_entire_binding(),
+                        resource: frame.buffers.item_buffer.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: properties.as_entire_binding(),
+                        resource: frame.buffers.properties.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: surface.as_entire_binding(),
+                        resource: resources.uniform().as_entire_binding(),
                     },
                 ],
             })
     }
 
-    pub(in crate::engine::processing::visual::gpu) fn pass_bind_group(
+    pub(super) fn pass_bind_group(
         &self,
-        properties: &wgpu::Buffer,
+        frame: &FrameResources,
         resources: &NodeResources,
         kind: PassKind,
     ) -> wgpu::BindGroup {
         let mut entries = vec![
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: resources
-                    .uniform
-                    .as_ref()
-                    .expect("pass nodes have a uniform")
-                    .as_entire_binding(),
+                resource: resources.uniform().as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: properties.as_entire_binding(),
+                resource: frame.buffers.properties.as_entire_binding(),
             },
         ];
         let layout = if let PassKind::Compute { .. } = kind {
             entries.push(wgpu::BindGroupEntry {
                 binding: 2,
-                resource: wgpu::BindingResource::TextureView(&resources.target.view),
+                resource: wgpu::BindingResource::TextureView(&resources.target),
             });
-            &self.shared.compute_bind_group_layout
+            &self.shared.layouts.compute
         } else {
-            &self.shared.pass_bind_group_layout
+            &self.shared.layouts.pass
         };
         self.shared
             .gpu
@@ -215,53 +146,94 @@ impl RenderSession {
                 entries: &entries,
             })
     }
+}
 
-    pub(in crate::engine::processing::visual::gpu) fn prepare_frame_resources<'a>(
-        &self,
-        resources: &'a mut Option<FrameResources>,
-        scene: &RenderScene,
-        plan: &RenderData,
-    ) -> Result<&'a mut FrameResources, RenderError> {
-        if resources
-            .as_ref()
-            .is_none_or(|frame| !frame.matches_scene(scene))
-        {
-            *resources = Some(self.create_frame_resources(scene, plan)?);
-        }
-        let frame = resources.as_mut().expect("frame resources were created");
-        // Buffer growth does not change image contents or output geometry.
-        if !frame.buffers.satisfies(plan) {
-            frame.buffers = self.create_frame_buffers(plan)?;
-        }
-        Ok(frame)
+fn storage_buffer(
+    device: &wgpu::Device,
+    size: usize,
+    label: &str,
+) -> Result<wgpu::Buffer, RenderError> {
+    let limits = device.limits();
+    if size as u64 > limits.max_buffer_size || size as u64 > limits.max_storage_buffer_binding_size
+    {
+        return Err(RenderError::ResourceLimit(format!(
+            "{label} exceeds GPU limits"
+        )));
+    }
+    Ok(device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: size as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    }))
+}
+
+impl FrameBuffers {
+    fn new(device: &wgpu::Device, plan: &RenderData) -> Result<FrameBuffers, RenderError> {
+        let capacity = |len: usize, minimum| {
+            len.max(minimum)
+                .checked_next_power_of_two()
+                .ok_or_else(|| RenderError::ResourceLimit("frame buffer capacity overflow".into()))
+        };
+        let item_capacity = capacity(plan.items.len(), 1)?;
+        let property_capacity = capacity(plan.properties.len(), PROPERTY_WORD_SIZE)?;
+        let item_bytes = item_capacity
+            .checked_mul(size_of::<GpuItem>())
+            .ok_or_else(|| RenderError::ResourceLimit("item buffer size overflow".into()))?;
+        let item_buffer = storage_buffer(device, item_bytes, "zerium-frame-items")?;
+        let properties = storage_buffer(device, property_capacity, "zerium-frame-properties")?;
+        Ok(FrameBuffers {
+            item_buffer,
+            properties,
+        })
     }
 
-    fn create_frame_resources(
-        &self,
+    fn upload(&self, queue: &wgpu::Queue, data: &RenderData) {
+        if !data.items.is_empty() {
+            queue.write_buffer(&self.item_buffer, 0, bytemuck::cast_slice(&data.items));
+        }
+        if !data.properties.is_empty() {
+            queue.write_buffer(&self.properties, 0, &data.properties);
+        }
+    }
+}
+
+impl FrameResources {
+    pub(super) fn upload(
+        &mut self,
+        shared: &RenderDevice,
+        data: &RenderData,
+    ) -> Result<(), RenderError> {
+        // Growing the buffers preserves the current image and output geometry.
+        if !self.buffers.satisfies(data) {
+            self.buffers = FrameBuffers::new(&shared.gpu.device, data)?;
+        }
+        self.buffers.upload(&shared.gpu.queue, data);
+        Ok(())
+    }
+
+    pub(super) fn new(
+        shared: &RenderDevice,
         scene: &RenderScene,
         plan: &RenderData,
     ) -> Result<FrameResources, RenderError> {
-        let buffers = self.create_frame_buffers(plan)?;
-        let target = RenderTarget::new(
-            &self.shared.gpu.device,
+        let buffers = FrameBuffers::new(&shared.gpu.device, plan)?;
+        let target = render_target(
+            &shared.gpu.device,
             scene.size,
             wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
             "zerium-scene-linear-texture",
         );
-        let info = self
-            .shared
-            .gpu
-            .device
-            .create_buffer(&wgpu::BufferDescriptor {
-                label: Some("zerium-output-info"),
-                size: size_of::<GpuComposite>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
+        let info = shared.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("zerium-output-info"),
+            size: size_of::<GpuComposite>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let viewport = SurfaceRect::viewport(scene.composition_size);
-        self.shared.gpu.queue.write_buffer(
+        shared.gpu.queue.write_buffer(
             &info,
             0,
             bytemuck::bytes_of(&GpuComposite::new(
@@ -273,9 +245,9 @@ impl RenderSession {
                 BlendMode::Normal,
             )),
         );
-        let output_input = self.composite_input_bind_group(&target.view, &info);
-        let empty = RenderTarget::new(
-            &self.shared.gpu.device,
+        let output_input = shared.composite_input_bind_group(&target, &info);
+        let empty = render_target(
+            &shared.gpu.device,
             RenderSize {
                 width: 1,
                 height: 1,
@@ -291,13 +263,10 @@ impl RenderSession {
             transparent: empty,
         })
     }
+}
 
-    pub(in crate::engine::processing::visual::gpu) fn create_node_resources(
-        &self,
-        size: RenderSize,
-        uniform_size: u64,
-    ) -> NodeResources {
-        let device = &self.shared.gpu.device;
+impl NodeResources {
+    pub(super) fn new(device: &wgpu::Device, size: RenderSize, uniform_size: u64) -> NodeResources {
         let uniform = (uniform_size > 0).then(|| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("zerium-node-uniform"),
@@ -306,7 +275,7 @@ impl RenderSession {
                 mapped_at_creation: false,
             })
         });
-        let target = RenderTarget::new(
+        let target = render_target(
             device,
             size,
             wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -317,72 +286,5 @@ impl RenderSession {
             "zerium-node-target",
         );
         NodeResources { uniform, target }
-    }
-
-    pub(in crate::engine::processing::visual::gpu) fn validate_scene(
-        &self,
-        scene: &RenderScene,
-    ) -> Result<(), RenderError> {
-        if scene.size.width == 0 || scene.size.height == 0 {
-            return Err(RenderError::backend(
-                "render width and height must both be non-zero",
-            ));
-        }
-
-        let limits = self.shared.gpu.device.limits();
-        // Intermediate extents are validated individually by SurfaceOutput::resolve.
-        // The output target is the only unconditional full-frame allocation.
-        if scene.size.width > limits.max_texture_dimension_2d
-            || scene.size.height > limits.max_texture_dimension_2d
-        {
-            return Err(RenderError::resource_limit(format!(
-                "render size {}x{} exceeds GPU limit {}",
-                scene.size.width, scene.size.height, limits.max_texture_dimension_2d,
-            )));
-        }
-
-        let mut item_count = 0_u64;
-        for node in &scene.nodes {
-            let effects: &[RenderEffect] = match &node.content {
-                RenderNodeContent::Item(item) => {
-                    item_count += 1;
-                    if item_count > u64::from(u32::MAX) {
-                        return Err(RenderError::backend("too many visible items in one frame"));
-                    }
-                    if !self.shared.item_pipelines.contains_key(&item.shader) {
-                        return Err(RenderError::backend(format!(
-                            "item shader '{}' is not registered",
-                            item.shader
-                        )));
-                    }
-                    &[]
-                }
-                RenderNodeContent::Scene { .. } => &[],
-                RenderNodeContent::Effect { effect, .. } => std::slice::from_ref(effect),
-                RenderNodeContent::Frame(frame) => {
-                    self.shared.frame_extent(frame)?;
-                    &[]
-                }
-                RenderNodeContent::View { .. } => &[],
-            };
-            for pass in effects.iter().flat_map(|effect| &effect.passes) {
-                let registered = match &pass.kind {
-                    RenderEffectPassKind::Render | RenderEffectPassKind::Temporal(_) => {
-                        self.shared.effect_pipelines.contains_key(&pass.shader)
-                    }
-                    RenderEffectPassKind::Compute(_) => {
-                        self.shared.compute_pipelines.contains_key(&pass.shader)
-                    }
-                };
-                if !registered {
-                    return Err(RenderError::backend(format!(
-                        "effect shader '{}' is not registered",
-                        pass.shader
-                    )));
-                }
-            }
-        }
-
-        Ok(())
     }
 }

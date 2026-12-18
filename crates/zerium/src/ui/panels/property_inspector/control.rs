@@ -1,22 +1,72 @@
-use super::*;
+use std::{ops::RangeInclusive, path::PathBuf};
 
-#[derive(Clone)]
+use zerium_core::{
+    project::PropertyReader,
+    property::{EnumPropertyType, PropertyCoord, TextEditor},
+};
+
+use crate::ui::panels::{
+    property_input::{numeric_input_spec, numeric_text},
+    property_inspector::*,
+};
+
+pub(super) enum PropertyControl {
+    Scalar(ScalarControl),
+    Tuple {
+        label_id: String,
+        label: String,
+        children: Vec<ScalarControl>,
+    },
+    Array(ArrayControl),
+}
+
+pub(super) struct ArrayControl {
+    pub(super) target: PropertyAddress,
+    pub(super) label: String,
+    pub(super) length: RangeInclusive<usize>,
+    pub(super) tuple_elements: bool,
+    pub(super) rows: Vec<Vec<ScalarControl>>,
+}
+
+pub(super) struct ScalarControl {
+    pub(super) meta: ControlMeta,
+    pub(super) input: ScalarInput,
+}
+
+pub(super) enum ScalarInput {
+    Bool(bool),
+    Color([f32; 4]),
+    Text {
+        value: String,
+        editor: TextEditor,
+    },
+    Choice {
+        value: u32,
+        variants: EnumPropertyType,
+    },
+    File {
+        path: Option<PathBuf>,
+        directory: bool,
+        description: Option<String>,
+    },
+    Number {
+        value: f64,
+        spec: NumericInputSpec,
+        applied_value: Option<String>,
+    },
+}
+
 pub(super) struct ControlMeta {
-    pub target: PropertyAddress,
-    pub label: String,
-    pub scalar_label: Option<String>,
-    pub animatable: bool,
-    pub read_only: bool,
-    pub animation_enabled: bool,
-    pub animation_stops: Vec<AnimationStopControl>,
-    pub binding: Option<SceneFieldBinding>,
+    pub(super) target: ScalarAddress,
+    pub(super) label: String,
+    pub(super) scalar_label: Option<String>,
+    pub(super) animation: AnimationState,
+    pub(super) binding: Option<BindingState>,
 }
 
 impl ControlMeta {
     pub(super) fn is_bound(&self) -> bool {
-        self.binding
-            .as_ref()
-            .is_some_and(|binding| binding.connected.is_some())
+        matches!(self.binding, Some(BindingState::Connected { .. }))
     }
 
     pub(super) fn id(&self) -> ControlId {
@@ -24,389 +74,165 @@ impl ControlMeta {
     }
 }
 
-#[derive(Clone)]
-pub(super) struct AnimationStopControl {
-    pub id: ControlId,
-    pub plan: AnimationValuePlan,
+pub(super) enum BindingState {
+    Connected { variable_id: String, label: String },
+    Available(Vec<(String, String)>),
 }
 
-#[derive(Clone)]
-pub(super) struct ValueControl<T> {
-    pub common: ControlMeta,
-    pub value: T,
+pub(super) enum AnimationState {
+    Unsupported,
+    Disabled,
+    // The track exists but the current segment has no editable targets.
+    ReadOnly,
+    Enabled(Vec<AnimationValuePlan>),
 }
 
-#[derive(Clone)]
-pub(super) struct FileControl {
-    pub common: ControlMeta,
-    pub value: Option<std::path::PathBuf>,
-    pub directory: bool,
-    pub description: Option<String>,
-}
+impl AnimationState {
+    pub(super) fn is_supported(&self) -> bool {
+        !matches!(self, Self::Unsupported)
+    }
 
-#[derive(Clone)]
-pub(super) struct NumberControl {
-    pub common: ControlMeta,
-    pub value: f64,
-    pub spec: NumericInputSpec,
-    pub applied_value: Option<String>,
-}
+    pub(super) fn is_enabled(&self) -> bool {
+        matches!(self, Self::ReadOnly | Self::Enabled(_))
+    }
 
-#[derive(Clone)]
-pub(super) struct TextControl {
-    pub common: ControlMeta,
-    pub value: String,
-    pub multiline: bool,
-}
+    pub(super) fn is_read_only(&self) -> bool {
+        matches!(self, Self::ReadOnly)
+    }
 
-#[derive(Clone)]
-pub(super) struct ChoiceControl {
-    pub common: ControlMeta,
-    pub value: u32,
-    pub options: Vec<(String, u32)>,
-}
-
-#[derive(Clone)]
-pub(super) struct TupleControl {
-    pub target: PropertyAddress,
-    pub label: String,
-    pub children: Vec<Control>,
-    pub aspect_ratio_lock: Option<AspectRatioControl>,
-}
-
-#[derive(Clone)]
-pub(super) struct ArrayRow {
-    pub element_id: PropertyElementId,
-    pub controls: Vec<Control>,
-}
-
-#[derive(Clone)]
-pub(super) struct ArrayControl {
-    pub target: PropertyAddress,
-    pub property: PropertySchema,
-    pub rows: Vec<ArrayRow>,
-    pub has_scene_binding: bool,
-}
-
-#[derive(Clone)]
-pub(super) struct EffectControl {
-    pub id: EffectInstanceId,
-    pub label: String,
-    pub hidden: bool,
-    pub children: Vec<Control>,
-}
-
-#[derive(Clone)]
-pub(super) struct AspectRatioControl {
-    pub address: PropertyAddress,
-    pub locked: bool,
-}
-
-#[derive(Clone)]
-pub(super) enum Control {
-    File(FileControl),
-    Number(NumberControl),
-    Text(TextControl),
-    Bool(ValueControl<bool>),
-    Choice(ChoiceControl),
-    Color(ValueControl<[f32; 4]>),
-    Tuple(TupleControl),
-    Array(Box<ArrayControl>),
-    Effect(EffectControl),
-}
-
-impl Control {
-    pub(super) fn id(&self) -> ControlId {
+    pub(super) fn stops(&self) -> &[AnimationValuePlan] {
         match self {
-            Self::Tuple(tuple) => ControlId::Group(tuple.target.clone()),
-            Self::Array(array) => ControlId::Group(array.target.clone()),
-            Self::Effect(effect) => ControlId::EffectGroup(effect.id),
-            Self::File(control) => control.common.id(),
-            Self::Number(control) => control.common.id(),
-            Self::Text(control) => control.common.id(),
-            Self::Bool(control) => control.common.id(),
-            Self::Choice(control) => control.common.id(),
-            Self::Color(control) => control.common.id(),
+            Self::Enabled(stops) => stops,
+            _ => &[],
         }
-    }
-
-    pub(super) fn common(&self) -> Option<&ControlMeta> {
-        match self {
-            Self::Number(control) => Some(&control.common),
-            Self::Text(control) => Some(&control.common),
-            Self::Bool(control) => Some(&control.common),
-            Self::Choice(control) => Some(&control.common),
-            Self::Color(control) => Some(&control.common),
-            Self::File(control) => Some(&control.common),
-            Self::Tuple(_) | Self::Array(_) | Self::Effect(_) => None,
-        }
-    }
-
-    pub(super) fn children(&self) -> impl Iterator<Item = &Control> {
-        let (children, rows): (&[Control], &[ArrayRow]) = match self {
-            Self::Tuple(tuple) => (&tuple.children, &[]),
-            Self::Array(array) => (&[], &array.rows),
-            Self::Effect(effect) => (&effect.children, &[]),
-            _ => (&[], &[]),
-        };
-        children
-            .iter()
-            .chain(rows.iter().flat_map(|row| &row.controls))
     }
 }
 
-#[derive(Clone, Default)]
-pub(super) struct ControlTree {
-    pub roots: Vec<Control>,
-}
-
-impl ControlTree {
-    pub(super) fn animation_stop(&self, id: &ControlId) -> Option<&AnimationStopControl> {
-        fn find<'a>(control: &'a Control, id: &ControlId) -> Option<&'a AnimationStopControl> {
-            control
-                .common()
-                .and_then(|common| common.animation_stops.iter().find(|stop| &stop.id == id))
-                .or_else(|| control.children().find_map(|child| find(child, id)))
-        }
-
-        self.roots.iter().find_map(|control| find(control, id))
-    }
-}
-
-struct ControlResolution<'a> {
+pub(super) struct ControlResolution<'a> {
     editor: &'a TimelineEditor,
-    item: &'a EvaluatedItem,
-    playhead: TimelineTime,
-    variables: &'a [SceneVariable],
+    item: &'a TimelineItem,
+    values: PropertyReader<'a>,
 }
 
-impl ControlTree {
-    pub(super) fn resolve(editor: &TimelineEditor, item: &EvaluatedItem) -> Self {
-        let resolution = ControlResolution {
+impl<'a> ControlResolution<'a> {
+    pub(super) fn new(editor: &'a TimelineEditor, item: &'a TimelineItem) -> Self {
+        Self {
             editor,
             item,
-            playhead: zerium_core::timeline::TimelineTime::from_frame(editor.playhead()),
-            variables: editor.active_scene().variables(),
-        };
-        let item_controls = resolution.property_controls(None);
-        let effect_groups: Vec<Control> = editor
-            .item(item.source_id)
-            .into_iter()
-            .flat_map(|item| &item.effects)
-            .map(|effect| {
-                let controls = resolution.property_controls(Some(effect.id));
-                Control::Effect(EffectControl {
-                    id: effect.id,
-                    label: effect.schema().label().to_owned(),
-                    hidden: effect.hidden,
-                    children: controls,
-                })
-            })
-            .collect();
-
-        let roots = item_controls.into_iter().chain(effect_groups).collect();
-        Self { roots }
+            values: editor.property_reader(
+                item,
+                Time::from_frame(editor.playhead(), editor.frame_rate()),
+            ),
+        }
     }
 }
 
 impl ControlResolution<'_> {
-    fn leaf_control(
+    fn animation_state(&self, scalar: &ScalarSchema, address: &ScalarAddress) -> AnimationState {
+        if !scalar.animatable() {
+            return AnimationState::Unsupported;
+        }
+        if self.editor.animation_track(address).is_none() {
+            return AnimationState::Disabled;
+        }
+        match self
+            .editor
+            .property_animation_stops(address, self.editor.playhead())
+        {
+            Some(stops) => AnimationState::Enabled(stops),
+            None => AnimationState::ReadOnly,
+        }
+    }
+
+    fn scalar_control(
         &self,
         property: &PropertySchema,
-        address: PropertyAddress,
-        label: String,
-        ty: &ScalarPropertyType,
-    ) -> ControlMeta {
-        let scalar_index = address.scalar_index;
-        let animation_enabled = self.editor.animation_track(&address).is_some();
-        let stops = if animation_enabled {
-            self.animation_stop_controls(&address)
-        } else {
-            Some(Vec::new())
+        address: ScalarAddress,
+        value: ScalarValue,
+    ) -> Option<ScalarControl> {
+        let coord = address.coord();
+        let scalar = property.scalar(coord)?;
+        let ui = scalar.ui();
+        let input = match (scalar.ty(), value) {
+            (
+                ScalarPropertyType::F32 | ScalarPropertyType::I32 | ScalarPropertyType::U32,
+                value,
+            ) => ScalarInput::Number {
+                applied_value: self.applied_argument_value_text(&address, &value),
+                value: value.as_number()?,
+                spec: numeric_input_spec(scalar)?,
+            },
+            (ScalarPropertyType::File, ScalarValue::File(path)) => ScalarInput::File {
+                description: path.as_deref().and_then(|path| self.file_description(path)),
+                path,
+                directory: ui.selects_directory(),
+            },
+            (ScalarPropertyType::Color, ScalarValue::Color(value)) => ScalarInput::Color(value),
+            (ScalarPropertyType::Bool, ScalarValue::Bool(value)) => ScalarInput::Bool(value),
+            (ScalarPropertyType::String, ScalarValue::String(value)) => ScalarInput::Text {
+                value,
+                editor: ui.editor(),
+            },
+            (ScalarPropertyType::Enum(variants), ScalarValue::Enum(value)) => {
+                ScalarInput::Choice { value, variants }
+            }
+            _ => return None,
         };
-        let scene_bindable = property.is_scene_bindable(scalar_index);
-        let binding = self.scene_field_binding(
-            animation_enabled,
-            scene_bindable,
-            SceneBindingTarget::new(
-                address.item_id,
-                SceneBindingOwner::from_effect(address.effect_id),
-                address.property_id.clone(),
-                address.element_id,
-                scalar_index,
-            ),
-            ty,
-        );
-        ControlMeta {
+        let (label, scalar_label) = scalar_labels(property, coord, scalar);
+        let animation = self.animation_state(scalar, &address);
+        let binding = if scalar.scene_bindable() && !animation.is_enabled() {
+            self.binding_state(&address, &scalar.ty())
+        } else {
+            None
+        };
+        let meta = ControlMeta {
             target: address,
             label,
-            scalar_label: property.configuration_label(scalar_index),
-            animatable: property.is_animatable(scalar_index),
-            read_only: stops.is_none(),
-            animation_enabled,
-            animation_stops: stops.unwrap_or_default(),
+            scalar_label,
+            animation,
             binding,
-        }
+        };
+        Some(ScalarControl { meta, input })
     }
 
-    fn leaf_controls(
+    fn applied_argument_value_text(
         &self,
-        property: &PropertySchema,
-        value: &PropertyValue,
-        effect_id: Option<EffectInstanceId>,
-        element: Option<(usize, PropertyElementId)>,
-    ) -> Vec<Control> {
-        if !property.is_visible() {
-            return Vec::new();
+        target: &ScalarAddress,
+        authored: &ScalarValue,
+    ) -> Option<String> {
+        if target.effect_id().is_some() {
+            return None;
         }
-        let label = element.map_or_else(
-            || property.label().to_owned(),
-            |(index, _)| format!("{} {}", property.label(), index + 1),
-        );
-        let tuple = property.value_schema().tuple().is_some();
-        property
-            .value_schema()
-            .scalars()
-            .iter()
-            .enumerate()
-            .filter_map(|(index, scalar)| {
-                let scalar_index = tuple.then_some(index);
-                let scalar_type = &scalar.ty;
-                let value = value.scalar_at(scalar_index)?.clone();
-                let scalar_ui = property.configuration_ui(scalar_index);
-                if !scalar_ui.is_visible() {
-                    return None;
-                }
-                let label = scalar_index.map_or_else(
-                    || label.clone(),
-                    |index| {
-                        format!(
-                            "{label} {}",
-                            scalar_ui
-                                .label()
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| (index + 1).to_string())
-                        )
-                    },
-                );
-                let common = self.leaf_control(
-                    property,
-                    PropertyAddress {
-                        item_id: self.item.source_id,
-                        effect_id,
-                        property_id: property.id().to_owned(),
-                        element_id: element.map(|(_, id)| id),
-                        scalar_index,
-                    },
-                    label,
-                    scalar_type,
-                );
-                let control = match (scalar_type, value) {
-                    (
-                        ScalarPropertyType::F32 | ScalarPropertyType::I32 | ScalarPropertyType::U32,
-                        value,
-                    ) => {
-                        let applied_value = (|| {
-                            if effect_id.is_some() {
-                                return None;
-                            }
-                            let scene = self.editor.scene(self.item.scene_id()?)?;
-                            let argument = scene.argument(property.id())?;
-                            let authored = self
-                                .editor
-                                .evaluated_property_value(&common.target, self.playhead)?;
-                            let applied = argument.apply_argument_limits(&authored)?;
-                            (applied != authored)
-                                .then(|| applied.numeric_text())
-                                .flatten()
-                        })();
-                        Control::Number(NumberControl {
-                            common,
-                            value: value.numeric_scalar()?,
-                            spec: numeric_input_spec(property, scalar_index)?,
-                            applied_value,
-                        })
-                    }
-                    (ScalarPropertyType::File, PropertyValue::File(value)) => {
-                        let description = value
-                            .as_deref()
-                            .and_then(|path| self.editor.media_cache().file(path))
-                            .and_then(|file| {
-                                file.media.iter().find_map(|reading| {
-                                    match &reading.metadata.as_ref()?.kind {
-                                        zerium_core::media::MediaKind::ImageSequence {
-                                            width,
-                                            height,
-                                            frames,
-                                            ..
-                                        } => Some(
-                                            rust_i18n::t!(
-                                                "inspector.sequence_info",
-                                                count = frames.len(),
-                                                width = width,
-                                                height = height
-                                            )
-                                            .to_string(),
-                                        ),
-                                        _ => None,
-                                    }
-                                })
-                            });
-                        Control::File(FileControl {
-                            common,
-                            value,
-                            directory: scalar_ui.selects_directory(),
-                            description,
-                        })
-                    }
-                    (ScalarPropertyType::Color, PropertyValue::Color(value)) => {
-                        Control::Color(ValueControl { common, value })
-                    }
-                    (ScalarPropertyType::Bool, PropertyValue::Bool(value)) => {
-                        Control::Bool(ValueControl { common, value })
-                    }
-                    (ScalarPropertyType::String, PropertyValue::String(value)) => {
-                        Control::Text(TextControl {
-                            common,
-                            value,
-                            multiline: scalar_ui.is_multiline(),
-                        })
-                    }
-                    (ScalarPropertyType::Enum(enumeration), PropertyValue::Enum(value)) => {
-                        Control::Choice(ChoiceControl {
-                            common,
-                            value,
-                            options: enumeration
-                                .options()
-                                .into_iter()
-                                .map(|(value, label)| (label, value))
-                                .collect(),
-                        })
-                    }
-                    _ => return None,
-                };
-                Some(control)
-            })
-            .collect()
+        let scene = self.editor.scene(self.item.scene_id()?)?;
+        let argument = scene.argument(target.property().property_id())?;
+        let applied = argument.apply_limits(authored)?;
+        (&applied != authored)
+            .then(|| numeric_text(&applied))
+            .flatten()
     }
 
-    fn aspect_ratio_control(
-        &self,
-        effect_id: Option<EffectInstanceId>,
-        property: &PropertySchema,
-    ) -> Option<AspectRatioControl> {
-        let item = self.editor.item(self.item.source_id)?;
-        item.aspect_lock_property(effect_id)
-            .filter(|declared| declared.id() == property.id())?;
-        Some(AspectRatioControl {
-            address: PropertyAddress {
-                item_id: item.id,
-                effect_id,
-                property_id: property.id().to_owned(),
-                element_id: None,
-                scalar_index: None,
-            },
-            locked: item.aspect_ratio(effect_id).is_some(),
+    fn file_description(&self, path: &std::path::Path) -> Option<String> {
+        let file = self.editor.media_cache().file(path)?;
+        file.media.iter().find_map(|reading| {
+            if let zerium_core::media::MediaKind::ImageSequence {
+                width,
+                height,
+                frames,
+                ..
+            } = &reading.metadata.as_ref()?.kind
+            {
+                Some(
+                    rust_i18n::t!(
+                        "inspector.sequence_info",
+                        count = frames.len(),
+                        width = width,
+                        height = height
+                    )
+                    .to_string(),
+                )
+            } else {
+                None
+            }
         })
     }
 
@@ -414,140 +240,77 @@ impl ControlResolution<'_> {
         &self,
         effect_id: Option<EffectInstanceId>,
         property: &PropertySchema,
-    ) -> Option<Control> {
-        if let Some(group) = self.elements_group(effect_id, property) {
-            return Some(group);
+    ) -> Option<PropertyControl> {
+        let target = PropertyAddress::new(self.item.id(), effect_id, property.id());
+        let scalar = |element, component| {
+            let coord = PropertyCoord::new(element, component);
+            let value = self.values.value(effect_id, property, coord)?;
+            self.scalar_control(property, target.at(coord), value)
+        };
+        if property.single_scalar().is_some() {
+            return scalar(0, 0).map(PropertyControl::Scalar);
         }
-        let value = self
-            .item
-            .property_values(effect_id)?
-            .property(property.id())?;
-        let children = self.leaf_controls(property, value, effect_id, None);
+        let element_controls = |element| {
+            (0..property.components().len())
+                .filter_map(|component| scalar(element, component))
+                .collect::<Vec<_>>()
+        };
+        if let Some(bounds) = property.array_bounds() {
+            let len = self.values.array_len(effect_id, property.id())?;
+            let rows = (0..len).map(element_controls).collect();
+            return Some(PropertyControl::Array(ArrayControl {
+                target,
+                label: property.label().to_owned(),
+                length: bounds.clone(),
+                tuple_elements: property.is_tuple(),
+                rows,
+            }));
+        }
+        let children = element_controls(0);
         if children.is_empty() {
             return None;
         }
-        if let ValueSchema::Tuple(_) = property.value_schema() {
-            Some(Control::Tuple(TupleControl {
-                target: PropertyAddress {
-                    item_id: self.item.source_id,
-                    effect_id,
-                    property_id: property.id().to_owned(),
-                    element_id: None,
-                    scalar_index: None,
-                },
-                label: property.label().to_owned(),
-                children,
-                aspect_ratio_lock: self.aspect_ratio_control(effect_id, property),
-            }))
-        } else {
-            children.into_iter().next()
-        }
+        Some(PropertyControl::Tuple {
+            label_id: format!(
+                "tuple-label-{:?}-{effect_id:?}-{}",
+                self.item.id(),
+                property.id()
+            ),
+            label: property.label().to_owned(),
+            children,
+        })
     }
 
-    fn elements_group(
+    pub(super) fn property_controls(
         &self,
         effect_id: Option<EffectInstanceId>,
-        property: &PropertySchema,
-    ) -> Option<Control> {
-        if !property.is_visible() {
-            return None;
-        }
-        property.array()?;
-        let value = self
-            .item
-            .property_values(effect_id)?
-            .property(property.id())?;
-        let PropertyValue::Array(values) = value else {
-            return None;
-        };
-        let target = PropertyAddress {
-            item_id: self.item.source_id,
-            property_id: property.id().to_owned(),
-            effect_id,
-            element_id: None,
-            scalar_index: None,
-        };
-        let has_scene_binding = self
-            .editor
-            .active_scene()
-            .bindings_for(&target)
-            .any(|(_, binding)| binding.element_id().is_some());
-        let rows = values
-            .iter()
-            .enumerate()
-            .map(|(index, element)| ArrayRow {
-                element_id: element.element_id(),
-                controls: self.leaf_controls(
-                    property,
-                    element.value(),
-                    effect_id,
-                    Some((index, element.element_id())),
-                ),
-            })
-            .collect();
-        Some(Control::Array(Box::new(ArrayControl {
-            target,
-            property: property.clone(),
-            rows,
-            has_scene_binding,
-        })))
-    }
-
-    fn property_controls(&self, effect_id: Option<EffectInstanceId>) -> Vec<Control> {
+    ) -> Vec<PropertyControl> {
         self.editor
-            .evaluated_property_schemas(self.item, effect_id)
+            .property_schemas(self.item, effect_id)
+            .into_iter()
             .filter_map(|property| self.property_control(effect_id, property))
             .collect()
     }
 
-    fn animation_stop_controls(
+    fn binding_state(
         &self,
-        target: &PropertyAddress,
-    ) -> Option<Vec<AnimationStopControl>> {
-        Some(
-            self.editor
-                .property_animation_stops(target, self.playhead)?
-                .into_iter()
-                .map(|plan| AnimationStopControl {
-                    id: ControlId::AnimationStop {
-                        property: target.clone(),
-                        stop: plan.index(),
-                    },
-                    plan,
-                })
-                .collect(),
-        )
-    }
-
-    fn scene_field_binding(
-        &self,
-        animation_enabled: bool,
-        scene_bindable: bool,
-        target: SceneBindingTarget,
+        target: &ScalarAddress,
         ty: &ScalarPropertyType,
-    ) -> Option<SceneFieldBinding> {
-        if animation_enabled || !scene_bindable {
-            return None;
+    ) -> Option<BindingState> {
+        if let Some(variable) = self.editor.binding_for(target) {
+            return Some(BindingState::Connected {
+                variable_id: variable.id().to_owned(),
+                label: variable.label().to_owned(),
+            });
         }
-        let connected = self
+        let variables = self
             .editor
             .active_scene()
-            .bindings_for(target.address())
-            .find(|(_, binding)| *binding == &target)
-            .map(|(variable, _)| (variable.id().to_owned(), variable.label().to_owned()));
-        let compatible = self
-            .variables
+            .variables()
             .iter()
-            .filter(|argument| argument.ty().same_type(ty))
-            .map(|argument| (argument.id().to_owned(), argument.label().to_owned()))
+            .filter(|variable| &variable.ty() == ty)
+            .map(|variable| (variable.id().to_owned(), variable.label().to_owned()))
             .collect::<Vec<_>>();
-        if connected.is_none() && compatible.is_empty() {
-            return None;
-        }
-        Some(SceneFieldBinding {
-            target,
-            connected,
-            compatible,
-        })
+        (!variables.is_empty()).then_some(BindingState::Available(variables))
     }
 }

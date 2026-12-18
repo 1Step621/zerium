@@ -1,18 +1,20 @@
-use rust_i18n::t;
-use std::time::Instant;
-
 use gpui::{App, Context, Entity};
+use rust_i18n::t;
+use zerium_core::{
+    project::TimelineEditor,
+    time::{Frame, Time, clock},
+};
 
 use crate::{
+    app::project::TimelineEditorEntityExt as _,
     engine::{
         output::audio::{
             AudioPlaybackEngine, AudioPlaybackError, AudioPlaybackEvent, PlaybackClock,
         },
         processing::audio::PlaybackRate,
     },
-    ui::{TimelineEditorEntityExt, workspace::notifications::UiNotifications},
+    ui::workspace::notifications::UiNotifications,
 };
-use zerium_core::timeline::{Frame, TimelineEditor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScrubSource {
@@ -22,43 +24,41 @@ pub(crate) enum ScrubSource {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct PlaybackSession {
-    start_frame: Frame,
-    start_seconds: f64,
-    started_at: Instant,
+pub(crate) struct PlaybackSession {
+    return_frame: Frame,
+    anchor_time: Time,
+    anchored_at: Time,
     clock: PlaybackClock,
-    rate: PlaybackRate,
+    pub(crate) rate: PlaybackRate,
     audio_recovery_attempted: bool,
 }
 
 impl PlaybackSession {
-    fn seconds(&mut self, audio: Option<f64>, displayed: f64, now: Instant) -> f64 {
+    fn time_at(&mut self, audio_time: Option<Time>, displayed_time: Time, now: Time) -> Time {
         match self.clock {
-            PlaybackClock::Audio => audio.unwrap_or_else(|| {
+            PlaybackClock::Audio => audio_time.unwrap_or_else(|| {
                 // A failed output resumes from the last displayed position.
-                self.set_clock(PlaybackClock::Wall, displayed, now);
-                displayed
+                self.set_clock(PlaybackClock::Wall, displayed_time, now);
+                displayed_time
             }),
-            PlaybackClock::Preparing => self.start_seconds,
+            PlaybackClock::Preparing => self.anchor_time,
             PlaybackClock::Wall => {
-                self.start_seconds
-                    + now.duration_since(self.started_at).as_secs_f64()
-                        * f64::from(self.rate.multiplier())
+                self.anchor_time + (now - self.anchored_at) * f64::from(self.rate.multiplier())
             }
         }
     }
 
-    fn set_clock(&mut self, clock: PlaybackClock, seconds: f64, now: Instant) {
+    fn set_clock(&mut self, clock: PlaybackClock, time: Time, now: Time) {
         if clock != self.clock && clock != PlaybackClock::Audio {
-            self.start_seconds = seconds;
-            self.started_at = now;
+            self.anchor_time = time;
+            self.anchored_at = now;
         }
         self.clock = clock;
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-enum TransportMode {
+pub(crate) enum TransportMode {
     Stopped,
     Playing(PlaybackSession),
     Scrubbing(ScrubSource),
@@ -85,18 +85,8 @@ impl TransportController {
         }
     }
 
-    pub(crate) fn is_playing(&self) -> bool {
-        matches!(self.mode, TransportMode::Playing(_))
-    }
-
-    pub(crate) fn is_fast_forwarding(&self) -> bool {
-        matches!(
-            self.mode,
-            TransportMode::Playing(PlaybackSession {
-                rate: PlaybackRate::Double,
-                ..
-            })
-        )
+    pub(crate) fn mode(&self) -> TransportMode {
+        self.mode
     }
 
     pub(crate) fn set_fast_forward(&mut self, enabled: bool, cx: &mut Context<Self>) -> bool {
@@ -104,35 +94,31 @@ impl TransportController {
             return false;
         };
         let rate = if enabled {
-            PlaybackRate::Double
+            PlaybackRate::DOUBLE
         } else {
-            PlaybackRate::Normal
+            PlaybackRate::NORMAL
         };
         if playback.rate == rate {
             return false;
         }
-        let now = Instant::now();
+        let now = clock::now();
         let editor = self.editor.read(cx);
-        let displayed = editor.playhead_seconds();
+        let displayed = editor.playhead_time();
         let timeline = editor.audio_snapshot();
-        let seconds = playback.seconds(self.audio.read(cx).playhead_seconds(), displayed, now);
+        let time = playback.time_at(self.audio.read(cx).playhead_time(), displayed, now);
         let result = self
             .audio
-            .update(cx, |audio, _| audio.restart_at(timeline, seconds, rate));
+            .update(cx, |audio, _| audio.play(timeline, time, rate));
         let clock = self.audio_clock(result, cx);
-        playback.start_seconds = seconds;
-        playback.started_at = now;
+        playback.anchor_time = time;
+        playback.anchored_at = now;
         playback.clock = clock;
         playback.rate = rate;
         self.mode = TransportMode::Playing(playback);
         self.editor
-            .update_if_changed(cx, |editor| editor.set_playback_position(seconds));
+            .update_if_changed(cx, |editor| editor.set_playback_time(time));
         cx.notify();
         true
-    }
-
-    pub(crate) fn is_scrubbing(&self, source: ScrubSource) -> bool {
-        matches!(self.mode, TransportMode::Scrubbing(current) if current == source)
     }
 
     pub(crate) fn audio_levels(&self, cx: &App) -> [f32; 2] {
@@ -140,7 +126,7 @@ impl TransportController {
     }
 
     pub(crate) fn toggle_playback(&mut self, cx: &mut Context<Self>) {
-        if self.is_playing() {
+        if let TransportMode::Playing(_) = self.mode {
             self.stop(cx);
         } else {
             self.play(cx);
@@ -148,7 +134,7 @@ impl TransportController {
     }
 
     pub(crate) fn toggle_playback_in_place(&mut self, cx: &mut Context<Self>) {
-        if self.is_playing() {
+        if let TransportMode::Playing(_) = self.mode {
             self.stop_in_place(cx);
         } else {
             self.play(cx);
@@ -160,34 +146,34 @@ impl TransportController {
             let editor = self.editor.read(cx);
             let playhead = editor.playhead();
             let start = if playhead >= editor.end_frame_exclusive() {
-                Frame::new(0)
+                Frame::ZERO
             } else {
                 playhead
             };
             (start, editor.audio_snapshot())
         };
         let frame_rate = timeline.frame_rate();
-        let start_seconds = frame_rate.frame_to_seconds(start_frame);
-        let result = self
-            .audio
-            .update(cx, |audio, _| audio.play(timeline, start_frame));
+        let start_time = Time::from_frame(start_frame, frame_rate);
+        let result = self.audio.update(cx, |audio, _| {
+            audio.play(timeline, start_time, PlaybackRate::NORMAL)
+        });
         let clock = self.audio_clock(result, cx);
         self.mode = TransportMode::Playing(PlaybackSession {
-            start_frame,
-            start_seconds,
-            started_at: Instant::now(),
+            return_frame: start_frame,
+            anchor_time: start_time,
+            anchored_at: clock::now(),
             clock,
-            rate: PlaybackRate::Normal,
+            rate: PlaybackRate::NORMAL,
             audio_recovery_attempted: false,
         });
         self.editor
-            .update_if_changed(cx, |editor| editor.set_playback_position(start_seconds));
+            .update_if_changed(cx, |editor| editor.set_playback_time(start_time));
         cx.notify();
     }
 
     pub(crate) fn stop(&mut self, cx: &mut Context<Self>) -> bool {
         let start_frame = match self.mode {
-            TransportMode::Playing(playback) => Some(playback.start_frame),
+            TransportMode::Playing(playback) => Some(playback.return_frame),
             _ => None,
         };
         let stopped = self.stop_in_place(cx);
@@ -204,7 +190,7 @@ impl TransportController {
         self.stop_audio(cx);
         self.mode = TransportMode::Stopped;
         self.editor
-            .update_if_changed(cx, |editor| editor.clear_playback_time());
+            .update_if_changed(cx, |editor| editor.set_playhead(editor.playhead()));
         cx.notify();
         true
     }
@@ -222,23 +208,28 @@ impl TransportController {
     }
 
     pub(crate) fn end_scrub(&mut self, source: ScrubSource, cx: &mut Context<Self>) {
-        if !self.is_scrubbing(source) {
-            return;
+        if let TransportMode::Scrubbing(current) = self.mode
+            && current == source
+        {
+            self.stop_in_place(cx);
         }
-        self.stop_in_place(cx);
     }
 
     pub(crate) fn set_playhead(&mut self, frame: Frame, cx: &mut Context<Self>) -> bool {
-        let stopped = self.is_playing() && self.stop_in_place(cx);
+        let stopped = if let TransportMode::Playing(_) = self.mode {
+            self.stop_in_place(cx)
+        } else {
+            false
+        };
         self.editor
             .update_if_changed(cx, |editor| editor.set_playhead(frame))
             || stopped
     }
 
-    pub(crate) fn step(&mut self, delta: i64, cx: &mut Context<Self>) {
+    pub(crate) fn step(&mut self, delta: Frame, cx: &mut Context<Self>) {
         self.stop_in_place(cx);
         self.editor
-            .update_if_changed(cx, |editor| editor.step_playhead(delta));
+            .update_if_changed(cx, |editor| editor.set_playhead(editor.playhead() + delta));
     }
 
     pub(crate) fn advance(&mut self, cx: &mut Context<Self>) {
@@ -246,41 +237,43 @@ impl TransportController {
         let TransportMode::Playing(mut playback) = self.mode else {
             return;
         };
-        let (frame_rate, end, displayed_seconds) = {
+        let (frame_rate, end, displayed_time) = {
             let editor = self.editor.read(cx);
             (
                 editor.frame_rate(),
                 editor.end_frame_exclusive(),
-                editor.playhead_seconds(),
+                editor.playhead_time(),
             )
         };
-        let audio_seconds = self.audio.read(cx).playhead_seconds();
-        let mut seconds = playback.seconds(audio_seconds, displayed_seconds, Instant::now());
-        if frame_rate.seconds_to_frame(seconds) >= end {
+        let audio_time = self.audio.read(cx).playhead_time();
+        let mut time = playback.time_at(audio_time, displayed_time, clock::now());
+        if time.nearest_frame(frame_rate) >= end {
             self.stop(cx);
             return;
         }
         let timeline = self.editor.read(cx).audio_snapshot();
         let result = self.audio.update(cx, |audio, _| {
-            audio.update_timeline(timeline, seconds, playback.rate)
+            audio.update_timeline(timeline, time, playback.rate)
         });
         let clock = self.audio_clock(result, cx);
         if clock == PlaybackClock::Audio {
-            seconds = self.audio.read(cx).playhead_seconds().unwrap_or(seconds);
+            time = self.audio.read(cx).playhead_time().unwrap_or(time);
             // After one second of output, allow recovery from a later
             // failure without looping on a broken device.
-            if seconds - playback.start_seconds >= f64::from(playback.rate.multiplier()) {
+            if time - playback.anchor_time
+                >= Time::new(1.).unwrap() * f64::from(playback.rate.multiplier())
+            {
                 playback.audio_recovery_attempted = false;
             }
         }
-        playback.set_clock(clock, seconds, Instant::now());
-        if frame_rate.seconds_to_frame(seconds) >= end {
+        playback.set_clock(clock, time, clock::now());
+        if time.nearest_frame(frame_rate) >= end {
             self.stop(cx);
             return;
         }
         self.mode = TransportMode::Playing(playback);
         self.editor
-            .update_if_changed(cx, |editor| editor.set_playback_position(seconds));
+            .update_if_changed(cx, |editor| editor.set_playback_time(time));
     }
 
     fn audio_clock(
@@ -334,26 +327,27 @@ impl TransportController {
         if playback.audio_recovery_attempted || playback.clock != PlaybackClock::Audio {
             return false;
         }
+        let editor = self.editor.read(cx);
         // An event from a retired stream must not restart a healthy replacement.
-        if self.audio.read(cx).playhead_seconds().is_some() {
+        if self.audio.read(cx).playhead_time().is_some() {
             return false;
         }
-        let editor = self.editor.read(cx);
-        let seconds = editor.playhead_seconds();
+        let time = editor.playhead_time();
         let timeline = editor.audio_snapshot();
         playback.audio_recovery_attempted = true;
-        let now = Instant::now();
-        match self.audio.update(cx, |audio, _| {
-            audio.restart_at(timeline, seconds, playback.rate)
-        }) {
+        let now = clock::now();
+        match self
+            .audio
+            .update(cx, |audio, _| audio.play(timeline, time, playback.rate))
+        {
             Ok(clock) => {
-                playback.set_clock(clock, seconds, now);
+                playback.set_clock(clock, time, now);
                 self.mode = TransportMode::Playing(playback);
                 true
             }
             Err(error) => {
                 log::warn!("Failed to reopen audio output: {error}");
-                playback.set_clock(PlaybackClock::Wall, seconds, now);
+                playback.set_clock(PlaybackClock::Wall, time, now);
                 self.mode = TransportMode::Playing(playback);
                 false
             }

@@ -1,5 +1,3 @@
-use rust_i18n::t;
-
 use std::rc::Rc;
 
 use ::ui::{
@@ -11,45 +9,12 @@ use gpui::{
     Subscription, Task, Window, div, prelude::*, px,
 };
 
-use crate::ui::icon;
-
-use zerium_core::plugin::{EffectCategory, ItemCategory, PluginCatalogEntry};
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum SearchPickerCategory {
-    Item(ItemCategory),
-    Effect(EffectCategory),
-    Named(SharedString),
-}
-
-impl SearchPickerCategory {
-    fn label(&self) -> SharedString {
-        let id = match self {
-            Self::Item(category) => category.id(),
-            Self::Effect(category) => category.id(),
-            Self::Named(label) => return label.clone(),
-        };
-        t!(format!("category.{id}")).to_string().into()
-    }
-}
-
-impl From<ItemCategory> for SearchPickerCategory {
-    fn from(category: ItemCategory) -> Self {
-        Self::Item(category)
-    }
-}
-
-impl From<EffectCategory> for SearchPickerCategory {
-    fn from(category: EffectCategory) -> Self {
-        Self::Effect(category)
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct SearchPickerEntry<T> {
     label: SharedString,
     icon: Option<Icon>,
-    category: SearchPickerCategory,
+    category: SharedString,
+    category_order: usize,
     searchable_text: String,
     value: T,
 }
@@ -60,23 +25,22 @@ impl<T> SearchPickerEntry<T> {
         category: impl Into<SharedString>,
         value: T,
     ) -> Self {
-        Self::with_category(label, SearchPickerCategory::Named(category.into()), value)
-    }
-
-    fn with_category(
-        label: impl Into<SharedString>,
-        category: SearchPickerCategory,
-        value: T,
-    ) -> Self {
         let label = label.into();
-        let searchable_text = format!("{label}\n{}", category.label()).to_lowercase();
+        let category = category.into();
+        let searchable_text = format!("{label}\n{category}").to_lowercase();
         Self {
             label,
             icon: None,
             category,
+            category_order: usize::MAX,
             searchable_text,
             value,
         }
+    }
+
+    pub(crate) fn category_order(mut self, order: usize) -> Self {
+        self.category_order = order;
+        self
     }
 
     pub(crate) fn icon(mut self, icon: impl Into<Icon>) -> Self {
@@ -94,27 +58,11 @@ impl<T> SearchPickerEntry<T> {
         }
         self
     }
-
-    pub(crate) fn from_plugin_schema<S: PluginCatalogEntry>(
-        plugin_id: &str,
-        schema: &S,
-        value: T,
-    ) -> Self
-    where
-        S::Category: Into<SearchPickerCategory>,
-    {
-        Self::with_category(schema.label().to_owned(), schema.category().into(), value)
-            .icon(icon(schema.icon()))
-            .search_terms(
-                [plugin_id, schema.id()]
-                    .into_iter()
-                    .chain(schema.tags().iter().map(String::as_str)),
-            )
-    }
 }
 
 struct SearchPickerSection {
-    category: SearchPickerCategory,
+    category: SharedString,
+    category_order: usize,
     entry_indices: Vec<usize>,
 }
 
@@ -122,16 +70,24 @@ struct SearchPickerDelegate<T> {
     entries: Vec<SearchPickerEntry<T>>,
     visible_sections: Vec<SearchPickerSection>,
     selected_index: Option<IndexPath>,
+    empty_message: SharedString,
 }
 
 impl<T> SearchPickerDelegate<T> {
-    fn new(mut entries: Vec<SearchPickerEntry<T>>) -> Self {
-        entries.sort_by_cached_key(|entry| (entry.category.clone(), entry.label.to_lowercase()));
+    fn new(mut entries: Vec<SearchPickerEntry<T>>, empty_message: SharedString) -> Self {
+        entries.sort_by_cached_key(|entry| {
+            (
+                entry.category_order,
+                entry.category.clone(),
+                entry.label.to_lowercase(),
+            )
+        });
         let visible_sections = Self::matching_sections(&entries, "");
         Self {
             entries,
             visible_sections,
             selected_index: None,
+            empty_message,
         }
     }
 
@@ -149,28 +105,21 @@ impl<T> SearchPickerDelegate<T> {
                 .iter()
                 .all(|token| entry.searchable_text.contains(token))
         }) {
-            if sections
-                .last()
-                .is_none_or(|section| section.category != entry.category)
-            {
-                sections.push(SearchPickerSection {
+            match sections.last_mut() {
+                Some(section)
+                    if section.category == entry.category
+                        && section.category_order == entry.category_order =>
+                {
+                    section.entry_indices.push(index);
+                }
+                _ => sections.push(SearchPickerSection {
                     category: entry.category.clone(),
-                    entry_indices: Vec::new(),
-                });
+                    category_order: entry.category_order,
+                    entry_indices: vec![index],
+                }),
             }
-            sections
-                .last_mut()
-                .expect("a category section was created")
-                .entry_indices
-                .push(index);
         }
         sections
-    }
-
-    fn has_visible_entries(&self) -> bool {
-        self.visible_sections
-            .iter()
-            .any(|section| !section.entry_indices.is_empty())
     }
 
     fn entry(&self, index: IndexPath) -> Option<&SearchPickerEntry<T>> {
@@ -237,7 +186,7 @@ impl<T: Clone + 'static> ListDelegate for SearchPickerDelegate<T> {
         _: &mut Window,
         cx: &mut Context<List<Self>>,
     ) -> Option<impl IntoElement> {
-        let category = self.visible_sections.get(section)?.category.label();
+        let category = self.visible_sections.get(section)?.category.clone();
         (!category.is_empty()).then(|| {
             div()
                 .w_full()
@@ -258,7 +207,7 @@ impl<T: Clone + 'static> ListDelegate for SearchPickerDelegate<T> {
             .py_6()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child(t!("app.no_matching_candidates").to_string())
+            .child(self.empty_message.clone())
     }
 
     fn perform_search(
@@ -268,7 +217,7 @@ impl<T: Clone + 'static> ListDelegate for SearchPickerDelegate<T> {
         _: &mut Context<List<Self>>,
     ) -> Task<()> {
         self.visible_sections = Self::matching_sections(&self.entries, query);
-        self.selected_index = self.has_visible_entries().then(IndexPath::default);
+        self.selected_index = (!self.visible_sections.is_empty()).then(IndexPath::default);
         Task::ready(())
     }
 
@@ -295,16 +244,21 @@ impl<T: Clone + 'static> SearchPicker<T> {
     pub(crate) fn new(
         entries: Vec<SearchPickerEntry<T>>,
         placeholder: impl Into<SharedString>,
+        empty_message: impl Into<SharedString>,
         on_confirm: impl Fn(T, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let list = cx.new(|cx| {
-            List::new(SearchPickerDelegate::new(entries), window, cx)
-                .max_h(px(360.))
-                .paddings(Edges::all(px(4.)))
+            List::new(
+                SearchPickerDelegate::new(entries, empty_message.into()),
+                window,
+                cx,
+            )
+            .max_h(px(360.))
+            .paddings(Edges::all(px(4.)))
         });
-        if list.read(cx).delegate().has_visible_entries() {
+        if !list.read(cx).delegate().visible_sections.is_empty() {
             list.update(cx, |list, cx| {
                 list.set_selected_index(Some(IndexPath::default()), window, cx);
             });
@@ -317,19 +271,17 @@ impl<T: Clone + 'static> SearchPicker<T> {
         let list_subscription = cx.subscribe_in(
             &list,
             window,
-            |this, list, event: &ListEvent, window, cx| match event {
-                ListEvent::Confirm(_) => {
-                    let value = list.read(cx).delegate().selected_value().cloned();
-                    if let Some(value) = value
-                        && !this.confirmed
-                    {
-                        this.confirmed = true;
-                        (this.on_confirm)(value, window, cx);
-                        cx.emit(DismissEvent);
-                    }
+            |this, list, event: &ListEvent, window, cx| match (event, this.confirmed) {
+                (ListEvent::Confirm(_), false) => {
+                    let Some(value) = list.read(cx).delegate().selected_value().cloned() else {
+                        return;
+                    };
+                    this.confirmed = true;
+                    (this.on_confirm)(value, window, cx);
+                    cx.emit(DismissEvent);
                 }
-                ListEvent::Cancel => cx.emit(DismissEvent),
-                ListEvent::Select(_) => {}
+                (ListEvent::Cancel, _) => cx.emit(DismissEvent),
+                _ => {}
             },
         );
         Self {

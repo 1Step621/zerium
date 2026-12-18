@@ -5,55 +5,36 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 use resvg::{tiny_skia, usvg};
-
-use crate::engine::input::{
-    FrameCache, ImageDecoder, MediaError, MediaReader, RASTER_CACHE_BYTES, RasterSize, VisualFrame,
+use zerium_core::{
+    media::{MediaKind, MediaMetadata},
+    time::Time,
 };
-use zerium_core::media::{MediaAsset, MediaKind, MediaMetadata, MediaTarget};
 
-pub(in crate::engine::input) const READER_ID: &str = "zerium.svg";
+use crate::engine::input::{FrameCache, MediaError, RasterSize, VisualFrame};
 
-pub(in crate::engine::input) struct SvgMediaReader;
-
-impl MediaReader for SvgMediaReader {
-    fn probe(&self, path: &Path, target: MediaTarget) -> Result<Option<MediaMetadata>, MediaError> {
-        if target != MediaTarget::Visual {
-            return Ok(None);
-        }
-        let tree = read_tree(path)?;
-        let width = dimension(tree.size().width())?;
-        let height = dimension(tree.size().height())?;
-        Ok(Some(MediaMetadata {
-            duration: Duration::ZERO,
-            kind: MediaKind::Image { width, height },
-        }))
-    }
-
-    fn open_image_decoder(&self, asset: &MediaAsset) -> Result<Box<dyn ImageDecoder>, MediaError> {
-        let MediaKind::Image { .. } = asset.kind else {
-            return Err(MediaError::external("SVG reader requires image media"));
-        };
-        Ok(Box::new(SvgDecodeSession {
-            tree: read_tree(&asset.path)?,
-            cached: FrameCache::new(RASTER_CACHE_BYTES),
-        }))
-    }
+pub(in crate::engine::input) fn probe(path: &Path) -> Result<MediaMetadata, MediaError> {
+    let tree = read_tree(path)?;
+    let width = dimension(tree.size().width())?;
+    let height = dimension(tree.size().height())?;
+    Ok(MediaMetadata {
+        duration: Time::ZERO,
+        kind: MediaKind::Image { width, height },
+    })
 }
 
 fn dimension(value: f32) -> Result<u32, MediaError> {
     if !value.is_finite() || value <= 0. || value > u32::MAX as f32 {
-        return Err(MediaError::external("Invalid SVG size"));
+        return Err(MediaError::External("Invalid SVG size".into()));
     }
     Ok(value.round().max(1.) as u32)
 }
 
 fn read_tree(path: &Path) -> Result<usvg::Tree, MediaError> {
     let data = fs::read(path).map_err(|error| {
-        MediaError::external(format!("Failed to open SVG '{}': {error}", path.display()))
+        MediaError::External(format!("Failed to open SVG '{}': {error}", path.display()))
     })?;
     let options = usvg::Options {
         resources_dir: path.parent().map(Path::to_path_buf),
@@ -61,7 +42,7 @@ fn read_tree(path: &Path) -> Result<usvg::Tree, MediaError> {
         ..usvg::Options::default()
     };
     usvg::Tree::from_data(&data, &options).map_err(|error| {
-        MediaError::external(format!("Failed to load SVG '{}': {error}", path.display()))
+        MediaError::External(format!("Failed to load SVG '{}': {error}", path.display()))
     })
 }
 
@@ -74,13 +55,20 @@ fn system_fonts() -> &'static Arc<usvg::fontdb::Database> {
     })
 }
 
-struct SvgDecodeSession {
+pub(in crate::engine::input::visual) struct SvgDecodeSession {
     tree: usvg::Tree,
     cached: FrameCache<RasterSize>,
 }
 
-impl ImageDecoder for SvgDecodeSession {
-    fn render(
+impl SvgDecodeSession {
+    pub(in crate::engine::input::visual) fn open(path: &Path) -> Result<Self, MediaError> {
+        Ok(Self {
+            tree: read_tree(path)?,
+            cached: FrameCache::new(),
+        })
+    }
+
+    pub(in crate::engine::input::visual) fn render(
         &mut self,
         size: RasterSize,
         cancelled: &AtomicBool,
@@ -89,40 +77,41 @@ impl ImageDecoder for SvgDecodeSession {
             return Err(MediaError::Cancelled);
         }
         if size.max_width == 0 || size.max_height == 0 {
-            return Err(MediaError::external("Invalid SVG render size"));
+            return Err(MediaError::External("Invalid SVG render size".into()));
         }
-        if let Some(frame) = self.cached.get(&size) {
-            return Ok(frame);
-        }
-        let mut pixmap = tiny_skia::Pixmap::new(size.max_width, size.max_height)
-            .ok_or_else(|| MediaError::external("Failed to allocate SVG render area"))?;
-        let scale_x = size.max_width as f32 / self.tree.size().width();
-        let scale_y = size.max_height as f32 / self.tree.size().height();
-        if !scale_x.is_finite() || !scale_y.is_finite() {
-            return Err(MediaError::external("Invalid SVG scale factor"));
-        }
-        resvg::render(
-            &self.tree,
-            tiny_skia::Transform::from_scale(scale_x, scale_y),
-            &mut pixmap.as_mut(),
-        );
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(MediaError::Cancelled);
-        }
-        // tiny-skia stores premultiplied RGBA; media textures use straight alpha.
-        let mut rgba = pixmap.take();
-        for pixel in rgba.as_chunks_mut::<4>().0 {
-            let alpha = u32::from(pixel[3]);
-            if alpha == 0 {
-                pixel[..3].fill(0);
-            } else if alpha < 255 {
-                for channel in &mut pixel[..3] {
-                    *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+        self.cached.get_or_render(size, |size| {
+            let mut pixmap = tiny_skia::Pixmap::new(size.max_width, size.max_height)
+                .ok_or_else(|| MediaError::External("Failed to allocate SVG render area".into()))?;
+            let scale_x = size.max_width as f32 / self.tree.size().width();
+            let scale_y = size.max_height as f32 / self.tree.size().height();
+            if !scale_x.is_finite() || !scale_y.is_finite() {
+                return Err(MediaError::External("Invalid SVG scale factor".into()));
+            }
+            resvg::render(
+                &self.tree,
+                tiny_skia::Transform::from_scale(scale_x, scale_y),
+                &mut pixmap.as_mut(),
+            );
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(MediaError::Cancelled);
+            }
+            // tiny-skia stores premultiplied RGBA; media textures use straight alpha.
+            let mut rgba = pixmap.take();
+            for pixel in rgba.as_chunks_mut::<4>().0 {
+                let alpha = u32::from(pixel[3]);
+                if alpha == 0 {
+                    pixel[..3].fill(0);
+                } else if alpha < 255 {
+                    for channel in &mut pixel[..3] {
+                        *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+                    }
                 }
             }
-        }
-        let frame = Arc::new(VisualFrame::rgba(size.max_width, size.max_height, rgba));
-        self.cached.insert(size, frame.clone());
-        Ok(frame)
+            Ok(Arc::new(VisualFrame::rgba(
+                size.max_width,
+                size.max_height,
+                rgba,
+            )))
+        })
     }
 }

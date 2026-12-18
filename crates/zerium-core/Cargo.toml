@@ -9,7 +9,9 @@ description = "Zerium domain models and editing operations"
 [dependencies]
 rhai.workspace = true
 naga.workspace = true
+num-rational.workspace = true
 rust-i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+uuid.workspace = true

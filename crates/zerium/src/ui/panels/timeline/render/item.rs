@@ -1,84 +1,65 @@
-use std::{cell::Cell, rc::Rc};
-
-use gpui::{ClickEvent, Context, EntityId, MouseButton, div, prelude::*, px};
-
-use zerium_core::timeline::{Frame, ResizeEdge, ResizeMode};
-
-use crate::ui::{
-    TimelineEditorEntityExt as _, icon,
-    panels::timeline::{
-        Timeline,
-        interaction::item::{MoveTimelineItem, ResizeTimelineItem},
-    },
-    workspace::operation_hints::{Hint, OperationHintExt as _},
+use gpui::{ClickEvent, Context, ElementId, MouseButton, div, prelude::*, px};
+use zerium_core::{
+    project::{ResizeEdge, ResizeMode, TimelineItem},
+    time::Time,
 };
 
-use super::{LayerRenderState, TimelineItemRenderData};
+use crate::{
+    app::project::TimelineEditorEntityExt as _,
+    ui::{
+        components::operation_hints::{Hint, OperationHintExt as _},
+        icon,
+        panels::timeline::{
+            Timeline, interaction::DragSource, item_label::item_label, render::LayerRenderState,
+        },
+    },
+};
 
 fn resize_hints() -> Vec<Hint> {
     vec![
-        Hint::gesture("hints.drag", "hints.stretch", gpui::Modifiers::shift()),
-        Hint::gesture("hints.drag", "hints.no_snap", gpui::Modifiers::alt()),
+        Hint::gesture(
+            rust_i18n::t!("hints.drag").to_string(),
+            rust_i18n::t!("hints.stretch").to_string(),
+            gpui::Modifiers::shift(),
+        ),
+        Hint::gesture(
+            rust_i18n::t!("hints.drag").to_string(),
+            rust_i18n::t!("hints.no_snap").to_string(),
+            gpui::Modifiers::alt(),
+        ),
     ]
 }
 
-pub(in crate::ui::panels::timeline) fn timeline_item(
-    render_item: TimelineItemRenderData,
+pub(crate) fn timeline_item(
+    item: &TimelineItem,
     state: &LayerRenderState,
-    timeline_id: EntityId,
     clip_top: f32,
     clip_height: f32,
-    visible_range: (f64, f64),
-    cx: &mut Context<Timeline>,
+    visible_range: (Time, Time),
+    cx: &Context<Timeline>,
 ) -> Option<gpui::AnyElement> {
-    let TimelineItemRenderData {
-        item,
-        label: item_label,
-    } = render_item;
-    let item_start = state.frame_rate.frame_to_seconds(item.start());
-    let item_end = state
-        .frame_rate
-        .frame_to_seconds(item.end_exclusive(state.frame_rate));
+    let item_start = Time::from_frame(item.start(), state.viewport.frame_rate());
+    let item_end = Time::from_frame(item.end_exclusive(), state.viewport.frame_rate());
     let (visible_start, visible_end) = visible_range;
 
     if item_end <= visible_start || item_start >= visible_end {
         return None;
     }
 
-    let item_id = item.id;
-    let item_hidden = item.hidden;
-    let item_left = state.viewport.x_at_seconds(item_start);
-    let item_width = (state
-        .frame_rate
-        .frame_to_seconds(Frame::new(item.duration(state.frame_rate).get()))
-        * state.viewport.pixels_per_second()) as f32;
+    let item_id = item.id();
+    let is_scene = item.scene_id().is_some();
+    let editor = state.editor.read(cx);
+    let item_label = item_label(editor, item)
+        .unwrap_or_else(|| rust_i18n::t!("timeline.unknown_item").to_string());
+    let item_hidden = item.is_hidden();
+    let item_left = state.viewport.x_at_time(item_start);
+    let item_width = (item.duration().get() as f64 * state.viewport.pixels_per_frame()) as f32;
     let is_selected = state.selected_item_ids.contains(&item_id);
-    let move_drag = MoveTimelineItem {
-        timeline_id,
-        item_id,
-    };
-    let resize_origins = if is_selected {
-        state.selected_items.clone()
-    } else {
-        Rc::from([item.clone()])
-    };
-    let left_drag = ResizeTimelineItem {
-        timeline_id,
-        origins: resize_origins.clone(),
-        anchor_id: item_id,
-        edge: ResizeEdge::Left,
-        mode: Cell::new(ResizeMode::Trim),
-    };
-    let right_drag = ResizeTimelineItem {
-        timeline_id,
-        origins: resize_origins,
-        anchor_id: item_id,
-        edge: ResizeEdge::Right,
-        mode: Cell::new(ResizeMode::Trim),
-    };
+    let source = DragSource::new(cx);
+    let context = editor.edit_context();
     Some(
         div()
-            .id(("timeline-item", item_id.get()))
+            .id((ElementId::from(item_id.get()), "timeline-item"))
             .absolute()
             .top(px(clip_top))
             .left(px(item_left))
@@ -103,17 +84,14 @@ pub(in crate::ui::panels::timeline) fn timeline_item(
                         .update_if_changed(cx, |editor| editor.select(item_id));
                 }
                 this.seek_to_item_if_outside(item_id, cx);
-                this.open_scene_item(item_id, event, cx);
+                if is_scene && event.click_count() >= 2 {
+                    this.stop_playback(cx);
+                    this.editor
+                        .update_if_changed(cx, |editor| editor.enter_scene(item_id));
+                }
                 cx.stop_propagation();
             }))
-            .on_drag(move_drag, |drag, _, _, cx| {
-                cx.stop_propagation();
-                cx.new(|_| drag.clone())
-            })
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.finish_item_move(cx)),
-            )
+            .on_drag(source, |source, _, _, cx| source.preview(cx))
             .child(
                 div()
                     .relative()
@@ -163,78 +141,67 @@ pub(in crate::ui::panels::timeline) fn timeline_item(
                             })
                             .child(item_label),
                     )
-                    .child(
+                    .children([ResizeEdge::Left, ResizeEdge::Right].map(|edge| {
+                        let timeline = cx.entity().downgrade();
                         div()
-                            .id(("timeline-item-left-handle", item_id.get()))
+                            .id((
+                                ElementId::from(item_id.get()),
+                                match edge {
+                                    ResizeEdge::Left => "timeline-item-left-handle",
+                                    ResizeEdge::Right => "timeline-item-right-handle",
+                                },
+                            ))
                             .absolute()
                             .top_0()
                             .bottom_0()
-                            .left_0()
+                            .when(edge == ResizeEdge::Left, |handle| handle.left_0())
+                            .when(edge == ResizeEdge::Right, |handle| handle.right_0())
                             .w(px(6.))
                             .cursor_col_resize()
                             .bg(state.colors.primary.opacity(0.35))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
-                                    this.begin_item_resize(item_id, cx);
+                                    this.prepare_item_drag(item_id, false, cx);
                                 }),
                             )
-                            .on_drag(left_drag, |drag, _, window, cx| {
-                                cx.stop_propagation();
-                                drag.mode.set(if window.modifiers().shift {
+                            .on_drag(source, move |source, _, window, cx| {
+                                let mode = if window.modifiers().shift {
                                     ResizeMode::Stretch
                                 } else {
                                     ResizeMode::Trim
+                                };
+                                let _ = timeline.update(cx, |this, cx| {
+                                    if context.is_current(this.editor.read(cx)) {
+                                        this.begin_resize_drag(item_id, edge, mode, cx);
+                                    }
                                 });
-                                cx.new(|_| drag.clone())
+                                source.preview(cx)
                             })
-                            .operation_hints(resize_hints()),
-                    )
-                    .child(
-                        div()
-                            .id(("timeline-item-right-handle", item_id.get()))
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .right_0()
-                            .w(px(6.))
-                            .cursor_col_resize()
-                            .bg(state.colors.primary.opacity(0.35))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.begin_item_resize(item_id, cx);
-                                }),
-                            )
-                            .on_drag(right_drag, |drag, _, window, cx| {
-                                cx.stop_propagation();
-                                drag.mode.set(if window.modifiers().shift {
-                                    ResizeMode::Stretch
-                                } else {
-                                    ResizeMode::Trim
-                                });
-                                cx.new(|_| drag.clone())
-                            })
-                            .operation_hints(resize_hints()),
-                    ),
+                            .operation_hints(resize_hints())
+                    })),
             )
             .operation_hints([
                 Hint::gesture(
-                    "hints.click",
-                    "hints.toggle_selection",
+                    rust_i18n::t!("hints.click").to_string(),
+                    rust_i18n::t!("hints.toggle_selection").to_string(),
                     gpui::Modifiers::shift(),
                 ),
                 Hint::gesture(
-                    "hints.drag",
-                    "hints.duplicate_move",
+                    rust_i18n::t!("hints.drag").to_string(),
+                    rust_i18n::t!("hints.duplicate_move").to_string(),
                     gpui::Modifiers::control(),
                 ),
                 Hint::gesture(
-                    "hints.drag",
-                    "hints.constrain_axis",
+                    rust_i18n::t!("hints.drag").to_string(),
+                    rust_i18n::t!("hints.constrain_axis").to_string(),
                     gpui::Modifiers::shift(),
                 ),
-                Hint::gesture("hints.drag", "hints.no_snap", gpui::Modifiers::alt()),
+                Hint::gesture(
+                    rust_i18n::t!("hints.drag").to_string(),
+                    rust_i18n::t!("hints.no_snap").to_string(),
+                    gpui::Modifiers::alt(),
+                ),
             ])
             .into_any_element(),
     )

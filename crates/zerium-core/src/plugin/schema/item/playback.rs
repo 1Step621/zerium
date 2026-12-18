@@ -1,67 +1,71 @@
 //! One item-wide playback declaration, shared by its visual and audio inputs.
-use crate::{
-    media::{MediaEndBehavior, MediaInputReference, MediaPlayback},
-    plugin::{
-        ItemSchema, PluginError, TextureInput,
-        schema::validation::{PropertyReferences, has_enum_values},
-    },
-    property::{PropertyValue, PropertyValues, ScalarPropertyType},
-    timeline::{TimeMapping, TimelineEditError},
-};
+use std::{borrow::Borrow, collections::HashSet};
+
 use serde::Deserialize;
-use std::collections::HashSet;
+
+use crate::{
+    media::{
+        MediaEndBehavior, MediaInputReference, MediaPlayback, MediaPlaybackError, TimeMapping,
+    },
+    plugin::{ItemSchema, PluginError, TextureInput, schema::validation::PropertyReferences},
+    property::{ScalarPropertyType, ScalarValue},
+    time::Time,
+};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ItemPlaybackSchema {
     pub source: MediaInputReference,
     pub source_start: String,
-    pub source_duration: String,
     pub playback_speed: String,
     pub end_behavior: String,
 }
 
 impl ItemPlaybackSchema {
-    pub fn property_ids(&self) -> [&str; 4] {
-        [
-            &self.source_start,
-            &self.source_duration,
-            &self.playback_speed,
-            &self.end_behavior,
-        ]
-    }
-
-    pub fn mapping(&self, values: &PropertyValues) -> Result<TimeMapping, TimelineEditError> {
-        let number = |id: &str| values.property(id).and_then(PropertyValue::as_f32);
+    pub(crate) fn mapping<V: Borrow<ScalarValue>>(
+        &self,
+        value: impl Fn(&str) -> Option<V>,
+    ) -> Result<TimeMapping, MediaPlaybackError> {
+        let number = |id: &str| value(id)?.borrow().as_f32();
         TimeMapping::new(
-            number(&self.source_start).ok_or(TimelineEditError::InvalidSourceRange)?,
-            number(&self.source_duration).ok_or(TimelineEditError::InvalidSourceRange)?,
-            number(&self.playback_speed).ok_or(TimelineEditError::InvalidPlaybackSpeed)?,
+            Time::new(f64::from(
+                number(&self.source_start).ok_or(MediaPlaybackError::InvalidSourceRange)?,
+            ))
+            .ok_or(MediaPlaybackError::InvalidSourceRange)?,
+            number(&self.playback_speed).ok_or(MediaPlaybackError::InvalidSpeed)?,
         )
     }
 
-    pub fn resolve(&self, values: &PropertyValues) -> Result<MediaPlayback, TimelineEditError> {
-        let end = match values
-            .property(&self.end_behavior)
-            .and_then(PropertyValue::as_enum)
-        {
+    pub(crate) fn resolve<V: Borrow<ScalarValue>>(
+        &self,
+        value: impl Fn(&str) -> Option<V>,
+        item_duration: Time,
+    ) -> Result<MediaPlayback, MediaPlaybackError> {
+        if item_duration <= Time::ZERO {
+            return Err(MediaPlaybackError::InvalidSourceRange);
+        }
+        let end = match value(&self.end_behavior).and_then(|v| v.borrow().as_enum()) {
             Some(0) => MediaEndBehavior::Stop,
             Some(1) => MediaEndBehavior::Loop,
             Some(2) => MediaEndBehavior::Hold,
-            _ => return Err(TimelineEditError::InvalidSourceRange),
+            _ => return Err(MediaPlaybackError::InvalidEndBehavior),
         };
-        Ok(MediaPlayback::new(self.mapping(values)?, end))
+        Ok(MediaPlayback::new(self.mapping(value)?, end, item_duration))
     }
 
-    pub(in crate::plugin) fn validate(&self, item: &ItemSchema) -> Result<(), PluginError> {
+    pub(crate) fn validate(&self, item: &ItemSchema) -> Result<(), PluginError> {
         let found = match &self.source {
-            MediaInputReference::Media(id) => item.inputs().iter().any(
-                |input| matches!(input, TextureInput::Media { id: input_id, .. } if input_id == id),
-            ),
+            MediaInputReference::Media(id) => item.inputs().iter().any(|input| {
+                if let TextureInput::Media { id: input_id, .. } = input {
+                    input_id == id
+                } else {
+                    false
+                }
+            }),
             MediaInputReference::Audio(id) => item.audio_input(id).is_some(),
         };
         if !found {
-            return Err(PluginError::invalid_definition(format!(
+            return Err(PluginError::InvalidDefinition(format!(
                 "item '{}' playback source was not found",
                 item.id()
             )));
@@ -69,19 +73,15 @@ impl ItemPlaybackSchema {
         let context = format!("item '{}' playback", item.id());
         let references = PropertyReferences::new(&context, item.properties());
         let mut ids = HashSet::new();
-        for id in [
-            &self.source_start,
-            &self.source_duration,
-            &self.playback_speed,
-        ] {
+        for id in [&self.source_start, &self.playback_speed] {
             references.check(
                 id,
                 "a distinct f32 without animation or scene bindings",
                 |property| {
                     ids.insert(id)
-                        && property.scalar_type(None, None) == Some(&ScalarPropertyType::F32)
-                        && !property.is_animatable(None)
-                        && !property.is_scene_bindable(None)
+                        && property.single_scalar().is_some_and(|scalar| {
+                            scalar.ty() == ScalarPropertyType::F32 && scalar.is_static()
+                        })
                 },
             )?;
         }
@@ -90,14 +90,18 @@ impl ItemPlaybackSchema {
             "an enum [0, 1, 2] without animation or scene bindings",
             |property| {
                 property
-                    .scalar_type(None, None)
-                    .is_some_and(|ty| has_enum_values(ty, &[0, 1, 2]))
-                    && !property.is_animatable(None)
-                    && !property.is_scene_bindable(None)
+                    .single_scalar()
+                    .is_some_and(|scalar| scalar.has_enum_values(&[0, 1, 2]) && scalar.is_static())
             },
         )?;
-        self.resolve(&PropertyValues::from_properties(item.properties()))
-            .map_err(|error| PluginError::invalid_definition(format!("{context}: {error}")))?;
+        self.resolve(
+            |id| Some(item.property(id)?.single_scalar()?.default_value()),
+            Time::new(1.).unwrap(),
+        )
+        .map_err(|error| PluginError::Playback {
+            owner: context.clone(),
+            source: error,
+        })?;
         Ok(())
     }
 }

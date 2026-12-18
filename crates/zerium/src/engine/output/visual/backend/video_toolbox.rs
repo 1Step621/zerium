@@ -1,5 +1,4 @@
 use std::collections::VecDeque;
-use zerium_core::timeline::{ExportColorRange, VideoCodec};
 
 use apple_cf::{
     cf::{CFDictionary, CFString},
@@ -14,6 +13,7 @@ use videotoolbox::{
     compression::{CompressionSession, EncoderGpu, HardwareAcceleration, ProfileLevel},
     session::Codec,
 };
+use zerium_core::project::{ExportColorRange, VideoCodec};
 
 use crate::engine::{
     output::{
@@ -32,84 +32,22 @@ struct Surface {
 }
 
 impl Surface {
-    fn views(&self) -> Vec<wgpu::TextureView> {
-        self.textures
-            .iter()
-            .map(|texture| texture.create_view(&Default::default()))
-            .collect()
-    }
-}
-
-pub(in crate::engine::output::visual) struct Encoder {
-    session: CompressionSession,
-    free: Vec<Surface>,
-    settings: EncodingSettings,
-    pending: VecDeque<PendingFrame<Surface>>,
-}
-
-impl Encoder {
-    pub(in crate::engine::output::visual) fn new(
+    fn allocate(
         device: &wgpu::Device,
-        settings: EncodingSettings,
+        pool: &CVPixelBufferPool,
+        output: crate::engine::output::VideoDimensions,
         depth: usize,
-    ) -> Result<Option<Self>, EncodingError> {
-        let Some(hal) = (unsafe { device.as_hal::<wgpu::hal::api::Metal>() }) else {
-            return Ok(None);
-        };
-        let (codec, profile) = match settings.video_codec {
-            VideoCodec::H264 => (Codec::H264, ProfileLevel::H264HighAutoLevel),
-            VideoCodec::H265 => (Codec::HEVC, ProfileLevel::HEVCMainAutoLevel),
-            VideoCodec::Vp9 | VideoCodec::Av1 => return Ok(None),
-        };
-        let output = settings.output;
-        let builder = CompressionSession::builder(output.width as i32, output.height as i32, codec)
-            .with_hardware_acceleration(HardwareAcceleration::Required)
-            .with_encoder_gpu(EncoderGpu::Required(hal.raw_device().registryID()))
-            .with_allow_frame_reordering(false)
-            .with_expected_frame_rate(
-                f64::from(settings.frame_rate.numerator())
-                    / f64::from(settings.frame_rate.denominator()),
-            )
-            .with_max_keyframe_interval(settings.gop.min(i32::MAX as u32) as i32)
-            .with_profile_level(profile);
-        let builder = if let Some(bitrate) = settings.video_bitrate_kbps {
-            builder.with_average_bit_rate((bitrate * 1000) as i32)
-        } else {
-            builder.with_quality(0.9)
-        };
-        let session = builder.build().map_err(EncodingError::backend)?;
-        let keys = [
-            CFString::new("ColorPrimaries"),
-            CFString::new("TransferFunction"),
-            CFString::new("YCbCrMatrix"),
-        ];
-        let bt709 = CFString::new("ITU_R_709_2");
-        session
-            .set_properties(&CFDictionary::from_pairs(&[
-                (&keys[0], &bt709),
-                (&keys[1], &bt709),
-                (&keys[2], &bt709),
-            ]))
-            .map_err(EncodingError::backend)?;
-        let pool = CVPixelBufferPool::create(
-            output.width as usize,
-            output.height as usize,
-            u32::from_be_bytes(if settings.color.range == ExportColorRange::Full {
-                *b"420f"
-            } else {
-                *b"420v"
-            }),
-            depth,
-        )
-        .map_err(EncodingError::backend)?;
+    ) -> Result<Vec<Self>, EncodingError> {
+        let hal = unsafe { device.as_hal::<wgpu::hal::api::Metal>() }
+            .ok_or(EncodingError::MetalUnavailable)?;
         // Retain a fixed set of pixel buffers. Cache identity and reuse never
         // depend on raw addresses or CoreVideo's pool eviction policy.
         let mut free = Vec::with_capacity(depth);
         for _ in 0..depth {
-            let pixel = pool.create_pixel_buffer().map_err(EncodingError::backend)?;
-            let surface = pixel
-                .io_surface()
-                .ok_or(EncodingError::Invalid("CoreVideo frame has no IOSurface"))?;
+            let pixel = pool
+                .create_pixel_buffer()
+                .map_err(|error| EncodingError::Backend(error.to_string()))?;
+            let surface = pixel.io_surface().ok_or(EncodingError::MissingIoSurface)?;
             // SAFETY: both libraries wrap the public IOSurfaceRef type. `surface`
             // owns the reference for this borrow; Metal retains it in each texture.
             let surface = unsafe { &*surface.as_ptr().cast::<IOSurfaceRef>() };
@@ -135,9 +73,7 @@ impl Encoder {
                 let raw = hal
                     .raw_device()
                     .newTextureWithDescriptor_iosurface_plane(&descriptor, surface, plane)
-                    .ok_or(EncodingError::Invalid(
-                        "Could not create the Metal export plane",
-                    ))?;
+                    .ok_or(EncodingError::MetalPlaneUnavailable)?;
                 let size = wgpu::Extent3d {
                     width,
                     height,
@@ -179,6 +115,83 @@ impl Encoder {
             }
             free.push(Surface { pixel, textures });
         }
+        Ok(free)
+    }
+
+    fn views(&self) -> Vec<wgpu::TextureView> {
+        self.textures
+            .iter()
+            .map(|texture| texture.create_view(&Default::default()))
+            .collect()
+    }
+}
+
+pub(crate) struct Encoder {
+    session: CompressionSession,
+    free: Vec<Surface>,
+    settings: EncodingSettings,
+    pending: VecDeque<PendingFrame<Surface>>,
+}
+
+impl Encoder {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        settings: EncodingSettings,
+        depth: usize,
+    ) -> Result<Option<Self>, EncodingError> {
+        let Some(hal) = (unsafe { device.as_hal::<wgpu::hal::api::Metal>() }) else {
+            return Ok(None);
+        };
+        let (codec, profile) = match settings.video_codec {
+            VideoCodec::H264 => (Codec::H264, ProfileLevel::H264HighAutoLevel),
+            VideoCodec::H265 => (Codec::HEVC, ProfileLevel::HEVCMainAutoLevel),
+            VideoCodec::Vp9 | VideoCodec::Av1 => return Ok(None),
+        };
+        let output = settings.output;
+        let builder = CompressionSession::builder(output.width as i32, output.height as i32, codec)
+            .with_hardware_acceleration(HardwareAcceleration::Required)
+            .with_encoder_gpu(EncoderGpu::Required(hal.raw_device().registryID()))
+            .with_allow_frame_reordering(false)
+            .with_expected_frame_rate(
+                f64::from(settings.frame_rate.numerator())
+                    / f64::from(settings.frame_rate.denominator()),
+            )
+            .with_max_keyframe_interval(settings.gop.min(i32::MAX as u32) as i32)
+            .with_profile_level(profile);
+        drop(hal);
+        let builder = if let Some(bitrate) = settings.video_bitrate_kbps {
+            builder.with_average_bit_rate((bitrate * 1000) as i32)
+        } else {
+            builder.with_quality(0.9)
+        };
+        let session = builder
+            .build()
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        let keys = [
+            CFString::new("ColorPrimaries"),
+            CFString::new("TransferFunction"),
+            CFString::new("YCbCrMatrix"),
+        ];
+        let bt709 = CFString::new("ITU_R_709_2");
+        session
+            .set_properties(&CFDictionary::from_pairs(&[
+                (&keys[0], &bt709),
+                (&keys[1], &bt709),
+                (&keys[2], &bt709),
+            ]))
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        let pool = CVPixelBufferPool::create(
+            output.width as usize,
+            output.height as usize,
+            u32::from_be_bytes(if settings.color.range == ExportColorRange::Full {
+                *b"420f"
+            } else {
+                *b"420v"
+            }),
+            depth,
+        )
+        .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        let free = Surface::allocate(device, &pool, output, depth)?;
         Ok(Some(Self {
             session,
             free,
@@ -187,17 +200,14 @@ impl Encoder {
         }))
     }
 
-    pub(in crate::engine::output::visual) fn submit(
+    pub(crate) fn submit(
         &mut self,
         index: u64,
         renderer: &RenderSession,
         conversion: &ColorConversion,
         scene: &RenderScene,
     ) -> Result<(), EncodingError> {
-        let surface = self
-            .free
-            .pop()
-            .ok_or(EncodingError::Invalid("No free export surface"))?;
+        let surface = self.free.pop().ok_or(EncodingError::NoFreeSurface)?;
         let retained = surface.pixel.clone();
         let queue = &renderer.gpu().queue;
         let (submission, ()) = conversion.submit(renderer, scene, &surface.views(), |_| ())?;
@@ -210,11 +220,11 @@ impl Encoder {
         Ok(())
     }
 
-    pub(in crate::engine::output::visual) fn pending_frames(&self) -> usize {
+    pub(crate) fn pending_frames(&self) -> usize {
         self.pending.len()
     }
 
-    pub(in crate::engine::output::visual) fn finish_next(
+    pub(crate) fn finish_next(
         &mut self,
         device: &wgpu::Device,
         cancelled: Cancellation<'_>,
@@ -231,30 +241,29 @@ impl Encoder {
         let value = index
             .checked_mul(u64::from(rate.denominator()))
             .and_then(|value| i64::try_from(value).ok())
-            .ok_or(EncodingError::Invalid("Video timestamp is too large"))?;
-        let scale = i32::try_from(rate.numerator()).map_err(EncodingError::backend)?;
+            .ok_or(EncodingError::TimestampOverflow { stream: "video" })?;
+        let scale = i32::try_from(rate.numerator())
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         let image = surface
             .pixel
             .io_surface()
-            .ok_or(EncodingError::Invalid("CoreVideo frame has no IOSurface"))?;
+            .ok_or(EncodingError::MissingIoSurface)?;
         let encoded = self
             .session
             .encode(&image, CMTime::new(value, scale))
-            .map_err(EncodingError::backend)?;
-        let sample = encoded.cm_sample_buffer().ok_or(EncodingError::Invalid(
-            "VideoToolbox dropped an export frame",
-        ))?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        let sample = encoded
+            .cm_sample_buffer()
+            .ok_or(EncodingError::DroppedFrame)?;
         let parameters = sample
             .format_description()
-            .ok_or(EncodingError::Invalid(
-                "Encoded frame has no format description",
-            ))?
+            .ok_or(EncodingError::MissingFormatDescription)?
             .video_parameter_sets()
-            .map_err(EncodingError::backend)?;
-        let length =
-            usize::try_from(parameters.nal_unit_header_length).map_err(EncodingError::backend)?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        let length = usize::try_from(parameters.nal_unit_header_length)
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         if !(1..=4).contains(&length) {
-            return Err(EncodingError::Invalid("Invalid encoded NAL length"));
+            return Err(EncodingError::InvalidNalLength);
         }
         let keyframe = sample.is_sync_sample();
         let mut data = Vec::with_capacity(encoded.data.len() + 128);
@@ -268,14 +277,12 @@ impl Encoder {
         while !input.is_empty() {
             let prefix = input
                 .get(..length)
-                .ok_or(EncodingError::Invalid("Truncated encoded NAL length"))?;
+                .ok_or(EncodingError::TruncatedNalLength)?;
             let size = prefix
                 .iter()
                 .fold(0usize, |size, byte| (size << 8) | usize::from(*byte));
             input = &input[length..];
-            let nal = input
-                .get(..size)
-                .ok_or(EncodingError::Invalid("Truncated encoded NAL unit"))?;
+            let nal = input.get(..size).ok_or(EncodingError::TruncatedNalUnit)?;
             data.extend_from_slice(&[0, 0, 0, 1]);
             data.extend_from_slice(nal);
             input = &input[size..];

@@ -1,50 +1,36 @@
-use crate::ui::{
-    components::input::number::value::NumericInputSpec,
-    panels::property_inspector::{
-        ControlId,
-        control::{ControlMeta, NumberControl},
-        render::{
-            animation::{
-                animation_property_label, animation_scalar_label, animation_toggle,
-                animation_value_inputs,
-            },
-            binding::control_binding_button,
-        },
-    },
-};
-
 use ::ui::{
     Disableable as _, Sizable as _,
     input::{InputState, NumberInput},
 };
-use gpui::{Div, Entity, MouseButton, SharedString, div, prelude::*};
-use rust_i18n::t;
+use gpui::{Entity, MouseButton, SharedString, div, prelude::*};
+use zerium_core::project::ValueEditTarget;
 
-use zerium_core::timeline::PropertyAddress;
+use crate::ui::{
+    components::input::number::{
+        number_drag_hint, number_input_drag, number_input_view, value::NumericInputSpec,
+    },
+    panels::property_input::numeric_text,
+    panels::property_inspector::{
+        ControlId, PropertyInspector,
+        control::ControlMeta,
+        render::{
+            animation::{animation_toggle, animation_value_inputs},
+            binding::control_binding_button,
+        },
+        rows::{PropertyRow, RenderCtx},
+    },
+};
 
-use super::{PropertyRow, RenderCtx};
-
-pub(in crate::ui::panels::property_inspector) fn number_full_row(
+pub(super) fn number_row(
     common: &ControlMeta,
+    value: f64,
     spec: &NumericInputSpec,
-    input: &Entity<InputState>,
+    label: Option<gpui::AnyElement>,
     ctx: &RenderCtx,
 ) -> PropertyRow {
-    PropertyRow::new(
-        animation_property_label(common.label.clone(), common, ctx),
-        number_value_row(common, spec, input, ctx),
-    )
-}
-
-fn number_value_row(
-    common: &ControlMeta,
-    spec: &NumericInputSpec,
-    input: &Entity<InputState>,
-    ctx: &RenderCtx,
-) -> Div {
     let select_inspector = ctx.inspector.clone();
     let select_target = common.target.clone();
-    div()
+    let content = div()
         .min_w_0()
         .flex()
         .items_center()
@@ -56,14 +42,14 @@ fn number_value_row(
                     .min_w_0()
                     .flex()
                     .flex_1()
-                    .when(!common.read_only, |this| {
+                    .when(!common.animation.is_read_only(), |this| {
                         this.on_mouse_down(MouseButton::Left, move |_, _, cx| {
                             select_inspector.update(cx, |inspector, cx| {
                                 inspector.select_animation(&select_target, cx);
                             });
                         })
                     })
-                    .child(number_editor(common, spec, input, common.read_only, ctx)),
+                    .child(number_editor(common, value, spec, ctx)),
             )
         })
         .when_some(animation_toggle(common, ctx), |this, button| {
@@ -72,58 +58,18 @@ fn number_value_row(
         .when_some(control_binding_button(common, ctx), |this, button| {
             this.child(button)
         })
-}
-
-pub(in crate::ui::panels::property_inspector) fn number_compact_row(
-    common: &ControlMeta,
-    spec: &NumericInputSpec,
-    input: &Entity<InputState>,
-    ctx: &RenderCtx,
-) -> (PropertyRow, bool) {
-    let is_bound = common.is_bound();
-    let binding_button = control_binding_button(common, ctx);
-    let disabled = common.read_only;
-    let animation_button = animation_toggle(common, ctx).map(|button| {
-        button.when(disabled, |button| {
-            button.tooltip(t!("rows.aspect_auto").to_string())
-        })
-    });
-    let value_input = number_editor(common, spec, input, disabled, ctx);
-    let select_inspector = ctx.inspector.clone();
-    let select_target = common.target.clone();
-    let row = PropertyRow::new(
-        animation_scalar_label(common, ctx),
-        div()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap_1()
-            .when(!is_bound, |this| {
-                this.child(div().min_w_0().flex().flex_1().child(value_input))
-            })
-            .when_some(animation_button, |this, button| this.child(button))
-            .when_some(binding_button, |this, button| this.child(button))
-            .when(disabled, |this| {
-                this.text_color(ctx.colors.muted_foreground)
-            })
-            .when(!common.read_only, |this| {
-                this.on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                    select_inspector.update(cx, |inspector, cx| {
-                        inspector.select_animation(&select_target, cx);
-                    });
-                })
-            }),
-    );
-    (row, is_bound)
+        .when(common.animation.is_read_only(), |this| {
+            this.text_color(ctx.colors.muted_foreground)
+        });
+    PropertyRow::new(label, content)
 }
 
 fn draggable_number_input(
-    target: &PropertyAddress,
+    edit_target: ValueEditTarget,
     spec: &NumericInputSpec,
     input: &Entity<InputState>,
-    input_id: &ControlId,
     disabled: bool,
-    ctx: &RenderCtx,
+    inspector: &Entity<PropertyInspector>,
 ) -> gpui::AnyElement {
     let value_input = NumberInput::new(input)
         .small()
@@ -131,51 +77,68 @@ fn draggable_number_input(
         .disabled(disabled)
         .suffix(div().text_sm().child(spec.suffix.clone()));
 
-    let target = target.clone();
     let spec = spec.clone();
-    let prepare_id = input_id.clone();
-    crate::ui::components::input::number::number_input_drag(
-        &ctx.inspector,
+    let prepare_input = input.clone();
+    number_input_drag(
+        inspector,
         input,
         value_input,
         disabled,
-        move |this, event, cx| this.prepare_value_drag(&target, &spec, &prepare_id, event, cx),
+        move |this, start_x, cx| {
+            this.begin_number_drag(edit_target.clone(), &spec, &prepare_input, start_x, cx)
+        },
+        Some(number_drag_hint()),
     )
 }
 
 fn number_editor(
     common: &ControlMeta,
+    value: f64,
     spec: &NumericInputSpec,
-    input: &Entity<InputState>,
-    disabled: bool,
     ctx: &RenderCtx,
 ) -> gpui::AnyElement {
-    let stop_inputs = common.animation_stops.iter().filter_map(|stop| {
-        let input = ctx.store.inputs.text(&stop.id)?;
-        Some(draggable_number_input(
-            &common.target,
+    let disabled = common.animation.is_read_only();
+    let stops = common.animation.stops().iter().filter_map(|stop| {
+        Some(number_field(
+            ControlId::animation_stop(stop),
+            numeric_text(stop.value())?,
             spec,
-            &input,
-            &stop.id,
+            ValueEditTarget::Animation(stop.clone()),
             disabled,
             ctx,
         ))
     });
-    animation_value_inputs(stop_inputs, ctx.colors.muted_foreground).unwrap_or_else(|| {
-        draggable_number_input(&common.target, spec, input, &common.id(), disabled, ctx)
+    animation_value_inputs(stops, ctx.colors.muted_foreground).unwrap_or_else(|| {
+        number_field(
+            common.id(),
+            spec.number.format(value),
+            spec,
+            ValueEditTarget::Property(common.target.clone()),
+            disabled,
+            ctx,
+        )
     })
 }
 
-pub(in crate::ui::panels::property_inspector) fn element_number(
-    number: &NumberControl,
+fn number_field(
+    id: ControlId,
+    value: String,
+    spec: &NumericInputSpec,
+    target: ValueEditTarget,
+    disabled: bool,
     ctx: &RenderCtx,
-) -> Option<(gpui::AnyElement, bool)> {
-    let common = &number.common;
-    let input = ctx.store.inputs.text(&common.id())?;
-    Some((
-        number_value_row(common, &number.spec, &input, ctx)
-            .w_full()
-            .into_any_element(),
-        common.is_bound(),
-    ))
+) -> gpui::AnyElement {
+    let key = SharedString::from(format!("input-{}-{id:?}", ctx.input_generation));
+    let owner = ctx.inspector.clone();
+    let spec = spec.clone();
+    let edit_spec = spec.clone();
+    number_input_view(
+        key,
+        &ctx.inspector,
+        value,
+        move |this, input, edit, window, cx| {
+            this.edit_number(&id, &edit_spec, input, edit, window, cx)
+        },
+        move |input| draggable_number_input(target, &spec, input, disabled, &owner),
+    )
 }

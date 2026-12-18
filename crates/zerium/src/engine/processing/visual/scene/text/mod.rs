@@ -4,28 +4,23 @@ use std::{
 };
 
 use cosmic_text::{FontSystem, SwashCache};
-
-use crate::engine::input::{FrameCache, RASTER_CACHE_BYTES, VisualFrame};
 use zerium_core::{
     plugin::{MAX_DECIMAL_PLACES, TextStyle, TextureInput},
-    property::{PropertyValue, PropertyValues},
+    project::SampledProperties,
+    property::{PropertyCoord, ScalarValue},
 };
 
-use super::{RenderError, RenderSize};
+use crate::engine::{
+    input::{FrameCache, VisualFrame},
+    processing::visual::scene::{RenderError, RenderSize},
+};
 
 mod raster;
 
 const GLYPH_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
-pub(crate) struct TextFrameRequest<'a> {
-    pub capability: &'a TextureInput,
-    pub properties: &'a PropertyValues,
-    pub label: &'a str,
-    pub target_size: RenderSize,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct TextSignature {
+#[derive(Debug, PartialEq)]
+pub(super) struct TextSignature {
     content: String,
     font_families: Vec<String>,
     font_size: f32,
@@ -51,62 +46,52 @@ pub(super) struct TextFrameCache {
 }
 
 impl TextFrameCache {
-    pub(crate) fn new() -> Self {
-        Self::with_byte_budget(RASTER_CACHE_BYTES)
-    }
-
-    pub(crate) fn with_byte_budget(byte_budget: usize) -> Self {
+    pub(super) fn new() -> Self {
         Self {
             font_system: gpui::new_font_system_with_locale(crate::i18n::locale()),
             swash_cache: SwashCache::new(),
-            frames: FrameCache::new(byte_budget),
+            frames: FrameCache::new(),
         }
     }
 
-    pub(crate) fn frame_for(
+    pub(super) fn frame_for(
         &mut self,
-        request: TextFrameRequest<'_>,
-        composition_size: RenderSize,
+        signature: TextSignature,
     ) -> Result<Arc<VisualFrame>, RenderError> {
-        let signature = TextSignature::from_request(&request, composition_size)?;
-        if let Some(frame) = self.frames.get(&signature) {
-            return Ok(frame);
-        }
-        let frame = Arc::new(raster::rasterize(
-            &mut self.font_system,
-            &mut self.swash_cache,
-            &signature,
-            self.frames.byte_budget(),
-        )?);
-        // Font-size animation creates a distinct raster for every glyph size.
-        // Bound that cache separately from the completed text images.
-        let mut remaining = GLYPH_CACHE_BYTES;
-        self.swash_cache.image_cache.retain(|_, image| {
-            let bytes = size_of::<cosmic_text::CacheKey>()
-                + size_of::<Option<cosmic_text::SwashImage>>()
-                + image.as_ref().map_or(0, |image| image.data.len());
-            if bytes > remaining {
-                return false;
-            }
-            remaining -= bytes;
-            true
-        });
-        self.frames.insert(signature, frame.clone());
-        Ok(frame)
+        self.frames.get_or_render(signature, |signature| {
+            let frame = Arc::new(raster::rasterize(
+                &mut self.font_system,
+                &mut self.swash_cache,
+                signature,
+            )?);
+            // Font-size animation creates a distinct raster for every glyph size.
+            // Bound that cache separately from the completed text images.
+            let mut remaining = GLYPH_CACHE_BYTES;
+            self.swash_cache.image_cache.retain(|_, image| {
+                let bytes = size_of::<cosmic_text::CacheKey>()
+                    + size_of::<Option<cosmic_text::SwashImage>>()
+                    + image.as_ref().map_or(0, |image| image.data.len());
+                if bytes > remaining {
+                    return false;
+                }
+                remaining -= bytes;
+                true
+            });
+            Ok(frame)
+        })
     }
 }
 
 impl TextSignature {
-    fn from_request(
-        request: &TextFrameRequest<'_>,
+    pub(super) fn new(
+        capability: &TextureInput,
+        properties: &SampledProperties,
+        label: &str,
+        target_size: RenderSize,
         composition_size: RenderSize,
     ) -> Result<Self, RenderError> {
-        let missing = || {
-            RenderError::backend(format!(
-                "text source '{}' has invalid properties",
-                request.label
-            ))
-        };
+        let missing =
+            || RenderError::Backend(format!("text source '{label}' has invalid properties"));
         let TextStyle {
             size,
             font_family,
@@ -120,25 +105,25 @@ impl TextSignature {
             italic,
             horizontal_alignment,
             vertical_alignment,
-        } = request.capability.text_style().ok_or_else(missing)?;
-        let property = |id: &str| request.properties.property(id);
+        } = capability.text_style().ok_or_else(missing)?;
+        let property = |id: &str| properties.get(id);
         let string_array = |id: &str| {
-            property(id)?
-                .as_array()?
-                .iter()
-                .map(|element| element.value().as_str().map(str::to_owned))
+            properties
+                .scalar_array(id)?
+                .into_iter()
+                .map(|value| value.as_str().map(str::to_owned))
                 .collect::<Option<Vec<_>>>()
         };
         let pair = |id: &str| {
-            let value = property(id)?;
-            Some([
-                value.scalar_at(Some(0))?.numeric_scalar()? as f32,
-                value.scalar_at(Some(1))?.numeric_scalar()? as f32,
-            ])
+            let component = |index| {
+                let coord = PropertyCoord::new(0, index);
+                Some(properties.get_at(id, coord)?.as_number()? as f32)
+            };
+            Some([component(0)?, component(1)?])
         };
-        let content = match request.capability {
+        let content = match capability {
             TextureInput::Text { text, .. } => property(text)
-                .and_then(PropertyValue::as_str)
+                .and_then(ScalarValue::as_str)
                 .ok_or_else(missing)?
                 .to_owned(),
             TextureInput::Number {
@@ -147,10 +132,10 @@ impl TextSignature {
                 ..
             } => {
                 let value = property(value)
-                    .and_then(PropertyValue::numeric_scalar)
+                    .and_then(ScalarValue::as_number)
                     .ok_or_else(missing)?;
                 let precision = property(decimal_places)
-                    .and_then(PropertyValue::as_u32)
+                    .and_then(ScalarValue::as_u32)
                     .filter(|precision| *precision <= MAX_DECIMAL_PLACES)
                     .ok_or_else(missing)? as usize;
                 format!("{value:.precision$}")
@@ -161,37 +146,37 @@ impl TextSignature {
             content,
             font_families: string_array(font_family).ok_or_else(missing)?,
             font_size: property(font_size)
-                .and_then(PropertyValue::as_f32)
+                .and_then(ScalarValue::as_f32)
                 .ok_or_else(missing)?,
             letter_spacing: property(letter_spacing)
-                .and_then(PropertyValue::as_f32)
+                .and_then(ScalarValue::as_f32)
                 .ok_or_else(missing)?,
             line_spacing: property(line_spacing)
-                .and_then(PropertyValue::as_f32)
+                .and_then(ScalarValue::as_f32)
                 .ok_or_else(missing)?,
             color: property(color)
-                .and_then(PropertyValue::as_color)
+                .and_then(ScalarValue::as_color)
                 .ok_or_else(missing)?,
             outline_width: property(outline_width)
-                .and_then(PropertyValue::as_f32)
+                .and_then(ScalarValue::as_f32)
                 .ok_or_else(missing)?,
             outline_color: property(outline_color)
-                .and_then(PropertyValue::as_color)
+                .and_then(ScalarValue::as_color)
                 .ok_or_else(missing)?,
             bold: property(bold)
-                .and_then(PropertyValue::as_bool)
+                .and_then(ScalarValue::as_bool)
                 .ok_or_else(missing)?,
             italic: property(italic)
-                .and_then(PropertyValue::as_bool)
+                .and_then(ScalarValue::as_bool)
                 .ok_or_else(missing)?,
             horizontal_alignment: property(horizontal_alignment)
-                .and_then(PropertyValue::as_enum)
+                .and_then(ScalarValue::as_enum)
                 .ok_or_else(missing)?,
             vertical_alignment: property(vertical_alignment)
-                .and_then(PropertyValue::as_enum)
+                .and_then(ScalarValue::as_enum)
                 .ok_or_else(missing)?,
             box_size: pair(size).ok_or_else(missing)?,
-            target_size: request.target_size,
+            target_size,
             composition_size,
         };
         if signature

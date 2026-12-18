@@ -94,11 +94,11 @@ impl GpuContext {
     }
 }
 
-pub(crate) fn initialize_gstreamer() -> Result<(), String> {
-    static INIT: OnceLock<Result<(), String>> = OnceLock::new();
+pub(crate) fn initialize_gstreamer() -> Result<(), gstreamer::glib::Error> {
+    static INIT: OnceLock<Result<(), gstreamer::glib::Error>> = OnceLock::new();
     INIT.get_or_init(|| {
         let started = Instant::now();
-        gstreamer::init().map_err(|error| error.to_string())?;
+        gstreamer::init()?;
         log::info!(
             "GStreamer {} initialized in {:?}",
             gstreamer::version_string(),

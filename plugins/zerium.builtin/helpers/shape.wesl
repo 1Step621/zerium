@@ -12,7 +12,6 @@ fn outline_outset(width: f32, position: u32) -> f32 {
 // anchor and local coordinates, so changing stroke position never moves a shape.
 fn outlined_quad(
     vertex_index: u32,
-    instance_index: u32,
     position: vec2<f32>,
     size: vec2<f32>,
     origin: vec2<u32>,

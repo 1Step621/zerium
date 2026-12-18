@@ -1,39 +1,30 @@
 use gpui::{App, ClickEvent, Context, Window};
+use zerium_core::{project::TimelineEditor, time::Frame};
 
-use zerium_core::timeline::TimelineEditor;
-
-use crate::ui::{TimelineEditorEntityExt as _, panels::timeline::Timeline};
+use crate::{app::project::TimelineEditorEntityExt as _, ui::panels::timeline::Timeline};
 
 impl Timeline {
-    pub(in crate::ui::panels::timeline) fn stop_playback(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(crate) fn stop_playback(&mut self, cx: &mut Context<Self>) -> bool {
         self.transport
             .update(cx, |transport, cx| transport.stop(cx))
     }
 
-    pub(crate) fn step_frame(&mut self, delta: i64, cx: &mut Context<Self>) {
+    pub(crate) fn step_frame(&mut self, delta: Frame, cx: &mut Context<Self>) {
         self.transport
             .update(cx, |transport, cx| transport.step(delta, cx));
     }
 
-    pub(in crate::ui::panels::timeline) fn previous_frame(
+    pub(crate) fn previous_frame(
         &mut self,
         _: &ClickEvent,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.step_frame(-1, cx);
+        self.step_frame(-Frame::ONE, cx);
     }
 
-    pub(in crate::ui::panels::timeline) fn next_frame(
-        &mut self,
-        _: &ClickEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.step_frame(1, cx);
+    pub(crate) fn next_frame(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_frame(Frame::ONE, cx);
     }
 
     pub(crate) fn toggle_playback(&mut self, cx: &mut Context<Self>) {
@@ -48,8 +39,7 @@ impl Timeline {
 
     pub(crate) fn undo(&mut self, cx: &mut Context<Self>) {
         self.stop_playback(cx);
-        self.finish_playhead_scrub(cx);
-        self.item_drag = None;
+        self.finish_pointer_drag(cx);
         self.editor.update_if_changed(cx, TimelineEditor::undo);
     }
 
@@ -59,8 +49,7 @@ impl Timeline {
 
     pub(crate) fn redo(&mut self, cx: &mut Context<Self>) {
         self.stop_playback(cx);
-        self.finish_playhead_scrub(cx);
-        self.item_drag = None;
+        self.finish_pointer_drag(cx);
         self.editor.update_if_changed(cx, TimelineEditor::redo);
     }
 
@@ -68,7 +57,7 @@ impl Timeline {
         self.editor.read(cx).can_redo()
     }
 
-    pub(in crate::ui::panels::timeline) fn toggle_playback_button(
+    pub(crate) fn toggle_playback_button(
         &mut self,
         _: &ClickEvent,
         _: &mut Window,

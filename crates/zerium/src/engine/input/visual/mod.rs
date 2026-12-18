@@ -1,6 +1,4 @@
 //! Visual media: shared frames and decode sessions, with image and video implementations.
-use super::{MediaError, reader_for};
-use crate::engine::GpuContext;
 use std::{
     collections::{BTreeMap, HashMap},
     hash::Hash,
@@ -8,49 +6,57 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
-};
-use zerium_core::{
-    media::{MediaAsset, MediaKind, MediaPlayback},
-    timeline::{EffectInstanceId, ItemId},
 };
 
-mod image;
+use zerium_core::{
+    media::{MediaAsset, MediaKind, MediaPlayback},
+    time::Time,
+};
+
+use crate::engine::{
+    GpuContext,
+    input::{MediaError, MediaReader},
+};
+
+pub(super) mod image;
 mod video;
 
 pub(crate) use self::video::{
     PixelPlane, VideoColor, VideoFrame, VideoPixels, YuvFormat, yuv_format,
 };
-pub(super) use self::{
-    image::{
-        IMAGE_READER_ID, ImageReader, ImageSequenceReader, SEQUENCE_READER_ID, SVG_READER_ID,
-        SvgMediaReader,
-    },
-    video::{READER_ID as VIDEO_READER_ID, VideoReader},
+use self::{
+    image::{RasterDecodeSession, SequenceDecodeSession, SvgDecodeSession},
+    video::VideoDecodeSession,
 };
 
-/// Planning identifies a source by `MediaInputId`; demand traversal attaches
-/// consumer affinity as `DecodeStreamKey` before preview/export resolves it.
+/// The same asset at the same raster size can supply several playback clocks.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct MediaFrameRequest<S = DecodeStreamKey> {
-    pub(crate) stream: S,
+pub(crate) struct FrameSource {
     pub(crate) asset: MediaAsset,
-    pub(crate) presentation_time: Duration,
     pub(crate) size: RasterSize,
 }
 
-impl<S> MediaFrameRequest<S> {
+/// The pixels needed from a source, independent of which decoder supplies them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct FrameRequest {
+    pub(crate) source: FrameSource,
+    pub(crate) time: Time,
+}
+
+impl FrameRequest {
     pub(crate) fn new(
-        stream: S,
         asset: MediaAsset,
         playback: MediaPlayback,
-        local_seconds: f64,
+        local_time: Time,
         size: RasterSize,
     ) -> Option<Self> {
-        let presentation_time = if asset.kind.is_temporal() {
-            playback.sample(local_seconds, asset.duration)?.time
+        let time = if let MediaKind::Video { .. }
+        | MediaKind::Audio { .. }
+        | MediaKind::ImageSequence { .. } = asset.kind
+        {
+            playback.sample(local_time, asset.duration)?.time
         } else {
-            Duration::ZERO
+            Time::ZERO
         };
         let size = match asset.kind {
             MediaKind::Video { width, height, .. }
@@ -61,17 +67,64 @@ impl<S> MediaFrameRequest<S> {
             _ => size,
         };
         Some(Self {
-            stream,
-            asset,
-            presentation_time,
-            size,
+            source: FrameSource { asset, size },
+            time,
         })
     }
 }
 
 enum Decoder {
-    Video(Box<dyn VideoDecoder>),
-    Image(Box<dyn ImageDecoder>),
+    Video(Box<VideoDecodeSession>),
+    Sequence(SequenceDecodeSession),
+    Raster(RasterDecodeSession),
+    Svg(Box<SvgDecodeSession>),
+}
+
+impl Decoder {
+    fn open(asset: &MediaAsset, gpu: Option<&GpuContext>) -> Result<Self, MediaError> {
+        let reader = MediaReader::resolve(&asset.reader_id)?;
+        match (reader, &asset.kind) {
+            (MediaReader::Video, MediaKind::Video { .. }) => Ok(Self::Video(Box::new(
+                VideoDecodeSession::new(asset.clone(), gpu),
+            ))),
+            (
+                MediaReader::ImageSequence,
+                MediaKind::ImageSequence {
+                    width,
+                    height,
+                    frame_rate,
+                    frames,
+                },
+            ) => SequenceDecodeSession::new(
+                asset.path.clone(),
+                (*width, *height),
+                *frame_rate,
+                frames.clone(),
+            )
+            .map(Self::Sequence),
+            (MediaReader::Raster, MediaKind::Image { width, height }) => Ok(Self::Raster(
+                RasterDecodeSession::new(asset.path.clone(), (*width, *height)),
+            )),
+            (MediaReader::Svg, MediaKind::Image { .. }) => SvgDecodeSession::open(&asset.path)
+                .map(Box::new)
+                .map(Self::Svg),
+            (_, MediaKind::Audio { .. }) => Err(MediaError::Unsupported(
+                "Cannot create a video decoder from audio media".into(),
+            )),
+            (_, MediaKind::Image { .. }) => Err(MediaError::Unsupported(
+                "This media reader does not support still image decoding".into(),
+            )),
+            (MediaReader::Video, _) => Err(MediaError::InvalidInput(
+                "Video reader requires video media".into(),
+            )),
+            (MediaReader::ImageSequence, _) => Err(MediaError::InvalidInput(
+                "Image sequence reader requires image sequence media".into(),
+            )),
+            _ => Err(MediaError::Unsupported(
+                "This media reader does not support video decoding".into(),
+            )),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -82,74 +135,46 @@ pub(crate) struct VisualDecodeSession {
 impl VisualDecodeSession {
     pub(crate) fn decode(
         &mut self,
-        request: &MediaFrameRequest,
+        request: &FrameRequest,
         gpu: Option<&GpuContext>,
         cancelled: &AtomicBool,
     ) -> Result<DecodedFrame, MediaError> {
         if cancelled.load(Ordering::Acquire) {
             return Err(MediaError::Cancelled);
         }
+        let asset = &request.source.asset;
         if self
             .session
             .as_ref()
-            .is_none_or(|(asset, _)| *asset != request.asset)
+            .is_none_or(|(current, _)| current != asset)
         {
             self.session = None;
-            let asset = &request.asset;
-            let reader = reader_for(&asset.reader_id)?;
-            let decoder = match asset.kind {
-                MediaKind::Video { .. } | MediaKind::ImageSequence { .. } => {
-                    Decoder::Video(reader.open_video_decoder(asset, gpu)?)
-                }
-                MediaKind::Image { .. } => Decoder::Image(reader.open_image_decoder(asset)?),
-                MediaKind::Audio { .. } => {
-                    return Err(MediaError::unsupported(
-                        "Cannot create a video decoder from audio media",
-                    ));
-                }
-            };
+            let decoder = Decoder::open(asset, gpu)?;
             self.session = Some((asset.clone(), decoder));
         }
         let (asset, decoder) = self.session.as_mut().expect("decoder was opened above");
-        match decoder {
-            Decoder::Video(decoder) => decoder.decode_at(request.presentation_time, cancelled),
-            Decoder::Image(decoder) => Ok(DecodedFrame {
-                presentation_time: Duration::ZERO,
-                duration: asset.duration,
-                frame: decoder.render(request.size, cancelled)?,
-            }),
-        }
+        let frame = match decoder {
+            Decoder::Video(decoder) => return decoder.decode_at(request.time, cancelled),
+            Decoder::Sequence(decoder) => return decoder.decode_at(request.time, cancelled),
+            Decoder::Raster(decoder) => decoder.render(request.source.size, cancelled)?,
+            Decoder::Svg(decoder) => decoder.render(request.source.size, cancelled)?,
+        };
+        Ok(DecodedFrame {
+            presentation_time: Time::ZERO,
+            end_time: asset.duration,
+            frame,
+        })
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct MediaInputId {
-    pub(crate) item_id: ItemId,
-    pub(crate) effect_id: Option<EffectInstanceId>,
-    pub(crate) input_id: String,
-}
-
-/// Decoder affinity belongs to a consumer clock, not to the source's identity.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct DecodeStreamKey {
-    pub(crate) input: MediaInputId,
-    pub(crate) branch: Vec<SamplingBranch>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct SamplingBranch {
-    pub(crate) path: Vec<ItemId>,
-    pub(crate) effect: EffectInstanceId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct RasterSize {
-    pub max_width: u32,
-    pub max_height: u32,
+    pub(crate) max_width: u32,
+    pub(crate) max_height: u32,
 }
 
 impl RasterSize {
-    pub(super) fn fit(self, (source_width, source_height): (u32, u32)) -> Option<(u32, u32)> {
+    pub(crate) fn fit(self, (source_width, source_height): (u32, u32)) -> Option<(u32, u32)> {
         if source_width == 0 || source_height == 0 || self.max_width == 0 || self.max_height == 0 {
             return None;
         }
@@ -165,51 +190,34 @@ impl RasterSize {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DecodedFrame {
-    pub presentation_time: Duration,
-    pub duration: Duration,
+    pub(crate) presentation_time: Time,
+    end_time: Time,
     /// Preserve the decoded image's identity through selection, preview and export.
-    pub frame: Arc<VisualFrame>,
+    pub(crate) frame: Arc<VisualFrame>,
 }
 
 impl DecodedFrame {
-    pub(crate) fn covers(&self, time: Duration) -> bool {
-        let start = self.presentation_time;
-        let duration = self.duration;
-        if duration.is_zero() {
-            return time == start;
-        }
-        let rounded = time.saturating_add(Duration::from_nanos(1));
-        // Allow a rounded source time just below the interval's start without
-        // excluding its final nanosecond (used by EOF frame holding).
-        start <= rounded && time < start.saturating_add(duration)
+    // PTS is rounded to nanoseconds. Use this same boundary for the start
+    // of a picture and the exclusive end of its predecessor.
+    fn coverage_start(&self) -> Time {
+        self.presentation_time - Time::new(1e-9).expect("finite timestamp tolerance")
     }
-}
 
-pub(crate) trait VideoDecoder: Send {
-    /// Returns the frame whose presentation interval contains `presentation_time`,
-    /// or the closest following frame when the stream has a timestamp gap.
-    fn decode_at(
-        &mut self,
-        presentation_time: Duration,
-        cancelled: &AtomicBool,
-    ) -> Result<DecodedFrame, MediaError>;
-}
-
-pub(crate) trait ImageDecoder: Send {
-    fn render(
-        &mut self,
-        size: RasterSize,
-        cancelled: &AtomicBool,
-    ) -> Result<Arc<VisualFrame>, MediaError>;
+    pub(crate) fn covers(&self, time: Time) -> bool {
+        if self.end_time == self.presentation_time {
+            return time == self.presentation_time;
+        }
+        self.coverage_start() <= time && time < self.end_time
+    }
 }
 
 /// CPU pixels or GPU-decoded textures. Video stays in YUV or on the GPU
 /// until upload; images and text use display-encoded, straight-alpha RGBA8.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VisualFrame {
-    pub width: u32,
-    pub height: u32,
-    pub data: FrameData,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) data: FrameData,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,7 +235,41 @@ impl VisualFrame {
         }
     }
 
-    pub(crate) fn byte_len(&self) -> usize {
+    /// Check the pixel layout independently of a consumer's GPU limits.
+    pub(crate) fn validate(&self) -> Result<(), MediaError> {
+        if self.width == 0 || self.height == 0 {
+            return Err(MediaError::InvalidInput(
+                "frame dimensions must be non-zero".into(),
+            ));
+        }
+        if let FrameData::Video(video) = &self.data {
+            if video.dimensions() != [self.width, self.height] {
+                return Err(MediaError::InvalidInput(
+                    "Invalid decoded video dimensions".into(),
+                ));
+            }
+            return Ok(());
+        }
+        let expected_len = usize::try_from(self.width)
+            .ok()
+            .and_then(|width| {
+                usize::try_from(self.height)
+                    .ok()
+                    .and_then(|height| width.checked_mul(height))
+            })
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(|| MediaError::InvalidInput("frame size overflow".into()))?;
+        if self.byte_len() != expected_len {
+            return Err(MediaError::InvalidInput(format!(
+                "frame has {} bytes but {} were expected",
+                self.byte_len(),
+                expected_len
+            )));
+        }
+        Ok(())
+    }
+
+    fn byte_len(&self) -> usize {
         match &self.data {
             FrameData::Rgba(bytes) => bytes.len(),
             FrameData::Video(frame) => frame.byte_len(),
@@ -245,24 +287,18 @@ struct CachedFrame {
 pub(crate) struct FrameCache<K> {
     frames: HashMap<Arc<K>, CachedFrame>,
     recency: BTreeMap<u64, Arc<K>>,
-    byte_budget: usize,
     resident_bytes: usize,
     clock: u64,
 }
 
 impl<K: Eq + Hash> FrameCache<K> {
-    pub(crate) fn new(byte_budget: usize) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             frames: HashMap::new(),
             recency: BTreeMap::new(),
-            byte_budget,
             resident_bytes: 0,
             clock: 0,
         }
-    }
-
-    pub(crate) fn byte_budget(&self) -> usize {
-        self.byte_budget
     }
 
     fn next_tick(&mut self) -> u64 {
@@ -282,20 +318,8 @@ impl<K: Eq + Hash> FrameCache<K> {
         self.clock
     }
 
-    pub(crate) fn get(&mut self, key: &K) -> Option<Arc<VisualFrame>> {
-        let tick = self.next_tick();
-        let cached = self.frames.get_mut(key)?;
-        let key = self
-            .recency
-            .remove(&cached.last_used)
-            .expect("cached recency");
-        cached.last_used = tick;
-        self.recency.insert(tick, key);
-        Some(cached.frame.clone())
-    }
-
     fn make_room(&mut self, bytes: usize) -> bool {
-        let Some(available) = self.byte_budget.checked_sub(bytes) else {
+        let Some(available) = RASTER_CACHE_BYTES.checked_sub(bytes) else {
             return false;
         };
         let mut remaining = self.resident_bytes;
@@ -320,27 +344,38 @@ impl<K: Eq + Hash> FrameCache<K> {
         remaining <= available
     }
 
-    pub(crate) fn insert(&mut self, key: K, frame: Arc<VisualFrame>) {
-        if let Some(previous) = self.frames.remove(&key) {
-            self.recency.remove(&previous.last_used);
-            self.resident_bytes -= previous.frame.byte_len();
+    pub(crate) fn get_or_render<E>(
+        &mut self,
+        key: K,
+        render: impl FnOnce(&K) -> Result<Arc<VisualFrame>, E>,
+    ) -> Result<Arc<VisualFrame>, E> {
+        let tick = self.next_tick();
+        if let Some(cached) = self.frames.get_mut(&key) {
+            let key = self
+                .recency
+                .remove(&cached.last_used)
+                .expect("cached recency");
+            cached.last_used = tick;
+            self.recency.insert(tick, key);
+            return Ok(cached.frame.clone());
         }
+        let frame = render(&key)?;
         let bytes = frame.byte_len();
         // A result larger than the budget, or competing with pinned results,
         // remains usable by its caller without expanding cache retention.
         if !self.make_room(bytes) {
-            return;
+            return Ok(frame);
         }
-        let tick = self.next_tick();
         let key = Arc::new(key);
         self.frames.insert(
             key.clone(),
             CachedFrame {
-                frame,
+                frame: frame.clone(),
                 last_used: tick,
             },
         );
         self.recency.insert(tick, key);
         self.resident_bytes += bytes;
+        Ok(frame)
     }
 }

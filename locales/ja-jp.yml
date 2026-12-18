@@ -149,7 +149,6 @@ _version: 1
 "inspector.show_item": "アイテムを表示"
 "inspector.hide_item": "アイテムを非表示"
 "inspector.clear_file": "未指定に戻す"
-"inspector.use_default": "デフォルトに戻す"
 "inspector.choose_file": "ファイルを選択"
 "inspector.choose_folder": "フォルダーを選択"
 "inspector.sequence_info": "%{count}枚 · %{width}×%{height}"
@@ -176,7 +175,6 @@ _version: 1
 "curve.stop_from_next": "次の中間点と同じ値"
 "args.scene_settings": "シーン設定"
 "args.scene_name": "シーン名"
-"args.scene_arguments": "シーン引数"
 "args.create": "引数を作成"
 "args.number": "数値"
 "args.integer": "整数"
@@ -202,7 +200,6 @@ _version: 1
 "context.group_scene": "シーンにまとめる"
 "rows.bind_tooltip": "シーン変数との接続を設定"
 "rows.unbind": "接続を解除"
-"rows.aspect_auto": "比率固定中"
 "rows.unanimate": "アニメーションを解除"
 "rows.animate": "アニメーションを有効化"
 "rows.choose_font": "フォントを選択"
@@ -269,12 +266,9 @@ _version: 1
 "transport.audio_device_failed": "音声デバイスエラー: %{error}"
 "transport.audio_worker_panicked": "音声処理スレッドが予期せず終了しました"
 "inspector.edit_failed": "プロパティを変更できません: %{error}"
-"edit.aspect_lock": "比率固定"
-"edit.unlock_ratio": "アスペクト比固定を解除"
-"edit.lock_ratio": "アスペクト比を固定"
+
 
 "args.file": "ファイル"
-
 "curve.repeat": "繰り返し"
 "curve.repeat_none": "なし"
 "curve.repeat_loop": "ループ"
@@ -319,7 +313,6 @@ _version: 1
 "hints.zoom_time": "時間方向ズーム"
 "hints.scroll_layers": "レイヤー方向スクロール"
 
-"calc.title": "計算"
 "calc.create": "計算を作成"
 "calc.new": "計算%{number}"
 "calc.add_input": "入力変数を追加"
@@ -364,7 +357,6 @@ _version: 1
 "placement.clear": "クリア"
 "placement.clear_hint": "タイムラインからも削除"
 "placement.timing_done": "時刻付け完了"
-"text_placement.choose_layer": "レイヤーヘッダーからテキスト配置を開いてください"
 "export.color_space": "色空間"
 "export.color_range": "レンジ"
 "export.bit_depth": "ビット深度"
@@ -389,3 +381,5 @@ _version: 1
 "common.off": "オフ"
 
 "timeline.animation_rows": "アニメーションを展開 / 折りたたみ"
+
+"args.enum": "列挙型"

@@ -1,125 +1,105 @@
 //! Audio streams, decoding, resampling, and playback-speed conversion.
 
-use std::{collections::VecDeque, path::Path, time::Duration};
+use std::collections::VecDeque;
 
 use gst::prelude::*;
 use gstreamer as gst;
-use zerium_core::media::{MediaAsset, MediaKind, MediaMetadata, MediaTarget};
+use zerium_core::{
+    media::{MediaAsset, MediaKind},
+    time::{Frame, FrameRate, Time},
+};
 
-use super::{DecodePipeline, MediaError, MediaReader, file_uri};
-use crate::engine::initialize_gstreamer;
-
-pub(super) const READER_ID: &str = "zerium.audio";
-
-pub(super) struct AudioReader;
-
-impl MediaReader for AudioReader {
-    fn probe(&self, path: &Path, target: MediaTarget) -> Result<Option<MediaMetadata>, MediaError> {
-        if target != MediaTarget::Audio {
-            return Ok(None);
-        }
-        super::probe_streams(path, target)
-    }
-
-    fn open_audio_decoder(&self, asset: &MediaAsset) -> Result<Box<dyn AudioDecoder>, MediaError> {
-        let MediaKind::Audio { .. } = asset.kind else {
-            return Err(MediaError::invalid_input(
-                "Audio reader requires audio media",
-            ));
-        };
-        Ok(Box::new(AudioDecodeSession::open(asset.clone())?))
-    }
-}
+use crate::engine::{
+    initialize_gstreamer,
+    input::{DecodePipeline, MediaError, MediaReader, decode::presentation_time, file_uri},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct AudioFormat {
-    pub sample_rate: u32,
-    pub channels: u16,
+    pub(crate) sample_rate: u32,
+    pub(crate) channels: u16,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct DecodedAudioBlock {
-    pub format: AudioFormat,
-    /// Interleaved `f32` samples in channel order.
-    pub samples: Vec<f32>,
+impl AudioFormat {
+    pub(crate) fn frame_rate(self) -> FrameRate {
+        FrameRate::new(self.sample_rate, 1).expect("positive audio sample rate")
+    }
 }
 
-pub(crate) trait AudioDecoder: Send {
-    fn stream_duration(&self) -> Duration;
-
-    /// Configure output speed and pitch independently; seeking uses source time.
-    fn set_playback_rate(&mut self, speed: f64, pitch: f64) -> Result<(), MediaError>;
-
-    /// Decodes `sample_frames` output frames at the configured playback rate.
-    /// `start_seconds` is in source time; one frame has one sample per channel.
-    /// A short or empty block indicates the end of the stream.
-    fn decode_sample_frames(
-        &mut self,
-        start_seconds: f64,
-        sample_frames: usize,
-        format: AudioFormat,
-    ) -> Result<DecodedAudioBlock, MediaError>;
-}
-
-struct AudioDecodeSession {
+pub(crate) struct AudioDecodeSession {
     asset: MediaAsset,
     pipeline: Option<DecodePipeline>,
-    format: Option<AudioFormat>,
+    format: AudioFormat,
     speed: f64,
     pitch: f64,
     pending: VecDeque<f32>,
-    next_source_seconds: Option<f64>,
-    output_cursor: u64,
+    next_source_time: Option<Time>,
+    output_cursor: Frame,
     finished: bool,
 }
 
 impl AudioDecodeSession {
-    fn open(asset: MediaAsset) -> Result<Self, MediaError> {
-        initialize_gstreamer().map_err(MediaError::external)?;
+    pub(crate) fn open(asset: &MediaAsset, format: AudioFormat) -> Result<Self, MediaError> {
+        if MediaReader::resolve(&asset.reader_id)? != MediaReader::Audio {
+            return Err(MediaError::Unsupported(
+                "This media reader does not support audio decoding".into(),
+            ));
+        }
+        if !matches!(asset.kind, MediaKind::Audio { .. }) {
+            return Err(MediaError::InvalidInput(
+                "Audio reader requires audio media".into(),
+            ));
+        }
+        if format.sample_rate == 0 || format.channels == 0 {
+            return Err(MediaError::InvalidInput("Invalid audio format".into()));
+        }
+        initialize_gstreamer().map_err(|error| MediaError::External(error.to_string()))?;
         Ok(Self {
-            asset,
+            asset: asset.clone(),
             pipeline: None,
-            format: None,
+            format,
             speed: 1.,
             pitch: 1.,
             pending: VecDeque::new(),
-            next_source_seconds: None,
-            output_cursor: 0,
+            next_source_time: None,
+            output_cursor: Frame::ZERO,
             finished: false,
         })
     }
 
-    fn close(&mut self) {
-        self.pipeline = None;
-        self.pending.clear();
-        self.next_source_seconds = None;
-        self.finished = false;
+    pub(crate) fn asset(&self) -> &MediaAsset {
+        &self.asset
     }
 
-    fn configure(&mut self, format: AudioFormat) -> Result<(), MediaError> {
-        if self.format == Some(format) && self.pipeline.is_some() {
+    pub(crate) fn format(&self) -> AudioFormat {
+        self.format
+    }
+
+    fn configure(&mut self) -> Result<(), MediaError> {
+        if self.pipeline.is_some() {
             return Ok(());
         }
-        self.close();
+        let format = self.format;
         let pipeline = DecodePipeline::new();
         let source = gst::ElementFactory::make("uridecodebin")
             .property("uri", file_uri(&self.asset.path)?.as_str())
             .property("expose-all-streams", false)
             .property("caps", gst::Caps::builder("audio/x-raw").build())
             .build()
-            .map_err(MediaError::external)?;
+            .map_err(|error| MediaError::External(error.to_string()))?;
         let convert = gst::ElementFactory::make("audioconvert")
             .build()
-            .map_err(MediaError::external)?;
+            .map_err(|error| MediaError::External(error.to_string()))?;
         let resample = gst::ElementFactory::make("audioresample")
             .build()
-            .map_err(MediaError::external)?;
+            .map_err(|error| MediaError::External(error.to_string()))?;
         let caps = gst::Caps::builder("audio/x-raw")
             .field("format", "F32LE")
             .field("layout", "interleaved")
             .field(
                 "rate",
-                i32::try_from(format.sample_rate).map_err(MediaError::external)?,
+                i32::try_from(format.sample_rate)
+                    .map_err(|error| MediaError::External(error.to_string()))?,
             )
             .field("channels", i32::from(format.channels))
             .build();
@@ -131,30 +111,30 @@ impl AudioDecodeSession {
                     .property("tempo", (self.speed / self.pitch) as f32)
                     .property("rate", self.pitch as f32)
                     .build()
-                    .map_err(MediaError::external)?,
+                    .map_err(|error| MediaError::External(error.to_string()))?,
             );
         }
         pipeline.sink.set_caps(Some(&caps));
         pipeline
             .pipeline
             .add(&source)
-            .map_err(MediaError::external)?;
+            .map_err(|error| MediaError::External(error.to_string()))?;
         for element in &chain {
             pipeline
                 .pipeline
                 .add(element)
-                .map_err(MediaError::external)?;
+                .map_err(|error| MediaError::External(error.to_string()))?;
         }
         pipeline
             .pipeline
             .add(&pipeline.sink)
-            .map_err(MediaError::external)?;
-        gst::Element::link_many(&chain).map_err(MediaError::external)?;
+            .map_err(|error| MediaError::External(error.to_string()))?;
+        gst::Element::link_many(&chain).map_err(|error| MediaError::External(error.to_string()))?;
         chain
             .last()
             .unwrap()
             .link(&pipeline.sink)
-            .map_err(MediaError::external)?;
+            .map_err(|error| MediaError::External(error.to_string()))?;
         let sink_pad = chain[0].static_pad("sink").unwrap();
         source.connect_pad_added(move |_, pad| {
             if !sink_pad.is_linked()
@@ -169,83 +149,79 @@ impl AudioDecodeSession {
         pipeline
             .pipeline
             .set_state(gst::State::Paused)
-            .map_err(MediaError::external)?;
+            .map_err(|error| MediaError::External(error.to_string()))?;
         pipeline
             .pull(true, None)?
-            .ok_or_else(|| MediaError::external("Audio contains no samples"))?;
+            .ok_or_else(|| MediaError::External("Audio contains no samples".into()))?;
         self.pipeline = Some(pipeline);
-        self.format = Some(format);
         Ok(())
     }
 
-    fn seek(&mut self, source_seconds: f64, format: AudioFormat) -> Result<(), MediaError> {
+    fn seek(&mut self, source_time: Time) -> Result<(), MediaError> {
         let pipeline = self.pipeline.as_ref().unwrap();
         pipeline
             .pipeline
             .set_state(gst::State::Paused)
-            .map_err(MediaError::external)?;
+            .map_err(|error| MediaError::External(error.to_string()))?;
         // A short history improves the time stretcher's output after a seek.
         let warmup = if self.speed == 1. && self.pitch == 1. {
-            0.
+            Time::ZERO
         } else {
-            0.1
+            Time::new(0.1).expect("finite decoder warmup")
         };
-        let start = (source_seconds - warmup).max(0.);
+        let start = (source_time - warmup).max(Time::ZERO);
         // pitch maps downstream seek times back into source time.
-        let position = gst::ClockTime::from_nseconds((start / self.speed * 1e9).round() as u64);
+        let position = gst::ClockTime::from_nseconds(
+            (start / self.speed)
+                .to_duration()
+                .ok_or_else(|| MediaError::InvalidInput("Audio seek is out of range".into()))?
+                .as_nanos()
+                .min(u128::from(u64::MAX)) as u64,
+        );
         pipeline
             .pipeline
             .seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, position)
-            .map_err(MediaError::external)?;
+            .map_err(|error| MediaError::External(error.to_string()))?;
         self.pending.clear();
-        self.output_cursor =
-            (source_seconds / self.speed * f64::from(format.sample_rate)).round() as u64;
+        self.output_cursor = (source_time / self.speed).nearest_frame(self.format.frame_rate());
         self.finished = false;
         pipeline
             .pipeline
             .set_state(gst::State::Playing)
-            .map_err(MediaError::external)?;
+            .map_err(|error| MediaError::External(error.to_string()))?;
         Ok(())
     }
 
-    fn append_sample(
-        &mut self,
-        sample: gst::Sample,
-        format: AudioFormat,
-    ) -> Result<(), MediaError> {
+    fn append_sample(&mut self, sample: &gst::Sample) -> Result<(), MediaError> {
+        let format = self.format;
         let caps = sample
             .caps()
             .and_then(|caps| caps.structure(0))
-            .ok_or_else(|| MediaError::external("Audio sample has no format"))?;
+            .ok_or_else(|| MediaError::External("Audio sample has no format".into()))?;
         if caps.get::<String>("format").ok().as_deref() != Some("F32LE")
             || caps.get::<String>("layout").ok().as_deref() != Some("interleaved")
             || caps.get::<i32>("rate").ok() != Some(format.sample_rate as i32)
             || caps.get::<i32>("channels").ok() != Some(i32::from(format.channels))
         {
-            return Err(MediaError::external("Unexpected audio output format"));
+            return Err(MediaError::External(
+                "Unexpected audio output format".into(),
+            ));
         }
         let buffer = sample
             .buffer()
-            .ok_or_else(|| MediaError::external("Audio sample has no buffer"))?;
-        let mapped = buffer.map_readable().map_err(MediaError::external)?;
+            .ok_or_else(|| MediaError::External("Audio sample has no buffer".into()))?;
+        let mapped = buffer
+            .map_readable()
+            .map_err(|error| MediaError::External(error.to_string()))?;
         let channels = usize::from(format.channels);
         if !mapped.size().is_multiple_of(channels * 4) {
-            return Err(MediaError::external("Invalid audio sample buffer"));
+            return Err(MediaError::External("Invalid audio sample buffer".into()));
         }
-        let pts = buffer
-            .pts()
-            .and_then(|pts| {
-                sample
-                    .segment()
-                    .and_then(|segment| segment.downcast_ref::<gst::ClockTime>())
-                    .and_then(|segment| segment.to_stream_time(pts))
-            })
-            .or_else(|| buffer.pts());
-        let start = pts.map_or(self.output_cursor, |pts| {
-            (pts.seconds_f64() * f64::from(format.sample_rate)).round() as u64
+        let start = presentation_time(sample, buffer).map_or(self.output_cursor, |time| {
+            time.nearest_frame(format.frame_rate())
         });
         let frames = mapped.size() / (channels * 4);
-        let skip = usize::try_from(self.output_cursor.saturating_sub(start))
+        let skip = usize::try_from((self.output_cursor - start).max(Frame::ZERO).get())
             .unwrap_or(usize::MAX)
             .min(frames);
         self.pending.extend(
@@ -257,76 +233,76 @@ impl AudioDecodeSession {
                 .skip(skip * channels)
                 .map(|sample| f32::from_le_bytes(*sample)),
         );
-        self.output_cursor = self.output_cursor.max(start.saturating_add(frames as u64));
+        self.output_cursor = self
+            .output_cursor
+            .max(start.saturating_add(Frame::new(frames as u64)));
         Ok(())
     }
-}
 
-impl AudioDecoder for AudioDecodeSession {
-    fn stream_duration(&self) -> Duration {
-        self.asset.duration
-    }
-
-    fn set_playback_rate(&mut self, speed: f64, pitch: f64) -> Result<(), MediaError> {
+    /// Configure output speed and pitch independently. Seeking uses source time.
+    pub(crate) fn set_playback_rate(&mut self, speed: f64, pitch: f64) -> Result<(), MediaError> {
         if !speed.is_finite()
             || !pitch.is_finite()
             || !(0.1..=10.).contains(&pitch)
             || !(0.1..=10.).contains(&(speed / pitch))
         {
-            return Err(MediaError::invalid_input("Invalid audio playback rate"));
+            return Err(MediaError::InvalidInput(
+                "Invalid audio playback rate".into(),
+            ));
         }
         if (self.speed, self.pitch) != (speed, pitch) {
-            self.close();
+            self.pipeline = None;
+            self.pending.clear();
+            self.next_source_time = None;
+            self.finished = false;
             self.speed = speed;
             self.pitch = pitch;
         }
         Ok(())
     }
 
-    fn decode_sample_frames(
+    /// Decode interleaved samples at the configured rate. A short block indicates EOF.
+    pub(crate) fn decode_sample_frames(
         &mut self,
-        start_seconds: f64,
+        start_time: Time,
         sample_frames: usize,
-        format: AudioFormat,
-    ) -> Result<DecodedAudioBlock, MediaError> {
-        if !start_seconds.is_finite()
-            || start_seconds < 0.
-            || sample_frames == 0
-            || format.sample_rate == 0
-            || format.channels == 0
-        {
-            return Err(MediaError::invalid_input("Invalid audio sample request"));
+    ) -> Result<Vec<f32>, MediaError> {
+        if start_time < Time::ZERO || sample_frames == 0 {
+            return Err(MediaError::InvalidInput(
+                "Invalid audio sample request".into(),
+            ));
         }
-        if start_seconds >= self.asset.duration.as_secs_f64() {
-            return Ok(DecodedAudioBlock {
-                format,
-                samples: Vec::new(),
-            });
+        if start_time >= self.asset.duration {
+            return Ok(Vec::new());
         }
-        self.configure(format)?;
-        let tolerance = self.speed / f64::from(format.sample_rate);
+        self.configure()?;
+        let format = self.format;
+        // Ignore rounding noise, but a one-sample repeat or skip is a real seek.
+        let tolerance = Time::from_frame(Frame::ONE, format.frame_rate()) * (self.speed * 0.5);
         if self
-            .next_source_seconds
-            .is_none_or(|next| (next - start_seconds).abs() > tolerance)
+            .next_source_time
+            .is_none_or(|next| (next - start_time).abs() >= tolerance)
         {
-            self.seek(start_seconds, format)?;
+            self.seek(start_time)?;
         }
         let channels = usize::from(format.channels);
         let requested = sample_frames
             .checked_mul(channels)
-            .ok_or_else(|| MediaError::invalid_input("Audio block is too large"))?;
+            .ok_or_else(|| MediaError::InvalidInput("Audio block is too large".into()))?;
         while self.pending.len() < requested && !self.finished {
             let pipeline = self.pipeline.as_ref().unwrap();
             match pipeline.pull(false, None)? {
-                Some(sample) => self.append_sample(sample, format)?,
+                Some(sample) => self.append_sample(&sample)?,
                 None => self.finished = true,
             }
         }
         let count = requested.min(self.pending.len());
         let samples = self.pending.drain(..count).collect::<Vec<_>>();
-        self.next_source_seconds = Some(
-            start_seconds + (count / channels) as f64 / f64::from(format.sample_rate) * self.speed,
+        self.next_source_time = Some(
+            start_time
+                + Time::from_frame(Frame::new((count / channels) as u64), format.frame_rate())
+                    * self.speed,
         );
-        Ok(DecodedAudioBlock { format, samples })
+        Ok(samples)
     }
 }

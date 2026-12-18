@@ -1,36 +1,39 @@
 use std::rc::Rc;
 
-use rust_i18n::t;
-
-use super::*;
-use crate::app::copy_buffer::CopyBuffer;
 use ::ui::menu::PopupMenu;
+use rust_i18n::t;
+use zerium_core::project::EffectInstance;
+
+use crate::{
+    app::copy_buffer,
+    ui::panels::{animation, property_inspector::*},
+};
 
 impl PropertyInspector {
-    pub(super) fn animation_timing_menu(
+    pub(crate) fn animation_timing_menu(
         &self,
         menu: PopupMenu,
-        address: PropertyAddress,
+        address: ScalarAddress,
         cx: &Context<Self>,
     ) -> PopupMenu {
         let editor = self.editor.read(cx);
         let context = editor.edit_context();
-        let session_id = self.session_id;
+        let scope = self.scope;
         let inspector = cx.entity();
-        crate::ui::components::animation::animation_timing_menu(
+        animation::animation_timing_menu(
             menu.action_context(self.focus_handle.clone()),
             editor,
             Some(address.clone()),
             move |timing, cx| {
                 inspector.update(cx, |this, cx| {
-                    if !this.session.read(cx).is_current(session_id)
+                    if SceneScope::read(&this.session, &this.editor, cx) != scope
                         || !context.is_current(this.editor.read(cx))
-                        || this.inspector_item_id(cx) != Some(address.item_id)
+                        || this.inspector_item_id(cx) != Some(address.item_id())
                     {
                         return;
                     }
                     if this.editor.update_if_changed(cx, |editor| {
-                        editor.paste_property_animation_timing(&address, timing)
+                        editor.set_property_animation_timing(&address, timing, editor.playhead())
                     }) {
                         this.select_animation(&address, cx);
                         cx.notify();
@@ -41,7 +44,7 @@ impl PropertyInspector {
         )
     }
 
-    pub(super) fn effect_menu(
+    pub(crate) fn effect_menu(
         &self,
         menu: PopupMenu,
         effect_id: Option<EffectInstanceId>,
@@ -52,38 +55,31 @@ impl PropertyInspector {
         if effect_id.is_some() {
             menu = self.defaults_menu(menu, effect_id, cx).separator();
         }
-        let Some(mut item) = self
-            .inspector_item_id(cx)
-            .and_then(|id| editor.item(id).cloned())
-        else {
+        let Some(item) = self.inspector_item_id(cx).and_then(|id| editor.item(id)) else {
             return menu;
         };
-        editor.bake_active_scene_bindings(std::iter::once(&mut item));
         if let Some(index) =
-            effect_id.and_then(|id| item.effects.iter().position(|effect| effect.id == id))
+            effect_id.and_then(|id| item.effects().iter().position(|effect| effect.id() == id))
         {
             let choices = [
-                ("clipboard.copy_effect", &item.effects[index..index + 1]),
-                ("clipboard.copy_following_effects", &item.effects[index..]),
+                ("clipboard.copy_effect", &item.effects()[index..index + 1]),
+                ("clipboard.copy_following_effects", &item.effects()[index..]),
             ];
             for (label, effects) in choices {
-                let copy = Rc::new(effects.to_vec());
+                let copy = Rc::<[_]>::from(effects);
                 menu = menu.menu_handler_with_icon(
                     t!(label).to_string(),
                     IconName::Copy,
                     move |_, cx| {
-                        cx.default_global::<CopyBuffer>().effects = Some(copy.clone());
+                        copy_buffer::store(cx, copy.clone());
                     },
                 );
             }
         }
-        let copy = cx
-            .try_global::<CopyBuffer>()
-            .and_then(|buffer| buffer.effects.clone());
+        let copy = copy_buffer::load::<Rc<[EffectInstance]>>(cx);
         let inspector = cx.entity();
-        let item_id = item.id;
-        let session_id = self.session_id;
-        let scene_id = editor.active_scene_id();
+        let item_id = item.id();
+        let scope = self.scope;
         menu.when(effect_id.is_some(), |menu| menu.separator())
             .menu_handler_with_icon_and_disabled(
                 t!("clipboard.paste_effects").to_string(),
@@ -92,17 +88,11 @@ impl PropertyInspector {
                 move |_, cx| {
                     let Some(copy) = &copy else { return };
                     inspector.update(cx, |this, cx| {
-                        if !this.session.read(cx).is_current(session_id)
-                            || this.editor.read(cx).active_scene_id() != scene_id
-                        {
+                        if SceneScope::read(&this.session, &this.editor, cx) != scope {
                             return;
                         }
-                        let result = this.editor.update(cx, |editor, cx| {
-                            let result = editor.paste_effects(item_id, copy);
-                            if let Ok(true) = result {
-                                cx.notify();
-                            }
-                            result
+                        let result = this.editor.try_update_if_changed(cx, |editor| {
+                            editor.paste_effects(item_id, copy)
                         });
                         if let Err(error) = result {
                             this.notifications.update(cx, |notifications, cx| {

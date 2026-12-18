@@ -1,12 +1,14 @@
 //! Triangle resampling in premultiplied, linear sRGB without a full float image.
-use crate::engine::{
-    color::{linear_to_srgb, srgb_to_linear},
-    input::MediaError,
-};
-use image::{GenericImageView, Rgba, RgbaImage};
 use std::sync::{
     LazyLock,
     atomic::{AtomicBool, Ordering},
+};
+
+use image::{GenericImageView, Rgba, RgbaImage};
+
+use crate::engine::{
+    color::{linear_to_srgb, srgb_to_linear},
+    input::MediaError,
 };
 
 static LINEAR: LazyLock<[f32; 256]> =

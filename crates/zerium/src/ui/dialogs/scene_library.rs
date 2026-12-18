@@ -1,84 +1,47 @@
 //! Registration settings for scene-file references shared across projects.
+use ::ui::{
+    ActiveTheme as _, ContextModal as _, Disableable as _, IconName, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    notification::Notification,
+};
+use gpui::{App, Context, Render, Task, Window, div, prelude::*, px};
+use rust_i18n::t;
+use zerium_core::project::persistence::PROJECT_EXTENSION;
+
 use crate::{
     app::{
         plugins,
         project::validate_scene_file,
         storage::config::{ConfigStore, SceneLibrary},
     },
-    ui::components::{
-        form::{form_dialog, form_fields},
-        pane::settings_section,
-    },
+    ui::components::{form::form_fields, pane::settings_section},
 };
-use ::ui::{
-    ActiveTheme as _, ContextModal as _, Disableable as _, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    modal::{Modal, ModalButtonProps},
-    notification::Notification,
-};
-use gpui::{App, AppContext as _, Context, Render, Task, Window, div, prelude::*, px};
-use rust_i18n::t;
-use zerium_core::persistence::PROJECT_EXTENSION;
 
 struct SceneLibrarySettings {
     draft: SceneLibrary,
     registration_task: Option<Task<()>>,
 }
 
-pub(in crate::ui) fn open(window: &mut Window, cx: &mut App) {
-    if window.has_active_modal(cx) {
-        return;
-    }
-    let draft = match ConfigStore::read(cx) {
-        Ok(config) => config.scene_library.clone(),
-        Err(error) => {
-            log::warn!("Could not open scene library settings: {error}");
-            window.push_notification(
-                Notification::error(
-                    t!("settings.load_failed", error = error.to_string()).to_string(),
-                ),
-                cx,
-            );
-            return;
-        }
-    };
-    let settings = cx.new(|_| SceneLibrarySettings {
-        draft,
-        registration_task: None,
-    });
-    window.open_modal(cx, move |modal: Modal, window, _| {
-        let confirm_settings = settings.clone();
-        form_dialog(modal, t!("scene_library.title").to_string(), window)
-            .button_props(
-                ModalButtonProps::default()
-                    .ok_text(t!("menu.save").to_string())
-                    .cancel_text(t!("common.close").to_string()),
-            )
-            .on_ok(move |_, window, cx| {
-                let settings = confirm_settings.read(cx);
-                if settings.registration_task.is_some() {
-                    return false;
-                }
-                let draft = settings.draft.clone();
-                match ConfigStore::update(cx, |config| config.scene_library = draft) {
-                    Ok(()) => window.push_notification(
-                        Notification::success(t!("settings.saved").to_string()),
-                        cx,
-                    ),
-                    Err(error) => {
-                        log::warn!("Could not save scene library settings: {error}");
-                        window.push_notification(
-                            Notification::error(
-                                t!("settings.save_failed", error = error.to_string()).to_string(),
-                            ),
-                            cx,
-                        );
-                    }
-                }
-                false
-            })
-            .child(settings.clone())
-    });
+pub(crate) fn open(window: &mut Window, cx: &mut App) {
+    super::open_settings(
+        window,
+        cx,
+        t!("scene_library.title").to_string(),
+        |config| SceneLibrarySettings {
+            draft: config.scene_library.clone(),
+            registration_task: None,
+        },
+        |settings, window, cx| {
+            let settings = settings.read(cx);
+            if settings.registration_task.is_some() {
+                return Ok(());
+            }
+            let draft = settings.draft.clone();
+            ConfigStore::update(cx, |config| config.scene_library = draft)?;
+            window.push_notification(Notification::success(t!("settings.saved").to_string()), cx);
+            Ok(())
+        },
+    );
 }
 
 impl SceneLibrarySettings {

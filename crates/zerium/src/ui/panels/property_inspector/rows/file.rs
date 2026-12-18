@@ -1,18 +1,27 @@
-use crate::ui::panels::property_inspector::{
-    control::FileControl, render::binding::control_binding_button,
-};
+use std::path::Path;
+
 use gpui::{SharedString, div, prelude::*};
 
-use super::{PropertyRow, RenderCtx};
+use crate::{
+    app::project::file_selection::FileTarget,
+    ui::components::input::file::FilePickerOptions,
+    ui::panels::property_input::file_picker,
+    ui::panels::property_inspector::{
+        control::ControlMeta,
+        render::binding::control_binding_button,
+        rows::{PropertyRow, RenderCtx},
+    },
+};
 
-pub(in crate::ui::panels::property_inspector) fn file_row(
-    file: &FileControl,
-    render: &RenderCtx<'_>,
+pub(super) fn file_row(
+    common: &ControlMeta,
+    path: Option<&Path>,
+    directory: bool,
+    description: Option<&str>,
     label: Option<gpui::AnyElement>,
+    render: &RenderCtx<'_>,
 ) -> PropertyRow {
-    let common = &file.common;
     let address = common.target.clone();
-    let disabled = render.selecting_file || common.is_bound();
     PropertyRow::new(
         label,
         div()
@@ -27,23 +36,22 @@ pub(in crate::ui::panels::property_inspector) fn file_row(
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(crate::ui::components::input::file::file_picker(
-                        &render.file_input,
+                    .child(file_picker(
+                        &render.file_selection,
                         SharedString::from(format!("file-{:?}", common.id())),
-                        crate::ui::components::input::file::FileTarget::Property(address),
-                        crate::ui::components::input::file::FilePickerOptions {
-                            path: file.value.as_deref(),
-                            directory: file.directory,
-                            selecting: render.selecting_file,
-                            disabled,
+                        FileTarget::Property(address),
+                        FilePickerOptions {
+                            path,
+                            directory,
+                            disabled: render.selecting_file || common.is_bound(),
                         },
                     ))
-                    .when_some(file.description.clone(), |column, description| {
+                    .when_some(description, |column, description| {
                         column.child(
                             div()
                                 .text_xs()
                                 .text_color(render.colors.muted_foreground)
-                                .child(description),
+                                .child(description.to_owned()),
                         )
                     }),
             )

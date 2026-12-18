@@ -3,11 +3,12 @@
 mod gpu;
 mod scene;
 
-pub(in crate::engine) use self::gpu::{SCENE_FORMAT, texture_2d};
 pub(crate) use self::{
     gpu::{
+        SCENE_FORMAT,
         device::RenderDevice,
         session::{RenderSession, VideoFrameUploader},
+        texture_2d,
     },
-    scene::{RenderError, RenderScene, RenderSize, SceneEvaluator},
+    scene::{DecodeStreamKey, RenderError, RenderScene, RenderSize, SceneEvaluator},
 };

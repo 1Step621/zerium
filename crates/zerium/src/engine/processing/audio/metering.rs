@@ -1,6 +1,9 @@
-use super::{super::CalculationPolicy, AudioTimelineGraph};
-use crate::engine::input::AudioFormat;
-use zerium_core::timeline::{AudioTimelineSnapshot, Frame, TimelineEditor};
+use zerium_core::{project::AudioTimelineSnapshot, time::Frame};
+
+use crate::engine::{
+    input::AudioFormat,
+    processing::{CalculationPolicy, audio::AudioTimelineGraph},
+};
 
 const SAMPLE_FRAMES: usize = 2_048;
 const FORMAT: AudioFormat = AudioFormat {
@@ -22,10 +25,7 @@ impl AudioLevelSampler {
         self.cached = None;
     }
 
-    pub(crate) fn levels_at(&mut self, editor: &TimelineEditor) -> [f32; 2] {
-        let timeline = editor.audio_snapshot();
-        let frame = editor.playhead();
-        let frame_rate = timeline.frame_rate();
+    pub(crate) fn levels_at(&mut self, timeline: AudioTimelineSnapshot, frame: Frame) -> [f32; 2] {
         let unchanged = self
             .timeline
             .as_ref()
@@ -52,14 +52,7 @@ impl AudioLevelSampler {
         let levels = self
             .graph
             .as_mut()
-            .and_then(|graph| {
-                graph
-                    .render(
-                        frame_rate.sample_boundary(frame, FORMAT.sample_rate),
-                        SAMPLE_FRAMES,
-                    )
-                    .ok()
-            })
+            .and_then(|graph| graph.render_block(frame, SAMPLE_FRAMES).ok())
             .map_or([0.; 2], |samples| {
                 peak_levels(&samples, usize::from(FORMAT.channels))
             });

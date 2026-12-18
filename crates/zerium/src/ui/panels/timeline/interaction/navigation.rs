@@ -1,26 +1,21 @@
+use gpui::{Context, MouseDownEvent, MouseMoveEvent, ScrollWheelEvent, Window, point, px};
+use zerium_core::{project::ItemId, time::Frame};
+
 use crate::{
-    app::transport::ScrubSource,
+    app::transport::{ScrubSource, TransportMode},
     ui::panels::timeline::{LAYER_HEADER_WIDTH, Timeline, layer_scroll_base},
 };
-use gpui::{Context, MouseDownEvent, MouseMoveEvent, ScrollWheelEvent, Window, point, px};
-
-use zerium_core::timeline::{Frame, ItemId};
 
 const ZOOM_STEP: f32 = 1.05;
 
 impl Timeline {
-    pub(in crate::ui::panels::timeline) fn seek_to_item_if_outside(
-        &mut self,
-        item_id: ItemId,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn seek_to_item_if_outside(&mut self, item_id: ItemId, cx: &mut Context<Self>) {
         let frame = {
             let editor = self.editor.read(cx);
             editor
                 .item(item_id)
                 .filter(|item| {
-                    editor.is_item_selected(item_id)
-                        && !item.contains(editor.playhead(), editor.frame_rate())
+                    editor.is_item_selected(item_id) && !item.contains(editor.playhead())
                 })
                 .map(|item| item.start())
         };
@@ -30,7 +25,7 @@ impl Timeline {
         }
     }
 
-    pub(in crate::ui::panels::timeline) fn zoom_horizontal(
+    fn zoom_horizontal(
         &mut self,
         event: &ScrollWheelEvent,
         window: &Window,
@@ -44,20 +39,12 @@ impl Timeline {
         let origin_x = layer_scroll_base(&self.layer_scroll).bounds().origin.x;
         let cursor_x =
             (f32::from(event.position.x - origin_x) - LAYER_HEADER_WIDTH).clamp(0., viewport_width);
-        if self
-            .viewport
-            .zoom_horizontal(factor, cursor_x, self.editor.read(cx).frame_rate())
-        {
+        if self.viewport.zoom_horizontal(factor, cursor_x) {
             cx.notify();
         }
     }
 
-    pub(in crate::ui::panels::timeline) fn scroll_layers(
-        &mut self,
-        event: &ScrollWheelEvent,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn scroll_layers(&mut self, event: &ScrollWheelEvent, window: &Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(window.line_height());
         let scroll = layer_scroll_base(&self.layer_scroll);
         let old_offset = scroll.offset();
@@ -68,7 +55,7 @@ impl Timeline {
         }
     }
 
-    pub(in crate::ui::panels::timeline) fn on_track_scroll(
+    pub(crate) fn on_track_scroll(
         &mut self,
         event: &ScrollWheelEvent,
         window: &mut Window,
@@ -89,7 +76,7 @@ impl Timeline {
         cx.stop_propagation();
     }
 
-    pub(in crate::ui::panels::timeline) fn on_label_scroll(
+    pub(crate) fn on_label_scroll(
         &mut self,
         event: &ScrollWheelEvent,
         window: &mut Window,
@@ -105,29 +92,23 @@ impl Timeline {
         cx.stop_propagation();
     }
 
-    pub(in crate::ui::panels::timeline) fn pointer_frame(
-        &self,
-        position_x: f32,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Frame {
+    pub(crate) fn pointer_frame(&self, position_x: f32, window: &Window) -> Frame {
         let viewport_width = self.track_viewport_width(window);
         self.viewport.frame_at_x(
             position_x - f32::from(layer_scroll_base(&self.layer_scroll).bounds().origin.x),
             LAYER_HEADER_WIDTH,
             viewport_width,
-            self.editor.read(cx).frame_rate(),
         )
     }
 
     fn seek_to_x(&mut self, position_x: f32, window: &mut Window, cx: &mut Context<Self>) {
-        let frame = self.pointer_frame(position_x, window, cx);
+        let frame = self.pointer_frame(position_x, window);
         self.viewport.scrub_playhead(frame);
         self.transport
             .update(cx, |transport, cx| transport.set_playhead(frame, cx));
     }
 
-    pub(in crate::ui::panels::timeline) fn begin_playhead_scrub(
+    pub(crate) fn begin_playhead_scrub(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,
@@ -139,15 +120,15 @@ impl Timeline {
         self.seek_to_x(f32::from(event.position.x), window, cx);
     }
 
-    pub(in crate::ui::panels::timeline) fn update_playhead_scrub(
+    pub(crate) fn update_playhead_scrub(
         &mut self,
         event: &MouseMoveEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.transport.read(cx).is_scrubbing(ScrubSource::Timeline) {
+        let TransportMode::Scrubbing(ScrubSource::Timeline) = self.transport.read(cx).mode() else {
             return;
-        }
+        };
         if !event.dragging() {
             self.finish_playhead_scrub(cx);
             return;
@@ -156,10 +137,7 @@ impl Timeline {
         self.seek_to_x(f32::from(event.position.x), window, cx);
     }
 
-    pub(in crate::ui::panels::timeline) fn finish_playhead_scrub(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn finish_playhead_scrub(&mut self, cx: &mut Context<Self>) {
         self.transport.update(cx, |transport, cx| {
             transport.end_scrub(ScrubSource::Timeline, cx);
         });

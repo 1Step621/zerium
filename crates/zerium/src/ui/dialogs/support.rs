@@ -11,10 +11,7 @@ use rust_i18n::t;
 
 use crate::app::storage::{config::ConfigStore, state::StateStore};
 
-pub(in crate::ui) const KO_FI_URL: &str = "https://ko-fi.com/onestep621";
-const FIRST_REMINDER_LAUNCHES: u64 = 5;
-const REPEAT_REMINDER_LAUNCHES: u64 = 10;
-const REMINDER_INTERVAL_SECS: u64 = 14 * 24 * 60 * 60;
+pub(crate) const KO_FI_URL: &str = "https://ko-fi.com/onestep621";
 
 pub(crate) fn show_startup_reminder(window: &mut Window, cx: &mut App) {
     match ConfigStore::read(cx) {
@@ -31,21 +28,7 @@ pub(crate) fn show_startup_reminder(window: &mut Window, cx: &mut App) {
         .as_secs();
     let can_show = !window.has_active_modal(cx);
     let should_show = StateStore::update(cx, |state| {
-        let reminder = &mut state.support_reminder;
-        reminder.launches_since_reminder = reminder.launches_since_reminder.saturating_add(1);
-        let due = match reminder.last_shown_at {
-            None => reminder.launches_since_reminder >= FIRST_REMINDER_LAUNCHES,
-            Some(last_shown) => {
-                reminder.launches_since_reminder >= REPEAT_REMINDER_LAUNCHES
-                    && now.saturating_sub(last_shown) >= REMINDER_INTERVAL_SECS
-            }
-        };
-        if !can_show || !due {
-            return false;
-        }
-        reminder.launches_since_reminder = 0;
-        reminder.last_shown_at = Some(now);
-        true
+        state.support_reminder.record_launch(now, can_show)
     });
     match should_show {
         Ok(true) => {}

@@ -1,28 +1,23 @@
+use crate::app::project::TimelineEditorEntityExt as _;
 mod export;
+mod settings;
 
-use self::export::ExportSettingsForm;
-
-use rust_i18n::t;
-
-use crate::{
-    app::transport::TransportController,
-    ui::{
-        components::{
-            form::{form_body, form_dialog, form_row, form_section},
-            input::number::{
-                settings::SettingsNumberInput,
-                value::NumericInput::{F32, U32},
-            },
-        },
-        workspace::notifications::UiNotifications,
-    },
-};
 use ::ui::{
     ContextModal as _, StyledExt as _,
     modal::{Modal, ModalButtonProps},
 };
 use gpui::{App, Entity, Window, div, prelude::*};
-use zerium_core::timeline::{BeatGuide, FrameRate, ProjectResolution, TimelineEditor};
+use rust_i18n::t;
+use zerium_core::project::TimelineEditor;
+
+use self::{export::ExportSettingsForm, settings::ProjectSettingsInputs};
+use crate::{
+    app::transport::TransportController,
+    ui::{
+        components::form::{form_body, form_dialog, form_row, form_section},
+        workspace::notifications::UiNotifications,
+    },
+};
 
 pub(crate) fn open_settings(
     editor: &Entity<TimelineEditor>,
@@ -31,149 +26,100 @@ pub(crate) fn open_settings(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let resolution = editor.read(cx).resolution();
-    let frame_rate = editor.read(cx).frame_rate();
-    let controls = [
-        (resolution.width().to_string(), U32, 1., ""),
-        (resolution.height().to_string(), U32, 1., ""),
-        (frame_rate.numerator().to_string(), U32, 1., ""),
-        (frame_rate.denominator().to_string(), U32, 1., ""),
-        (editor.read(cx).beat_guide().bpm().to_string(), F32, 1., ""),
+    let (resolution, frame_rate, beat_guide, export_settings) = {
+        let editor = editor.read(cx);
         (
-            editor.read(cx).beat_guide().offset_seconds().to_string(),
-            F32,
-            0.01,
-            "s",
-        ),
-    ]
-    .map(|(value, number, step, suffix)| {
-        cx.new(|cx| SettingsNumberInput::new(value, number, step, suffix, window, cx))
-    });
-    let export_settings = editor.read(cx).export_settings().clone();
+            editor.resolution(),
+            editor.frame_rate(),
+            editor.beat_guide(),
+            editor.export_settings().clone(),
+        )
+    };
+    let inputs = ProjectSettingsInputs::new(resolution, frame_rate, beat_guide, window, cx);
     let export_form = cx.new(|cx| ExportSettingsForm::new(export_settings, window, cx));
     let editor = editor.clone();
     let transport = transport.clone();
     let notifications = notifications.clone();
     window.open_modal(cx, move |modal: Modal, window, _| {
-        let [width, height, numerator, denominator, bpm, beat_offset] = controls.clone();
-        let confirm_controls = controls.clone();
+        let confirm_inputs = inputs.clone();
         let confirm_export = export_form.clone();
         let editor = editor.clone();
         let transport = transport.clone();
         let notifications = notifications.clone();
-        form_dialog(modal, t!("project.settings").to_string(), window)
-            .width(gpui::px(560.))
-            .button_props(
-                ModalButtonProps::default()
-                    .ok_text(t!("project.apply").to_string())
-                    .cancel_text(t!("common.cancel").to_string()),
-            )
-            .on_ok(move |_, _, cx| {
-                let result = values(&confirm_controls, cx).and_then(
-                    |(resolution, frame_rate, beat_guide)| {
+        form_dialog(
+            modal,
+            t!("project.settings").to_string(),
+            crate::ui::theme::FONT_FAMILY,
+            window,
+        )
+        .width(gpui::px(560.))
+        .button_props(
+            ModalButtonProps::default()
+                .ok_text(t!("project.apply").to_string())
+                .cancel_text(t!("common.cancel").to_string()),
+        )
+        .on_ok(move |_, _, cx| {
+            let result =
+                confirm_inputs
+                    .values(cx)
+                    .and_then(|(resolution, frame_rate, beat_guide)| {
                         let export_settings = confirm_export.read(cx).settings(cx)?;
-                        editor.update(cx, |editor, cx| {
-                            let result = editor.update_project_settings(
-                                resolution,
-                                frame_rate,
-                                beat_guide,
-                                export_settings,
-                            );
-                            if let Ok(true) = result {
-                                cx.notify();
-                            }
-                            result.map_err(|error| error.to_string())
-                        })
-                    },
-                );
-                match result {
-                    Ok(_) => {
-                        transport.update(cx, |transport, cx| transport.stop(cx));
-                        true
-                    }
-                    Err(error) => {
-                        notifications.update(cx, |notifications, cx| notifications.push(error, cx));
-                        false
-                    }
+                        editor
+                            .try_update_if_changed(cx, |editor| {
+                                editor.update_project_settings(
+                                    resolution,
+                                    frame_rate,
+                                    beat_guide,
+                                    export_settings,
+                                )
+                            })
+                            .map_err(|error| error.to_string())
+                    });
+            match result {
+                Ok(_) => {
+                    transport.update(cx, |transport, cx| transport.stop(cx));
+                    true
                 }
-            })
-            .child(
-                form_body()
-                    .child(
-                        form_section(t!("project.video").to_string())
-                            .child(form_row(t!("project.width").to_string(), width))
-                            .child(form_row(t!("project.height").to_string(), height))
-                            .child(form_row(
-                                t!("project.frame_rate").to_string(),
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(div().flex_1().child(numerator))
-                                    .child(div().flex_none().child("/"))
-                                    .child(div().flex_1().child(denominator)),
-                            )),
-                    )
-                    .child(
-                        form_section(t!("project.timeline").to_string())
-                            .child(form_row(t!("project.bpm").to_string(), bpm))
-                            .child(form_row(t!("project.beat_offset").to_string(), beat_offset)),
-                    )
-                    .child(form_section(t!("export.title").to_string()).child(export_form.clone())),
-            )
+                Err(error) => {
+                    notifications.update(cx, |notifications, cx| notifications.push(error, cx));
+                    false
+                }
+            }
+        })
+        .child(
+            form_body()
+                .child(
+                    form_section(t!("project.video").to_string())
+                        .child(form_row(
+                            t!("project.width").to_string(),
+                            inputs.width.clone(),
+                        ))
+                        .child(form_row(
+                            t!("project.height").to_string(),
+                            inputs.height.clone(),
+                        ))
+                        .child(form_row(
+                            t!("project.frame_rate").to_string(),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().flex_1().child(inputs.frame_rate_numerator.clone()))
+                                .child(div().flex_none().child("/"))
+                                .child(div().flex_1().child(inputs.frame_rate_denominator.clone())),
+                        )),
+                )
+                .child(
+                    form_section(t!("project.timeline").to_string())
+                        .child(form_row(t!("project.bpm").to_string(), inputs.bpm.clone()))
+                        .child(form_row(
+                            t!("project.beat_offset").to_string(),
+                            inputs.beat_offset.clone(),
+                        )),
+                )
+                .child(form_section(t!("export.title").to_string()).child(export_form.clone())),
+        )
     });
-}
-
-fn values(
-    controls: &[Entity<SettingsNumberInput>; 6],
-    cx: &App,
-) -> Result<(ProjectResolution, FrameRate, BeatGuide), String> {
-    let [width, height, numerator, denominator, bpm, beat_offset] = controls;
-    let resolution = width
-        .read(cx)
-        .value(cx)
-        .parse::<u32>()
-        .ok()
-        .zip(height.read(cx).value(cx).parse::<u32>().ok())
-        .and_then(|(width, height)| ProjectResolution::new(width, height))
-        .ok_or_else(|| {
-            t!(
-                "project.invalid_resolution",
-                max = ProjectResolution::MAX_DIMENSION
-            )
-            .to_string()
-        })?;
-    let numerator = numerator
-        .read(cx)
-        .value(cx)
-        .trim()
-        .parse::<u32>()
-        .map_err(|_| t!("project.invalid_integer_frame_rate").to_string())?;
-    let denominator = denominator
-        .read(cx)
-        .value(cx)
-        .trim()
-        .parse::<u32>()
-        .map_err(|_| t!("project.invalid_integer_frame_rate").to_string())?;
-    let frame_rate = FrameRate::new(numerator, denominator)
-        .ok_or_else(|| t!("project.invalid_frame_rate").to_string())?;
-    let offset_seconds = beat_offset
-        .read(cx)
-        .value(cx)
-        .trim()
-        .parse::<f32>()
-        .ok()
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| t!("project.invalid_beat_offset").to_string())?;
-    let beat_guide = bpm
-        .read(cx)
-        .value(cx)
-        .trim()
-        .parse::<f32>()
-        .ok()
-        .and_then(|bpm| BeatGuide::new(bpm, offset_seconds))
-        .ok_or_else(|| t!("project.invalid_bpm").to_string())?;
-    Ok((resolution, frame_rate, beat_guide))
 }
 
 pub(crate) fn confirm_discard(

@@ -1,7 +1,8 @@
-use crate::ui::panels::timeline::LAYER_HEADER_WIDTH;
 use gpui::{Bounds, ContentMask, Hsla, canvas, fill, point, prelude::*, px, size};
 
-pub(super) fn playhead_overlay(
+use crate::ui::panels::timeline::LAYER_HEADER_WIDTH;
+
+pub(crate) fn playhead_overlay(
     x: f32,
     viewport_width: f32,
     color: Hsla,

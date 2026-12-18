@@ -9,7 +9,7 @@ use std::{
 
 use gif::{DisposalMethod, Encoder, Frame, Repeat};
 use rayon::{ThreadPool, ThreadPoolBuilder, prelude::*};
-use zerium_core::media::VideoFrameRate;
+use zerium_core::time::FrameRate;
 
 use crate::engine::output::{EncodingError, EncodingSettings, VideoEncoderFrame};
 
@@ -17,7 +17,7 @@ pub(crate) struct Writer<'a> {
     encoder: Encoder<BufWriter<File>>,
     width: u16,
     height: u16,
-    frame_rate: VideoFrameRate,
+    frame_rate: FrameRate,
     queued_until: u128,
     pending: Vec<(Vec<u8>, u128)>,
     pool: ThreadPool,
@@ -25,15 +25,15 @@ pub(crate) struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    pub(super) fn create(
+    pub(crate) fn create(
         path: &Path,
         settings: EncodingSettings,
         cancelled: &'a AtomicBool,
     ) -> Result<Self, EncodingError> {
         let width = u16::try_from(settings.output.width)
-            .map_err(|_| EncodingError::Invalid("GIF width exceeds 65535 pixels"))?;
+            .map_err(|_| EncodingError::GifDimensionLimit { axis: "width" })?;
         let height = u16::try_from(settings.output.height)
-            .map_err(|_| EncodingError::Invalid("GIF height exceeds 65535 pixels"))?;
+            .map_err(|_| EncodingError::GifDimensionLimit { axis: "height" })?;
         // Leave CPU time for rendering and decoding, and bound retained RGBA frames.
         let frame_bytes = usize::from(width) * usize::from(height) * 4;
         let parallelism = thread::available_parallelism()
@@ -44,13 +44,16 @@ impl<'a> Writer<'a> {
             .num_threads(parallelism)
             .thread_name(|index| format!("zerium-gif-{index}"))
             .build()
-            .map_err(EncodingError::backend)?;
-        let file = BufWriter::new(File::create(path).map_err(EncodingError::backend)?);
-        let mut encoder = Encoder::new(file, width, height, &[]).map_err(EncodingError::backend)?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        let file = BufWriter::new(
+            File::create(path).map_err(|error| EncodingError::Backend(error.to_string()))?,
+        );
+        let mut encoder = Encoder::new(file, width, height, &[])
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         if settings.gif_loop {
             encoder
                 .set_repeat(Repeat::Infinite)
-                .map_err(EncodingError::backend)?;
+                .map_err(|error| EncodingError::Backend(error.to_string()))?;
         }
         Ok(Self {
             encoder,
@@ -64,7 +67,7 @@ impl<'a> Writer<'a> {
         })
     }
 
-    pub(super) fn write_frame(&mut self, frame: VideoEncoderFrame) -> Result<(), EncodingError> {
+    pub(crate) fn write_frame(&mut self, frame: VideoEncoderFrame) -> Result<(), EncodingError> {
         // Quantize absolute boundaries instead of rounding every frame's duration.
         // Sub-centisecond frames are skipped; even a very short export keeps one frame.
         let numerator = u128::from(self.frame_rate.numerator());
@@ -79,7 +82,7 @@ impl<'a> Writer<'a> {
             delay = 1;
         }
         if frame.data.len() != usize::from(self.width) * usize::from(self.height) * 4 {
-            return Err(EncodingError::Invalid("Invalid GIF frame dimensions"));
+            return Err(EncodingError::InvalidGifFrame);
         }
         if let Some((pixels, duration)) = self.pending.last_mut()
             && *pixels == frame.data
@@ -122,7 +125,7 @@ impl<'a> Writer<'a> {
                 frame.delay = delay.min(u128::from(u16::MAX)) as u16;
                 self.encoder
                     .write_lzw_pre_encoded_frame(&frame)
-                    .map_err(EncodingError::backend)?;
+                    .map_err(|error| EncodingError::Backend(error.to_string()))?;
                 delay -= u128::from(frame.delay);
             }
         }
@@ -137,13 +140,13 @@ impl<'a> Writer<'a> {
         }
     }
 
-    pub(super) fn finish(mut self) -> Result<(), EncodingError> {
+    pub(crate) fn finish(mut self) -> Result<(), EncodingError> {
         self.flush()?;
         // Report trailer and buffered-write failures before publishing the output file.
         self.encoder
             .into_inner()
-            .map_err(EncodingError::backend)?
+            .map_err(|error| EncodingError::Backend(error.to_string()))?
             .flush()
-            .map_err(EncodingError::backend)
+            .map_err(|error| EncodingError::Backend(error.to_string()))
     }
 }

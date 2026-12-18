@@ -2,20 +2,19 @@
 mod demand;
 mod worker;
 
-use self::{demand::FrameDemand, worker::DecodeWorker};
-
 use std::{collections::HashMap, sync::Arc};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
+use self::{demand::FrameDemand, worker::DecodeWorker};
 use crate::engine::{
-    input::{DecodeStreamKey, DecodedFrame, MediaError, MediaFrameRequest, VisualFrame},
-    processing::visual::VideoFrameUploader,
+    input::{DecodedFrame, FrameRequest, MediaError, VisualFrame},
+    processing::visual::{DecodeStreamKey, VideoFrameUploader},
 };
 
 pub(crate) struct PreviewFrameEvent {
     generation: u64,
-    request: MediaFrameRequest,
+    stream: DecodeStreamKey,
     result: Result<DecodedFrame, MediaError>,
 }
 
@@ -56,9 +55,10 @@ impl PreviewFrameScheduler {
 
     pub(crate) fn request_frame(
         &mut self,
-        request: &MediaFrameRequest,
+        stream: DecodeStreamKey,
+        request: FrameRequest,
     ) -> Option<Arc<VisualFrame>> {
-        self.demand.request_frame(request)
+        self.demand.request_frame(stream, request)
     }
 
     pub(crate) fn needs_redraw(&self) -> bool {
@@ -76,8 +76,9 @@ impl PreviewFrameScheduler {
             .collect::<Vec<_>>();
         for stream in stopped {
             let mut worker = self.workers.remove(&stream).expect("stopped worker");
-            if let Some(request) = worker.finish_failure() {
-                self.demand.publish(request, Err(MediaError::WorkerStopped));
+            if let Some(request) = worker.unfinished_request() {
+                self.demand
+                    .publish(&stream, request, Err(MediaError::WorkerStopped));
             }
         }
         for stream in active {
@@ -87,8 +88,20 @@ impl PreviewFrameScheduler {
     }
 
     pub(crate) fn handle_event(&mut self, event: PreviewFrameEvent) -> PreviewFrameStatus {
-        let stream = event.request.stream.clone();
-        if self.finish_decode(event) {
+        let PreviewFrameEvent {
+            stream,
+            generation,
+            result,
+        } = event;
+        if let Some(request) = self
+            .workers
+            .get_mut(&stream)
+            .and_then(|worker| worker.complete(generation))
+        {
+            if matches!(result, Err(MediaError::WorkerStopped)) {
+                self.workers.remove(&stream);
+            }
+            self.demand.publish(&stream, request, result);
             self.decode_stream_if_needed(&stream);
         }
         self.demand.snapshot()
@@ -99,6 +112,7 @@ impl PreviewFrameScheduler {
         match self.workers.entry(stream.clone()) {
             Entry::Occupied(entry) => Ok(entry.into_mut()),
             Entry::Vacant(entry) => Ok(entry.insert(DecodeWorker::spawn(
+                stream.clone(),
                 self.uploader.clone(),
                 self.events.clone(),
             )?)),
@@ -123,32 +137,15 @@ impl PreviewFrameScheduler {
         let worker = match self.worker_for(stream) {
             Ok(worker) => worker,
             Err(error) => {
-                self.demand.publish(requested, Err(error));
+                self.demand.publish(stream, requested, Err(error));
                 return;
             }
         };
         if !worker.decode(generation, requested.clone()) {
             self.workers.remove(stream);
             self.demand
-                .publish(requested, Err(MediaError::WorkerStopped));
+                .publish(stream, requested, Err(MediaError::WorkerStopped));
         }
-    }
-
-    fn finish_decode(&mut self, event: PreviewFrameEvent) -> bool {
-        let PreviewFrameEvent {
-            generation,
-            request,
-            result,
-        } = event;
-        let stream = &request.stream;
-        let Some(worker) = self.workers.get_mut(stream) else {
-            return false;
-        };
-        if !worker.complete(generation) {
-            return false;
-        }
-        self.demand.publish(request, result);
-        true
     }
 
     pub(crate) fn reset(&mut self) {

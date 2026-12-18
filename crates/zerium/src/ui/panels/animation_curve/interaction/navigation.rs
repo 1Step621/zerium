@@ -1,7 +1,7 @@
-use crate::ui::panels::animation_curve::*;
+use crate::{app::transport::TransportMode, ui::panels::animation_curve::*};
 
 impl AnimationCurveEditor {
-    pub(in crate::ui::panels::animation_curve) fn graph_stop_at_position(
+    pub(super) fn graph_stop_at_position(
         &self,
         position: gpui::Point<Pixels>,
         selected: &SelectedCurve,
@@ -20,7 +20,7 @@ impl AnimationCurveEditor {
             })
     }
 
-    pub(in crate::ui::panels::animation_curve) fn overview_stop_at_position(
+    pub(super) fn overview_stop_at_position(
         &self,
         position: gpui::Point<Pixels>,
         selected: &SelectedCurve,
@@ -32,6 +32,7 @@ impl AnimationCurveEditor {
         let pointer_x = f32::from(position.x);
         selected
             .stop_positions()
+            .into_iter()
             .enumerate()
             .map(|(index, progress)| {
                 let stop_x = f32::from(geometry.position([progress.clamp(0., 1.), 0.]).x);
@@ -42,32 +43,26 @@ impl AnimationCurveEditor {
             .map(|(index, _)| index)
     }
 
-    pub(in crate::ui::panels::animation_curve) fn graph_screen_position(
-        &self,
-        position: gpui::Point<Pixels>,
-    ) -> Option<[f32; 2]> {
+    fn graph_screen_position(&self, position: gpui::Point<Pixels>) -> Option<[f32; 2]> {
         Some(self.graph_geometry()?.normalized(position))
     }
 
     pub(in crate::ui::panels::animation_curve) fn focus_source_segment(
         &mut self,
+        selected: &SelectedCurve,
+        geometry: GraphGeometry,
         segment: usize,
         position: gpui::Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let Some(selected) = self.selected_curve(cx) else {
-            return;
-        };
-        let Some(screen) = self.graph_screen_position(position) else {
-            return;
-        };
+        let screen = geometry.normalized(position);
         let Some(frame) =
             selected.frame_at_pattern_frame(selected.clock.frame_at_progress(f64::from(screen[0])))
         else {
             return;
         };
         self.selection.update(cx, |selection, cx| {
-            selection.focus_segment(selected.address, segment, &self.editor, cx);
+            selection.focus_segment(selected.address.clone(), segment, &self.editor, cx);
         });
         self.transport
             .update(cx, |transport, cx| transport.set_playhead(frame, cx));
@@ -91,7 +86,7 @@ impl AnimationCurveEditor {
             origin: position,
             dragged: false,
         };
-        if self.transport.read(cx).is_playing() {
+        if let TransportMode::Playing(_) = self.transport.read(cx).mode() {
             self.transport.update(cx, |transport, cx| {
                 transport.begin_scrub(ScrubSource::AnimationCurve, cx);
             });
@@ -123,25 +118,22 @@ impl AnimationCurveEditor {
             f32::from(position.x - origin.x),
             f32::from(position.y - origin.y),
         ];
-        if !dragged && delta[0].hypot(delta[1]) >= Self::PRESS_DRAG_THRESHOLD_PX {
+        let crossed_threshold =
+            !dragged && delta[0].hypot(delta[1]) >= Self::PRESS_DRAG_THRESHOLD_PX;
+        if crossed_threshold {
             self.graph_interaction = GraphInteraction::Background {
                 origin,
                 dragged: true,
             };
-            if !self
-                .transport
-                .read(cx)
-                .is_scrubbing(ScrubSource::AnimationCurve)
-            {
-                self.transport.update(cx, |transport, cx| {
-                    transport.begin_scrub(ScrubSource::AnimationCurve, cx);
-                });
-            }
+            self.transport.update(cx, |transport, cx| {
+                if let TransportMode::Scrubbing(ScrubSource::AnimationCurve) = transport.mode() {
+                    return;
+                }
+                transport.begin_scrub(ScrubSource::AnimationCurve, cx);
+            });
         }
-        if self
-            .transport
-            .read(cx)
-            .is_scrubbing(ScrubSource::AnimationCurve)
+        if let TransportMode::Scrubbing(ScrubSource::AnimationCurve) =
+            self.transport.read(cx).mode()
         {
             self.seek_playhead_from_graph(position, cx);
         }
@@ -157,45 +149,32 @@ impl AnimationCurveEditor {
         self.finish_playhead_scrub(cx);
     }
 
-    pub(in crate::ui::panels::animation_curve) fn frame_at_graph_position(
-        &self,
-        position: gpui::Point<Pixels>,
-        cx: &App,
-    ) -> Option<Frame> {
+    fn frame_at_graph_position(&self, position: gpui::Point<Pixels>, cx: &App) -> Option<Frame> {
         let screen = self.graph_screen_position(position)?;
         let progress = screen[0].clamp(0., 1.);
         let selected = self.selected_curve(cx)?;
         selected.frame_at_pattern_frame(selected.segment_frame_at_progress(progress))
     }
 
-    pub(in crate::ui::panels::animation_curve) fn time_at_graph_position(
+    pub(super) fn pattern_frame_at_graph_position(
         &self,
         position: gpui::Point<Pixels>,
         selected: &SelectedCurve,
-    ) -> Option<TimelineTime> {
+    ) -> Option<Frame> {
         let progress = self.graph_screen_position(position)?[0].clamp(0., 1.);
-        Some(
-            selected
-                .clock
-                .key_time_at(selected.segment_frame_at_progress(progress)),
-        )
+        Some(selected.segment_frame_at_progress(progress))
     }
 
-    pub(in crate::ui::panels::animation_curve) fn time_at_overview_position(
+    pub(super) fn pattern_frame_at_overview_position(
         &self,
         position: gpui::Point<Pixels>,
         selected: &SelectedCurve,
-    ) -> Option<TimelineTime> {
+    ) -> Option<Frame> {
         let progress = self.graph_screen_position(position)?[0].clamp(0., 1.);
-        let frame = selected.clock.frame_at_progress(f64::from(progress));
-        Some(selected.clock.key_time_at(frame))
+        Some(selected.clock.frame_at_progress(f64::from(progress)))
     }
 
-    pub(in crate::ui::panels::animation_curve) fn seek_playhead_from_graph(
-        &mut self,
-        position: gpui::Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
+    fn seek_playhead_from_graph(&mut self, position: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         if let Some(frame) = self.frame_at_graph_position(position, cx) {
             self.transport
                 .update(cx, |transport, cx| transport.set_playhead(frame, cx));

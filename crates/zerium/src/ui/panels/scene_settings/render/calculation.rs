@@ -1,38 +1,47 @@
-use super::{SceneSettingsRenderCtx, SceneVariableRow};
-use crate::ui::panels::scene_settings::*;
+use zerium_core::project::{SceneCalculation, SceneVariable};
+
+use crate::ui::{
+    components::input::choice::choice_menu,
+    panels::{
+        property_input::numeric_text,
+        scene_settings::{render::SceneSettingsRenderCtx, *},
+    },
+};
 
 impl SceneSettings {
-    pub(in crate::ui::panels::scene_settings) fn calculation_details(
+    pub(super) fn calculation_details(
         &self,
-        row: &SceneVariableRow,
-        calculation: &zerium_core::timeline::SceneCalculation,
+        variable: &SceneVariable,
+        calculation: &SceneCalculation,
         render: &SceneSettingsRenderCtx<'_>,
     ) -> Div {
+        let scope = render.scope;
         let sources = render
-            .sources
+            .variables
             .iter()
-            .filter(|(id, _)| id != row.variable.id())
-            .cloned()
+            .filter(|source| source.id() != variable.id())
+            .map(|source| (source.id().to_owned(), source.label().to_owned()))
             .collect::<Vec<_>>();
         let mut details = div().w_full().min_w_0().flex().flex_col().gap_2();
-        for (index, input) in calculation.inputs.iter().enumerate() {
-            let Some(name_input) = self.store.inputs.text(&ControlId::CalculationInputName {
-                scene_id: row.scene_id,
-                variable_id: row.variable.id().to_owned(),
-                input_name: input.name.clone(),
-            }) else {
-                continue;
-            };
+        for input in &calculation.inputs {
+            let input_name = input.name.clone();
+            let remove_name = input.name.clone();
+            let name_input = self.text_view(
+                ControlId::CalculationInputName {
+                    variable_id: variable.id().to_owned(),
+                    input_name: input.name.clone(),
+                },
+                &render.settings,
+            );
             let settings = render.settings.clone();
-            let id = row.variable.id().to_owned();
-            let choices = sources.clone();
+            let id = variable.id().to_owned();
             let label = sources
                 .iter()
                 .find(|(id, _)| id == &input.variable_id)
                 .map(|(_, label)| label.clone())
                 .unwrap_or_else(|| t!("calc.missing_input").to_string());
             let remove_settings = render.settings.clone();
-            let remove_id = row.variable.id().to_owned();
+            let remove_id = variable.id().to_owned();
             details = details.child(
                 div()
                     .w_full()
@@ -40,49 +49,35 @@ impl SceneSettings {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .w_0()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&name_input).small().w_full()),
-                    )
-                    .child(
+                    .child(div().w_0().flex_1().min_w_0().child(name_input))
+                    .child(choice_menu(
                         Button::new(SharedString::from(format!(
-                            "calculation-source-{}-{index}",
-                            row.variable.id()
+                            "calculation-source-{}-{input_name}",
+                            variable.id()
                         )))
-                        .small()
-                        .compact()
-                        .label(label)
-                        .dropdown_caret(true)
-                        .popup_menu(move |menu, _, _| {
-                            choices.iter().fold(menu, |menu, (source_id, label)| {
-                                let settings = settings.clone();
-                                let id = id.clone();
-                                let source_id = source_id.clone();
-                                menu.item(PopupMenuItem::new(label.clone()).on_click(
-                                    move |_, _, cx| {
-                                        settings.update(cx, |settings, cx| {
-                                            settings.edit_calculation_inputs(
-                                                &id,
-                                                |inputs| {
-                                                    if let Some(input) = inputs.get_mut(index) {
-                                                        input.variable_id = source_id.clone();
-                                                    }
-                                                },
-                                                cx,
-                                            );
-                                        });
+                        .label(label),
+                        Some(input.variable_id.clone()),
+                        sources.iter().cloned(),
+                        move |source_id, _, cx| {
+                            Self::update_in_scope(&settings, scope, cx, |settings, cx| {
+                                settings.edit_calculation_inputs(
+                                    &id,
+                                    |inputs| {
+                                        if let Some(input) =
+                                            inputs.iter_mut().find(|input| input.name == input_name)
+                                        {
+                                            input.variable_id = source_id.clone();
+                                        }
                                     },
-                                ))
-                            })
-                        }),
-                    )
+                                    cx,
+                                );
+                            });
+                        },
+                    ))
                     .child(
                         Button::new(SharedString::from(format!(
-                            "calculation-remove-input-{}-{index}",
-                            row.variable.id()
+                            "calculation-remove-input-{}-{remove_name}",
+                            variable.id()
                         )))
                         .small()
                         .compact()
@@ -90,14 +85,10 @@ impl SceneSettings {
                         .icon(IconName::Delete)
                         .tooltip(t!("calc.remove_input").to_string())
                         .on_click(move |_, _, cx| {
-                            remove_settings.update(cx, |settings, cx| {
+                            Self::update_in_scope(&remove_settings, scope, cx, |settings, cx| {
                                 settings.edit_calculation_inputs(
                                     &remove_id,
-                                    |inputs| {
-                                        if index < inputs.len() {
-                                            inputs.remove(index);
-                                        }
-                                    },
+                                    |inputs| inputs.retain(|input| input.name != remove_name),
                                     cx,
                                 );
                             });
@@ -106,11 +97,11 @@ impl SceneSettings {
             );
         }
         let settings = render.settings.clone();
-        let id = row.variable.id().to_owned();
+        let id = variable.id().to_owned();
         details = details.child(
             Button::new(SharedString::from(format!(
                 "calculation-add-input-{}",
-                row.variable.id()
+                variable.id()
             )))
             .small()
             .compact()
@@ -123,53 +114,43 @@ impl SceneSettings {
                     let id = id.clone();
                     let source_id = source_id.clone();
                     menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
-                        settings.update(cx, |settings, cx| {
-                            settings.edit_calculation_inputs(
-                                &id,
-                                |inputs| {
-                                    let ordinal = (1..)
-                                        .find(|ordinal| {
-                                            !inputs.iter().any(|input| {
-                                                input.name == format!("input_{ordinal}")
-                                            })
-                                        })
-                                        .expect("input alias available");
-                                    inputs.push(SceneCalculationInput {
-                                        name: format!("input_{ordinal}"),
-                                        variable_id: source_id.clone(),
-                                    });
-                                },
-                                cx,
-                            );
+                        Self::update_in_scope(&settings, scope, cx, |settings, cx| {
+                            settings.add_calculation_input(&id, &source_id, cx);
                         });
                     }))
                 })
             }),
         );
-        if let Some(code) = self.store.inputs.text(&ControlId::CalculationScript {
-            scene_id: row.scene_id,
-            variable_id: row.variable.id().to_owned(),
-        }) {
-            details = details.child(Input::new(&code).small().w_full().min_h(px(96.)));
-        }
-        if let Some(result) = &row.result {
+        let code = self.text_input_view(
+            ControlId::CalculationScript(variable.id().to_owned()),
+            &render.settings,
+            |input| {
+                Input::new(input)
+                    .small()
+                    .w_full()
+                    .min_h(px(96.))
+                    .into_any_element()
+            },
+        );
+        details = details.child(code);
+        if let Some(result) = render.evaluation.get(variable.id()) {
             let (text, color) = match result {
                 Ok(value) => {
                     let text = match value {
-                        PropertyValue::String(text) => text.clone(),
-                        PropertyValue::Bool(value) => value.to_string(),
-                        PropertyValue::Color(value) => format!(
+                        ScalarValue::String(text) => text.clone(),
+                        ScalarValue::Bool(value) => value.to_string(),
+                        ScalarValue::Color(value) => format!(
                             "rgba({}, {}, {}, {})",
                             value[0], value[1], value[2], value[3]
                         ),
-                        value => value.numeric_text().unwrap_or_default(),
+                        value => numeric_text(value).unwrap_or_default(),
                     };
                     (
                         t!("calc.result", value = text).to_string(),
                         render.colors.muted_foreground,
                     )
                 }
-                Err(error) => (error.clone(), render.colors.danger),
+                Err(error) => (error.to_string(), render.colors.danger),
             };
             details = details.child(
                 div()

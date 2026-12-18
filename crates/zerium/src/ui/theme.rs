@@ -1,6 +1,7 @@
+use std::borrow::Cow;
+
 use ::ui::{Theme, ThemeMode};
 use gpui::{App, Hsla, rgb};
-use std::borrow::Cow;
 
 use crate::app::storage::config::{AccentColor, ConfigStore};
 
@@ -170,7 +171,7 @@ pub(crate) fn install(cx: &mut App) {
     apply(cx);
 }
 
-pub(super) fn apply(cx: &mut App) {
+pub(crate) fn apply(cx: &mut App) {
     let config = ConfigStore::read(cx).cloned().unwrap_or_default();
     let mode = config.theme_mode.unwrap_or(ThemeMode::Dark);
     let accent = config.accent_color.unwrap_or_default();

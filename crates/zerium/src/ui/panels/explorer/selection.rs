@@ -1,19 +1,21 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use ::ui::ThemeColor;
-use gpui::{Context, Div, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window, div, prelude::*};
+use gpui::{
+    Bounds, Context, Div, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Window, div,
+    prelude::*,
+};
 
-use super::Explorer;
-use crate::ui::components::selection::SelectionMarquee;
+use crate::ui::{components::selection::SelectionMarquee, panels::explorer::Explorer};
 
 #[derive(Clone, Debug)]
-pub(super) struct ExplorerMarquee {
+pub(crate) struct ExplorerMarquee {
     geometry: SelectionMarquee,
     baseline: HashSet<PathBuf>,
 }
 
 impl Explorer {
-    pub(super) fn select_entry(
+    pub(crate) fn select_entry(
         &mut self,
         path: PathBuf,
         event: &MouseDownEvent,
@@ -32,7 +34,7 @@ impl Explorer {
         cx.stop_propagation();
     }
 
-    pub(super) fn begin_marquee(
+    pub(crate) fn begin_marquee(
         &mut self,
         event: &MouseDownEvent,
         _: &mut Window,
@@ -52,7 +54,7 @@ impl Explorer {
         cx.notify();
     }
 
-    pub(super) fn update_marquee(
+    pub(crate) fn update_marquee(
         &mut self,
         event: &MouseMoveEvent,
         _: &mut Window,
@@ -68,22 +70,15 @@ impl Explorer {
         if !marquee.geometry.is_active() {
             return;
         }
-        self.apply_marquee();
+        let bounds = marquee.geometry.bounds();
+        let baseline = marquee.baseline.clone();
+        self.apply_marquee(bounds, baseline);
         cx.notify();
     }
 
-    fn apply_marquee(&mut self) {
-        let Some(marquee) = self
-            .marquee
-            .as_ref()
-            .filter(|marquee| marquee.geometry.is_active())
-        else {
-            return;
-        };
-        let selection_bounds = marquee.geometry.bounds();
+    fn apply_marquee(&mut self, selection_bounds: Bounds<Pixels>, mut selected: HashSet<PathBuf>) {
         let viewport = self.scroll_handle.bounds();
         let scroll_offset = self.scroll_handle.offset();
-        let mut selected = marquee.baseline.clone();
         for (index, entry) in self.entries.iter().enumerate() {
             let Some(mut row) = self.scroll_handle.bounds_for_item(index) else {
                 continue;
@@ -97,20 +92,18 @@ impl Explorer {
         self.selected_paths = selected;
     }
 
-    pub(super) fn finish_marquee(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+    pub(crate) fn finish_marquee(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         let Some(mut marquee) = self.marquee.take() else {
             return;
         };
         marquee.geometry.update(event.position);
         if marquee.geometry.is_active() {
-            self.marquee = Some(marquee);
-            self.apply_marquee();
-            self.marquee = None;
+            self.apply_marquee(marquee.geometry.bounds(), marquee.baseline);
         }
         cx.notify();
     }
 
-    pub(super) fn marquee_overlay(&self, colors: ThemeColor) -> Option<Div> {
+    pub(crate) fn marquee_overlay(&self, colors: ThemeColor) -> Option<Div> {
         let marquee = self
             .marquee
             .as_ref()

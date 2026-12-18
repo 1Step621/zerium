@@ -1,49 +1,61 @@
-use ::ui::{
-    Selectable as _, Sizable as _,
-    button::Button,
-    menu::{PopupMenuItem, popup_menu::PopupMenuExt as _},
-    switch::Switch,
-};
-use gpui::{AnyElement, App, Context, Entity, Render, Window, div, prelude::*};
+use ::ui::{Selectable as _, Sizable as _, button::Button, switch::Switch};
+use gpui::{App, Context, Entity, Render, Window, div, prelude::*};
 use rust_i18n::t;
-use zerium_core::timeline::{
-    AudioCodec, ExportBitDepth, ExportColorRange, ExportColorSpace, ExportContainer, ExportSettings,
+use zerium_core::project::{
+    AudioCodec, ExportBitDepth, ExportColorRange, ExportColorSpace, ExportContainer,
+    ExportSettings, VideoCodec,
 };
 
 use crate::ui::components::{
     form::{form_fields, form_row},
-    input::number::{settings::SettingsNumberInput, value::NumericInput},
+    input::{
+        choice::choice_menu,
+        number::{settings::SettingsNumberInput, value::NumericInput},
+    },
 };
 
 /// A dialog draft. The project is updated only when the user confirms it.
-pub(super) struct ExportSettingsForm {
+pub(crate) struct ExportSettingsForm {
     draft: ExportSettings,
-    controls: [Entity<SettingsNumberInput>; 2],
+    video_bitrate_input: Entity<SettingsNumberInput>,
+    audio_bitrate_input: Entity<SettingsNumberInput>,
 }
 
 impl ExportSettingsForm {
-    pub(super) fn new(
+    pub(crate) fn new(
         settings: ExportSettings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let controls = [
-            settings.video_bitrate_kbps.unwrap_or(10_000).to_string(),
-            settings.audio_bitrate_kbps.to_string(),
-        ]
-        .map(|value| {
-            cx.new(|cx| SettingsNumberInput::new(value, NumericInput::U32, 1., "kbps", window, cx))
-        });
+        let mut bitrate_input = |value: u32| {
+            cx.new(|cx| {
+                SettingsNumberInput::new(
+                    value.to_string(),
+                    NumericInput::U32,
+                    1.,
+                    "kbps",
+                    Some((
+                        rust_i18n::t!("hints.drag").to_string().into(),
+                        rust_i18n::t!("hints.fine_adjustment").to_string().into(),
+                    )),
+                    window,
+                    cx,
+                )
+            })
+        };
+        let video_bitrate_input = bitrate_input(settings.video_bitrate_kbps.unwrap_or(10_000));
+        let audio_bitrate_input = bitrate_input(settings.audio_bitrate_kbps);
         Self {
             draft: settings,
-            controls,
+            video_bitrate_input,
+            audio_bitrate_input,
         }
     }
 
-    pub(super) fn settings(&self, cx: &App) -> Result<ExportSettings, String> {
+    pub(crate) fn settings(&self, cx: &App) -> Result<ExportSettings, String> {
         let mut settings = self.draft.clone();
-        let number = |index: usize| {
-            self.controls[index]
+        let number = |input: &Entity<SettingsNumberInput>| {
+            input
                 .read(cx)
                 .value(cx)
                 .trim()
@@ -51,45 +63,13 @@ impl ExportSettingsForm {
                 .map_err(|_| t!("export.invalid_number").to_string())
         };
         if settings.container != ExportContainer::Gif && settings.video_bitrate_kbps.is_some() {
-            settings.video_bitrate_kbps = Some(number(0)?);
+            settings.video_bitrate_kbps = Some(number(&self.video_bitrate_input)?);
         }
         if settings.exports_audio() && settings.audio_codec != AudioCodec::Flac {
-            settings.audio_bitrate_kbps = number(1)?;
+            settings.audio_bitrate_kbps = number(&self.audio_bitrate_input)?;
         }
         settings.validate().map_err(|error| error.to_string())?;
         Ok(settings)
-    }
-
-    fn choice_menu<T: Copy + PartialEq + ToString + 'static>(
-        &self,
-        id: &'static str,
-        selected: T,
-        choices: &'static [T],
-        update: fn(&mut ExportSettings, T),
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let settings = cx.entity();
-        Button::new(id)
-            .small()
-            .outline()
-            .label(selected.to_string())
-            .dropdown_caret(true)
-            .popup_menu(move |menu, _, _| {
-                choices.iter().fold(menu, |menu, &choice| {
-                    let settings = settings.clone();
-                    menu.item(
-                        PopupMenuItem::new(choice.to_string())
-                            .checked(choice == selected)
-                            .on_click(move |_, _, cx| {
-                                settings.update(cx, |this, cx| {
-                                    update(&mut this.draft, choice);
-                                    cx.notify();
-                                })
-                            }),
-                    )
-                })
-            })
-            .into_any_element()
     }
 }
 
@@ -102,12 +82,18 @@ impl Render for ExportSettingsForm {
         form_fields()
             .child(form_row(
                 t!("export.format").to_string(),
-                self.choice_menu(
-                    "export-container",
-                    container,
-                    &ExportContainer::ALL,
-                    ExportSettings::set_container,
-                    cx,
+                choice_menu(
+                    Button::new("export-container")
+                        .outline()
+                        .label(container.to_string()),
+                    Some(container),
+                    ExportContainer::ALL
+                        .iter()
+                        .map(|choice| (*choice, choice.to_string())),
+                    cx.listener(|this, container: &ExportContainer, _, cx| {
+                        this.draft.set_container(*container);
+                        cx.notify();
+                    }),
                 ),
             ))
             .when(container == ExportContainer::Gif, |form| {
@@ -125,22 +111,35 @@ impl Render for ExportSettingsForm {
             .when(container != ExportContainer::Gif, |form| {
                 form.child(form_row(
                     t!("export.video_codec").to_string(),
-                    self.choice_menu(
-                        "export-video-codec",
-                        video_codec,
-                        container.video_codecs(),
-                        |settings, codec| settings.video_codec = codec,
-                        cx,
+                    choice_menu(
+                        Button::new("export-video-codec")
+                            .outline()
+                            .label(video_codec.to_string()),
+                        Some(video_codec),
+                        container
+                            .video_codecs()
+                            .iter()
+                            .map(|choice| (*choice, choice.to_string())),
+                        cx.listener(|this, codec: &VideoCodec, _, cx| {
+                            this.draft.video_codec = *codec;
+                            cx.notify();
+                        }),
                     ),
                 ))
                 .child(form_row(
                     t!("export.color_space").to_string(),
-                    self.choice_menu(
-                        "export-color-space",
-                        color.space,
-                        &ExportColorSpace::ALL,
-                        |settings, space| settings.color.set_space(space),
-                        cx,
+                    choice_menu(
+                        Button::new("export-color-space")
+                            .outline()
+                            .label(color.space.to_string()),
+                        Some(color.space),
+                        ExportColorSpace::ALL
+                            .iter()
+                            .map(|choice| (*choice, choice.to_string())),
+                        cx.listener(|this, space: &ExportColorSpace, _, cx| {
+                            this.draft.color.set_space(*space);
+                            cx.notify();
+                        }),
                     ),
                 ))
                 .child(form_row(
@@ -153,7 +152,7 @@ impl Render for ExportSettingsForm {
                                 Button::new(("export-bit-depth", index))
                                     .small()
                                     .outline()
-                                    .label(format!("{} bit", depth.bits()))
+                                    .label(depth.to_string())
                                     .selected(color.depth == depth)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.draft.color.set_depth(depth);
@@ -166,11 +165,8 @@ impl Render for ExportSettingsForm {
                     t!("export.color_range").to_string(),
                     div().flex().gap_1().children(
                         [
-                            (
-                                ExportColorRange::Limited,
-                                t!("export.range_limited").to_string(),
-                            ),
-                            (ExportColorRange::Full, t!("export.range_full").to_string()),
+                            (ExportColorRange::Limited, t!("export.range_limited")),
+                            (ExportColorRange::Full, t!("export.range_full")),
                         ]
                         .into_iter()
                         .enumerate()
@@ -178,7 +174,7 @@ impl Render for ExportSettingsForm {
                             Button::new(("export-color-range", index))
                                 .small()
                                 .outline()
-                                .label(label)
+                                .label(label.to_string())
                                 .selected(color.range == range)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.draft.color.range = range;
@@ -203,7 +199,7 @@ impl Render for ExportSettingsForm {
                                 })),
                         )
                         .when(self.draft.video_bitrate_kbps.is_some(), |row| {
-                            row.child(self.controls[0].clone())
+                            row.child(self.video_bitrate_input.clone())
                         })
                         .when(self.draft.video_bitrate_kbps.is_none(), |row| {
                             row.child(t!("export.automatic").to_string())
@@ -223,12 +219,19 @@ impl Render for ExportSettingsForm {
             .when(self.draft.exports_audio(), |form| {
                 form.child(form_row(
                     t!("export.audio_codec").to_string(),
-                    self.choice_menu(
-                        "export-audio-codec",
-                        audio_codec,
-                        container.audio_codecs(),
-                        ExportSettings::set_audio_codec,
-                        cx,
+                    choice_menu(
+                        Button::new("export-audio-codec")
+                            .outline()
+                            .label(audio_codec.to_string()),
+                        Some(audio_codec),
+                        container
+                            .audio_codecs()
+                            .iter()
+                            .map(|choice| (*choice, choice.to_string())),
+                        cx.listener(|this, codec: &AudioCodec, _, cx| {
+                            this.draft.set_audio_codec(*codec);
+                            cx.notify();
+                        }),
                     ),
                 ))
                 .child(form_row(
@@ -272,7 +275,7 @@ impl Render for ExportSettingsForm {
                 .when(audio_codec != AudioCodec::Flac, |form| {
                     form.child(form_row(
                         t!("export.audio_bitrate").to_string(),
-                        self.controls[1].clone(),
+                        self.audio_bitrate_input.clone(),
                     ))
                 })
             })

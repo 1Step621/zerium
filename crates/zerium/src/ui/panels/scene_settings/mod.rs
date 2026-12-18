@@ -1,19 +1,12 @@
 //! Scene schema authoring lives outside the plugin property inspector.
 
 mod editing;
+mod number;
 mod render;
 mod state;
 
-use crate::ui::{
-    components::input::{
-        file::{FileInputController, FileTarget},
-        number::{
-            NumberValueDrag,
-            value::{NumericDrag, NumericInput},
-        },
-    },
-    workspace::notifications::UiNotifications,
-};
+use std::collections::HashMap;
+
 use ::ui::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, ThemeColor,
     button::{Button, ButtonVariants as _},
@@ -26,93 +19,51 @@ use gpui::{
     ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 use rust_i18n::t;
-use std::{collections::HashSet, rc::Rc};
 use zerium_core::{
-    property::PropertyValue,
-    timeline::{SceneCalculationInput, SceneId, SceneVariablePreset, TimelineEditor},
+    project::{SceneCalculationInput, SceneVariablePreset, TimelineEditor},
+    property::ScalarValue,
 };
 
-use self::{
-    editing::NumberDragOrigin,
-    state::{NumericSetting, NumericSettingDraft, SettingsStore},
+use self::number::{NumberDragOrigin, NumericSetting, NumericSettingDraft};
+use crate::{
+    app::project::{
+        ProjectSession,
+        file_selection::{FileSelectionController, FileTarget},
+    },
+    ui::{
+        components::input::number::{
+            NumberValueDrag,
+            value::{NumericDrag, NumericInput},
+        },
+        panels::SceneScope,
+        workspace::notifications::UiNotifications,
+    },
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum ControlId {
-    Name(SceneId),
-    CalculationScript {
-        scene_id: SceneId,
-        variable_id: String,
+    Name,
+    VariableName(String),
+    ArgumentDefault(String),
+    ArgumentSetting {
+        argument_id: String,
+        setting: NumericSetting,
     },
+    CalculationScript(String),
     CalculationInputName {
-        scene_id: SceneId,
         variable_id: String,
         input_name: String,
     },
-    ArgumentName {
-        scene_id: SceneId,
-        argument_id: String,
-    },
-    ArgumentDefault {
-        scene_id: SceneId,
-        argument_id: String,
-    },
-    ArgumentSetting {
-        scene_id: SceneId,
-        argument_id: String,
-        setting: NumericSetting,
-    },
-    ArgumentColor {
-        scene_id: SceneId,
-        argument_id: String,
-    },
-}
-
-impl ControlId {
-    fn scene_name(scene_id: SceneId) -> Self {
-        Self::Name(scene_id)
-    }
-
-    fn scene_argument_name(scene_id: SceneId, argument_id: &str) -> Self {
-        Self::ArgumentName {
-            scene_id,
-            argument_id: argument_id.to_owned(),
-        }
-    }
-
-    fn scene_argument_default(scene_id: SceneId, argument_id: &str) -> Self {
-        Self::ArgumentDefault {
-            scene_id,
-            argument_id: argument_id.to_owned(),
-        }
-    }
-
-    fn scene_argument_setting(
-        scene_id: SceneId,
-        argument_id: &str,
-        setting: NumericSetting,
-    ) -> Self {
-        Self::ArgumentSetting {
-            scene_id,
-            argument_id: argument_id.to_owned(),
-            setting,
-        }
-    }
-
-    fn scene_argument_color(scene_id: SceneId, argument_id: &str) -> Self {
-        Self::ArgumentColor {
-            scene_id,
-            argument_id: argument_id.to_owned(),
-        }
-    }
 }
 
 pub(crate) struct SceneSettings {
     editor: Entity<TimelineEditor>,
     notifications: Entity<UiNotifications>,
-    file_input: Entity<FileInputController>,
-    scene_id: SceneId,
-    store: SettingsStore,
+    file_selection: Entity<FileSelectionController>,
+    session: Entity<ProjectSession>,
+    scope: SceneScope,
+    numeric_inputs: HashMap<ControlId, gpui::WeakEntity<InputState>>,
+    number_drag: Option<NumberDragOrigin>,
     focus_handle: FocusHandle,
     scroll_handle: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -121,39 +72,70 @@ pub(crate) struct SceneSettings {
 impl SceneSettings {
     pub(crate) fn new(
         editor: Entity<TimelineEditor>,
+        session: Entity<ProjectSession>,
         notifications: Entity<UiNotifications>,
-        file_input: Entity<FileInputController>,
-        window: &mut Window,
+        file_selection: Entity<FileSelectionController>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscription = cx.observe_in(&editor, window, |this, _, window, cx| {
-            this.sync(window, cx);
+        let subscription = cx.observe(&editor, |this, _, cx| {
+            this.sync(cx);
+        });
+        let session_subscription = cx.observe(&session, |this, session, cx| {
+            if this.scope.session != session.read(cx).id() {
+                this.sync(cx);
+            }
         });
         let mut this = Self {
-            scene_id: editor.read(cx).active_scene_id(),
+            scope: SceneScope::read(&session, &editor, cx),
+            session,
             editor,
             notifications,
             _subscriptions: vec![
                 subscription,
-                cx.observe(&file_input, |_, _, cx| cx.notify()),
+                session_subscription,
+                cx.observe(&file_selection, |_, _, cx| cx.notify()),
             ],
-            file_input,
-            store: SettingsStore::default(),
+            file_selection,
+            numeric_inputs: HashMap::new(),
+            number_drag: None,
             focus_handle: cx.focus_handle(),
             scroll_handle: ScrollHandle::new(),
         };
-        this.sync(window, cx);
+        this.sync(cx);
         this
     }
 
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let scene_id = self.editor.read(cx).active_scene_id();
-        if self.scene_id != scene_id {
-            self.scene_id = scene_id;
-            self.store = SettingsStore::default();
+    fn is_current(&self, scope: SceneScope, cx: &App) -> bool {
+        self.scope == scope && SceneScope::read(&self.session, &self.editor, cx) == scope
+    }
+
+    // A popup or a deferred input event can outlive the scene that displayed it.
+    fn update_in_scope(
+        owner: &Entity<Self>,
+        scope: SceneScope,
+        cx: &mut App,
+        action: impl FnOnce(&mut Self, &mut Context<Self>),
+    ) {
+        owner.update(cx, |this, cx| {
+            if this.is_current(scope, cx) {
+                action(this, cx);
+            }
+        });
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        if self.scope.sync(&self.session, &self.editor, cx) {
+            self.finish_number_drag(cx);
+            self.numeric_inputs.clear();
             self.scroll_handle = ScrollHandle::new();
         }
-        self.sync_inputs(window, cx);
+        if self
+            .number_drag
+            .as_ref()
+            .is_some_and(|origin| !origin.session.is_current(self.editor.read(cx)))
+        {
+            self.number_drag = None;
+        }
         cx.notify();
     }
 }

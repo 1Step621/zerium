@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use ::ui::{IconName, menu::PopupMenu};
 use gpui::{AppContext as _, ClipboardItem, Context, Image, ImageFormat};
 use rust_i18n::t;
-use zerium_core::timeline::{TimelineSnapshot, TimelineView as _};
+use zerium_core::project::TimelineSnapshot;
 
-use super::Preview;
-use crate::app::export::{ExportedFrame, export_frame};
+use crate::{
+    app::export::{ExportedFrame, export_frame},
+    ui::panels::preview::Preview,
+};
 
 #[derive(Clone, Copy)]
 enum ImageAction {
@@ -16,7 +18,7 @@ enum ImageAction {
 }
 
 impl Preview {
-    pub(super) fn image_menu(&mut self, menu: PopupMenu, cx: &mut Context<Self>) -> PopupMenu {
+    pub(crate) fn image_menu(&mut self, menu: PopupMenu, cx: &mut Context<Self>) -> PopupMenu {
         self.transport
             .update(cx, |transport, cx| transport.stop_in_place(cx));
         let snapshot = self.editor.read(cx).preview_snapshot();

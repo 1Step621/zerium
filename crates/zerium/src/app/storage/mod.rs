@@ -1,14 +1,15 @@
 //! Application storage, JSON state, and atomic file transactions.
 
-use directories::ProjectDirs;
-use gpui::{App, BorrowAppContext as _, Global};
-use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
+
+use directories::ProjectDirs;
+use gpui::{App, BorrowAppContext as _, Global};
+use serde::{Serialize, de::DeserializeOwned};
 
 pub(crate) mod config;
 pub(crate) mod state;
@@ -22,13 +23,17 @@ impl<T: 'static> Global for JsonStore<T> {}
 
 impl<T: Clone + Default + DeserializeOwned + Serialize + 'static> JsonStore<T> {
     pub(crate) fn load(filename: &str) -> io::Result<Self> {
+        Self::load_with(filename, |bytes| Ok(serde_json::from_slice(bytes)?))
+    }
+
+    fn load_with(filename: &str, decode: impl FnOnce(&[u8]) -> io::Result<T>) -> io::Result<Self> {
         let directories = ProjectDirs::from("dev", "1Step621", "Zerium")
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No user config directory"))?;
         let path = directories.config_dir().join(filename);
         match fs::read(&path) {
             Ok(bytes) => Ok(Self {
                 path,
-                value: serde_json::from_slice(&bytes)?,
+                value: decode(&bytes)?,
             }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let store = Self {

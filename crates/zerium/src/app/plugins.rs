@@ -6,7 +6,6 @@ use std::{
 };
 
 use rust_embed::RustEmbed;
-
 use zerium_core::plugin::{PluginError, PluginManifest, PluginRegistry};
 use zerium_shader::{ModulePath, PluginBundle, PluginLibrary};
 
@@ -31,15 +30,17 @@ pub(crate) fn library() -> &'static PluginLibrary {
 pub(crate) fn validate_icons(plugins: &PluginRegistry) -> Result<(), PluginError> {
     let entries = plugins
         .items()
-        .map(|(plugin, item)| (plugin, "item", item.id(), item.icon()))
+        .iter()
+        .map(|((plugin, id), item)| (plugin, "item", id, item.icon()))
         .chain(
             plugins
                 .effects()
-                .map(|(plugin, effect)| (plugin, "effect", effect.id(), effect.icon())),
+                .iter()
+                .map(|((plugin, id), effect)| (plugin, "effect", id, effect.icon())),
         );
     for (plugin, kind, id, icon) in entries {
         if !crate::ui::icon_exists(icon) {
-            return Err(PluginError::invalid_definition(format!(
+            return Err(PluginError::InvalidDefinition(format!(
                 "plugin '{plugin}' {kind} '{id}' references unknown icon '{icon}'"
             )));
         }
@@ -52,8 +53,8 @@ fn load_bundled_plugins() -> Result<PluginLibrary, PluginError> {
         .filter_map(|path| path.strip_suffix("/plugin.json").map(str::to_owned))
         .collect::<BTreeSet<_>>();
     if directories.is_empty() {
-        return Err(PluginError::invalid_definition(
-            "no bundled plugins were found",
+        return Err(PluginError::InvalidDefinition(
+            "no bundled plugins were found".into(),
         ));
     }
 
@@ -93,10 +94,10 @@ fn load_bundled_plugin(directory: &str) -> Result<PluginBundle, PluginError> {
 
 fn bundled_text(path: &str) -> Result<String, PluginError> {
     let file = BundledPluginAssets::get(path).ok_or_else(|| {
-        PluginError::missing_asset(format!("bundled plugin asset '{path}' was not found"))
+        PluginError::MissingAsset(format!("bundled plugin asset '{path}' was not found"))
     })?;
     String::from_utf8(file.data.into_owned()).map_err(|error| {
-        PluginError::missing_asset(format!(
+        PluginError::MissingAsset(format!(
             "bundled plugin asset '{path}' is not UTF-8: {error}"
         ))
     })

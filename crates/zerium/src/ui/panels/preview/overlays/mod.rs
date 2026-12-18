@@ -1,3 +1,3 @@
 //! Interactive layers displayed over the rendered preview.
-pub(super) mod color_pick;
-pub(super) mod editor;
+pub(crate) mod color_pick;
+pub(crate) mod editor;

@@ -1,16 +1,17 @@
 //! Preserve AAC decoder preroll and describe the audible interval in MP4.
-use mp4::{BoxHeader, BoxType, Error, MoovBox, ReadBox, Result, WriteBox};
 use std::{
     fs::{File, OpenOptions},
     io::{Seek, SeekFrom, Write},
     path::Path,
 };
 
+use mp4::{BoxHeader, BoxType, Error, MoovBox, ReadBox, Result, WriteBox};
+
 // Native AAC-LC in avenc_aac has one frame of encoder delay. Keep this packet:
 // decoding later packets alone loses the overlapping window at the beginning.
 const AAC_PRIMING_SAMPLES: u64 = 1024;
 
-pub(super) fn finalize_audio(path: &Path, sample_rate: u32, samples: u64) -> Result<()> {
+pub(crate) fn finalize_audio(path: &Path, sample_rate: u32, samples: u64) -> Result<()> {
     if samples == 0 {
         return Ok(());
     }

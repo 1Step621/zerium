@@ -6,7 +6,7 @@ Preview and export share [`engine/processing/visual`](../../crates/zerium/src/en
 
 ```mermaid
 flowchart LR
-    Timeline[TimelineView] --> Evaluate[SceneEvaluator]
+    Timeline[TimelineSnapshot] --> Evaluate[SceneEvaluator]
     Evaluate --> Images[Image dependencies]
     Evaluate --> Demand[Consumer decode dependencies]
     Images --> Bind[Bind source frames]
@@ -30,7 +30,9 @@ the selected source times. Unused current-time upstream images and their
 properties never enter the graph.
 
 Core `RenderEvaluation` resolves placements by scene-instance path and evaluates
-item and effect properties independently. Visual items evaluate only
+item and effect properties independently. A lookup returns a shared
+`Arc<RenderPlacement>` with its parent, source item, and scene clock.
+Composition and property evaluation use that same placement. Visual items evaluate only
 `render.properties`. Capture ranges and hide-original flags determine composition
 topology; camera transforms are evaluated at the time of the consumed image.
 Placements and property evaluations are shared within an evaluation.
@@ -58,6 +60,11 @@ branch, even when consumers share an image. Planning validates temporal depth an
 sample limits before invoking decoders. Traversing demand produces deduplicated
 source requests; preview or export supplies frames to bind the image graph.
 See [Media and export](media.md#preview) for stream identity and scheduling.
+
+Plugin validation provides WGSL, its entry points, and pipeline constants.
+Items and raster effects use the same raster shader description. Item draws
+also need the declared vertex count; raster effects always draw a full-screen
+triangle and do not store a vertex count.
 
 Placed items and scene instances receive placement-specific runtime IDs, keeping
 media inputs independent across repeated scene placements. Composition planning
@@ -101,7 +108,9 @@ coordinates and sampling functions.
 ## GPU resources
 
 [`RenderRuntime`](../../crates/zerium/src/app/rendering.rs) selects GPU devices and
-creates preview and export sessions. `RenderDevice` shares pipelines. Each
+creates preview and export sessions. `RenderDevice` owns pipeline lookup, pass
+encoding, and texture uploads. An effect pass ID selects one raster or compute
+pipeline. Each uploaded frame texture keeps its bind group for reuse. Each
 `RenderSession` owns its mutable resources in one `RenderState`; planning, input
 preparation, submission, and recycling use the same session lock. Preview and export use separate sessions.
 Export appends color conversion and any readback copies to the scene's command

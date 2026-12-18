@@ -1,46 +1,17 @@
 //! Persistent video decoding shared by preview and export.
-use crate::engine::{
-    GpuContext,
-    input::{MediaError, MediaReader, VideoDecoder, probe_streams},
-};
+use std::sync::Mutex;
+
 use gstreamer as gst;
 use gstreamer_video as video;
-use std::{path::Path, sync::Mutex};
 use video::prelude::*;
-use zerium_core::media::{MediaAsset, MediaKind, MediaMetadata, MediaTarget};
+
+use crate::engine::input::MediaError;
 
 mod color;
 mod decoder;
 pub(crate) use color::{ColorConversion as VideoColorConversion, VideoColor};
 
-pub(in crate::engine::input) const READER_ID: &str = "zerium.video";
-
-pub(in crate::engine::input) struct VideoReader;
-
-impl MediaReader for VideoReader {
-    fn probe(&self, path: &Path, target: MediaTarget) -> Result<Option<MediaMetadata>, MediaError> {
-        if target != MediaTarget::Visual {
-            return Ok(None);
-        }
-        probe_streams(path, target)
-    }
-
-    fn open_video_decoder(
-        &self,
-        asset: &MediaAsset,
-        gpu: Option<&GpuContext>,
-    ) -> Result<Box<dyn VideoDecoder>, MediaError> {
-        let MediaKind::Video { .. } = asset.kind else {
-            return Err(MediaError::invalid_input(
-                "Video reader requires video media",
-            ));
-        };
-        Ok(Box::new(decoder::VideoDecodeSession::new(
-            asset.clone(),
-            gpu,
-        )))
-    }
-}
+pub(super) use decoder::VideoDecodeSession;
 
 /// CPU pixels or GPU-decoded planes until first upload, then an owned RGB texture.
 /// Conversion releases the decoder's output once the GPU has finished reading it.
@@ -116,8 +87,8 @@ impl VideoFrame {
                 planes,
                 format,
             } if owner == device => Ok(Some((planes.clone(), *format))),
-            FrameStorage::GpuPlanes { .. } => Err(MediaError::external(
-                "A video frame cannot be reused on a different GPU device",
+            FrameStorage::GpuPlanes { .. } => Err(MediaError::External(
+                "A video frame cannot be reused on a different GPU device".into(),
             )),
             _ => Ok(None),
         }
@@ -140,8 +111,8 @@ impl VideoFrame {
                 device: owner,
                 texture,
             } if owner == device => Ok(Some(texture.clone())),
-            FrameStorage::LinearTexture { .. } => Err(MediaError::external(
-                "A video frame cannot be reused on a different GPU device",
+            FrameStorage::LinearTexture { .. } => Err(MediaError::External(
+                "A video frame cannot be reused on a different GPU device".into(),
             )),
         }
     }
@@ -156,7 +127,7 @@ impl VideoFrame {
     pub(crate) fn map_cpu_pixels(&self) -> Result<MappedVideoFrame, MediaError> {
         let buffer = self
             .buffer()
-            .ok_or_else(|| MediaError::external("Video pixels are already GPU resident"))?;
+            .ok_or_else(|| MediaError::External("Video pixels are already GPU resident".into()))?;
         map_pixels(buffer, &self.info)
     }
 
@@ -177,7 +148,7 @@ impl MappedVideoFrame {
         let frame = &self.0;
         if let Some((subsampling, bit_depth)) = yuv_layout(frame.format()) {
             let format = yuv_format(frame.info(), subsampling, bit_depth)
-                .ok_or_else(|| MediaError::external("Unsupported YUV color metadata"))?;
+                .ok_or_else(|| MediaError::External("Unsupported YUV color metadata".into()))?;
             let plane = |index| {
                 let [width, height] = format.plane_size(frame.width(), frame.height(), index);
                 self.plane(index, width * format.bytes_per_sample(), height)
@@ -195,17 +166,18 @@ impl MappedVideoFrame {
     }
 
     fn plane(&self, index: usize, row_bytes: u32, rows: u32) -> Result<PixelPlane<'_>, MediaError> {
-        let stride = u32::try_from(self.0.plane_stride()[index]).map_err(MediaError::external)?;
+        let stride = u32::try_from(self.0.plane_stride()[index])
+            .map_err(|error| MediaError::External(error.to_string()))?;
         let bytes = self
             .0
             .plane_data(index as u32)
-            .map_err(MediaError::external)?;
+            .map_err(|error| MediaError::External(error.to_string()))?;
         let required = (rows.saturating_sub(1) as usize)
             .checked_mul(stride as usize)
             .and_then(|size| size.checked_add(row_bytes as usize))
-            .ok_or_else(|| MediaError::external("Video plane size overflow"))?;
+            .ok_or_else(|| MediaError::External("Video plane size overflow".into()))?;
         if row_bytes > stride || bytes.len() < required {
-            return Err(MediaError::external("Invalid video plane layout"));
+            return Err(MediaError::External("Invalid video plane layout".into()));
         }
         Ok(PixelPlane { bytes, stride })
     }
@@ -233,7 +205,7 @@ fn map_pixels(
 ) -> Result<MappedVideoFrame, MediaError> {
     use video::VideoFormat as F;
     let mapped = video::VideoFrame::from_buffer_readable(buffer, info)
-        .map_err(|_| MediaError::external("Could not map decoded video pixels"))?;
+        .map_err(|_| MediaError::External("Could not map decoded video pixels".into()))?;
     let info = mapped.info();
     if info.format() == F::Rgba
         || yuv_layout(info.format()).is_some_and(|(subsampling, bit_depth)| {
@@ -261,12 +233,15 @@ fn map_pixels(
             .colorimetry(&info.colorimetry())
             .chroma_site(info.chroma_site());
     }
-    let info = builder.build().map_err(MediaError::external)?;
-    let buffer = gst::Buffer::with_size(info.size()).map_err(MediaError::external)?;
+    let info = builder
+        .build()
+        .map_err(|error| MediaError::External(error.to_string()))?;
+    let buffer = gst::Buffer::with_size(info.size())
+        .map_err(|error| MediaError::External(error.to_string()))?;
     let mut output = video::VideoFrame::from_buffer_writable(buffer, &info)
-        .map_err(|_| MediaError::external("Could not map converted video pixels"))?;
+        .map_err(|_| MediaError::External("Could not map converted video pixels".into()))?;
     video::VideoConverter::new(mapped.info(), &info, None)
-        .map_err(MediaError::external)?
+        .map_err(|error| MediaError::External(error.to_string()))?
         .frame(&mapped, &mut output);
     map_pixels(output.into_buffer(), &info)
 }
@@ -306,12 +281,12 @@ pub(crate) fn yuv_format(
 /// Planar YUV layout and color metadata, independent of pixel storage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct YuvFormat {
-    pub subsampling: [u32; 2],
-    pub bit_depth: u32,
-    pub matrix: YuvMatrix,
-    pub color: VideoColor,
-    pub full_range: bool,
-    pub chroma_location: ChromaLocation,
+    pub(crate) subsampling: [u32; 2],
+    pub(crate) bit_depth: u32,
+    pub(crate) matrix: YuvMatrix,
+    pub(crate) color: VideoColor,
+    pub(crate) full_range: bool,
+    pub(crate) chroma_location: ChromaLocation,
 }
 
 /// Borrowed pixels retain their producer's row padding until GPU upload.
@@ -419,11 +394,11 @@ impl YuvFormat {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct YuvConversion {
-    pub offset: [f32; 4],
-    pub scale: [f32; 4],
-    pub red: [f32; 4],
-    pub green: [f32; 4],
-    pub blue: [f32; 4],
-    pub chroma: [f32; 4],
-    pub color: VideoColorConversion,
+    pub(crate) offset: [f32; 4],
+    pub(crate) scale: [f32; 4],
+    pub(crate) red: [f32; 4],
+    pub(crate) green: [f32; 4],
+    pub(crate) blue: [f32; 4],
+    pub(crate) chroma: [f32; 4],
+    pub(crate) color: VideoColorConversion,
 }

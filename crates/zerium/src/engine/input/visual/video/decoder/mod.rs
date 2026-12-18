@@ -1,24 +1,24 @@
 //! Decoder lifetime, presentation intervals, and GPU-to-CPU fallback.
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use zerium_core::{
+    media::{MediaAsset, MediaKind},
+    time::Time,
 };
-use zerium_core::media::{MediaAsset, MediaKind};
-use {
-    self::{
-        gpu_video::GpuVideoDecoder,
-        gstreamer::{VideoInput, VideoInputMode},
-    },
-    crate::engine::{
-        GpuContext,
-        input::{DecodedFrame, MediaError, VideoDecoder},
-    },
+
+use self::{
+    gpu_video::GpuVideoDecoder,
+    gstreamer::{VideoInput, VideoInputMode},
+};
+use crate::engine::{
+    GpuContext,
+    input::{DecodedFrame, MediaError},
 };
 
 mod gpu_video;
 mod gstreamer;
 
-pub(super) struct VideoDecodeSession {
+pub(in crate::engine::input::visual) struct VideoDecodeSession {
     asset: MediaAsset,
     state: DecoderState,
 }
@@ -28,17 +28,11 @@ enum DecoderState {
     Open(PlaybackCursor),
 }
 
-impl DecoderState {
-    fn is_gpu(&self) -> bool {
-        match self {
-            Self::Unopened { gpu } => gpu.is_some(),
-            Self::Open(cursor) => cursor.is_gpu(),
-        }
-    }
-}
-
 impl VideoDecodeSession {
-    pub(super) fn new(asset: MediaAsset, gpu: Option<&GpuContext>) -> Self {
+    pub(in crate::engine::input::visual) fn new(
+        asset: MediaAsset,
+        gpu: Option<&GpuContext>,
+    ) -> Self {
         // The native GPU backend only supports H.264. Select the CPU backend
         // directly for other formats instead of opening a pipeline that must fail.
         let gpu = match &asset.kind {
@@ -55,7 +49,7 @@ impl VideoDecodeSession {
 
     fn decode_frame(
         &mut self,
-        time: Duration,
+        time: Time,
         cancelled: &AtomicBool,
     ) -> Result<DecodedFrame, MediaError> {
         if cancelled.load(Ordering::Acquire) {
@@ -72,24 +66,31 @@ impl VideoDecodeSession {
             }
         }
     }
-}
 
-impl VideoDecoder for VideoDecodeSession {
-    fn decode_at(
+    /// Select the presentation interval, or the following frame across a timestamp gap.
+    pub(in crate::engine::input::visual) fn decode_at(
         &mut self,
-        time: Duration,
+        time: Time,
         cancelled: &AtomicBool,
     ) -> Result<DecodedFrame, MediaError> {
-        match self.decode_frame(time, cancelled) {
-            Err(MediaError::Cancelled) => Err(MediaError::Cancelled),
-            Err(error) if self.state.is_gpu() => {
+        let result = self.decode_frame(time, cancelled);
+        match (result, &self.state) {
+            (Err(MediaError::Cancelled), _) => Err(MediaError::Cancelled),
+            (
+                Err(error),
+                DecoderState::Unopened { gpu: Some(_) }
+                | DecoderState::Open(PlaybackCursor {
+                    backend: DecodeBackend::Gpu { .. },
+                    ..
+                }),
+            ) => {
                 log::warn!("GPU video decoding unavailable; using CPU decoding: {error}");
                 // Replacing the state drops the backend and all presentation
                 // history together. No GPU frames survive into the CPU cursor.
                 self.state = DecoderState::Unopened { gpu: None };
                 self.decode_frame(time, cancelled)
             }
-            result => result,
+            (result, _) => result,
         }
     }
 }
@@ -118,10 +119,6 @@ impl DecodeBackend {
         }
     }
 
-    fn is_gpu(&self) -> bool {
-        matches!(self, Self::Gpu { .. })
-    }
-
     fn next(&mut self, cancelled: &AtomicBool) -> Result<Option<DecodedFrame>, MediaError> {
         match self {
             Self::Gpu { input, decoder } => decoder.next(input, cancelled),
@@ -129,7 +126,7 @@ impl DecodeBackend {
         }
     }
 
-    fn seek(&mut self, time: Duration) -> Result<(), MediaError> {
+    fn seek(&mut self, time: Time) -> Result<(), MediaError> {
         match self {
             Self::Gpu { input, decoder } => {
                 decoder.seek()?;
@@ -141,11 +138,11 @@ impl DecodeBackend {
 }
 
 // Bound extra forward decoding in source time, independent of the video's FPS.
-const MAX_FORWARD_DECODE_AHEAD: Duration = Duration::from_secs(1);
+const MAX_FORWARD_DECODE_AHEAD: Time = Time::new(1.).unwrap();
 
 struct PlaybackCursor {
     backend: DecodeBackend,
-    duration: Duration,
+    duration: Time,
     position: CursorPosition,
     lookahead: Option<DecodedFrame>,
 }
@@ -154,25 +151,21 @@ struct PlaybackCursor {
 /// A cancelled read must not make a seeked stream look newly opened at zero.
 enum CursorPosition {
     Unknown,
-    StartedAt(Duration),
+    StartedAt(Time),
     Frame(DecodedFrame),
 }
 
 impl PlaybackCursor {
-    fn new(backend: DecodeBackend, duration: Duration) -> Self {
+    fn new(backend: DecodeBackend, duration: Time) -> Self {
         Self {
             backend,
             duration,
-            position: CursorPosition::StartedAt(Duration::ZERO),
+            position: CursorPosition::StartedAt(Time::ZERO),
             lookahead: None,
         }
     }
 
-    fn is_gpu(&self) -> bool {
-        self.backend.is_gpu()
-    }
-
-    fn seek(&mut self, time: Duration) -> Result<(), MediaError> {
+    fn seek(&mut self, time: Time) -> Result<(), MediaError> {
         self.position = CursorPosition::Unknown;
         self.lookahead = None;
         self.backend.seek(time)?;
@@ -210,28 +203,20 @@ impl PlaybackCursor {
             let Some(next) = next else {
                 // A container can keep playing audio after video ends. The
                 // final picture covers that tail, including requests after a seek.
-                current.duration = current
-                    .duration
-                    .max(self.duration.saturating_sub(current.presentation_time));
+                current.end_time = current.end_time.max(self.duration);
                 return Ok(Some(current));
             };
-            if next.presentation_time <= current.presentation_time {
+            if next.coverage_start() <= current.presentation_time {
                 current = next;
                 continue;
             }
-            current.duration = next
-                .presentation_time
-                .saturating_sub(current.presentation_time);
+            current.end_time = next.coverage_start();
             self.lookahead = Some(next);
             return Ok(Some(current));
         }
     }
 
-    fn frame_at(
-        &mut self,
-        time: Duration,
-        cancelled: &AtomicBool,
-    ) -> Result<DecodedFrame, MediaError> {
+    fn frame_at(&mut self, time: Time, cancelled: &AtomicBool) -> Result<DecodedFrame, MediaError> {
         if cancelled.load(Ordering::Relaxed) {
             return Err(MediaError::Cancelled);
         }
@@ -240,16 +225,11 @@ impl PlaybackCursor {
         let (seek, previous) = match &self.position {
             CursorPosition::Frame(last) if last.covers(time) => return Ok(last.clone()),
             CursorPosition::Frame(last) => (
-                time < last.presentation_time
-                    || time
-                        > last
-                            .presentation_time
-                            .saturating_add(last.duration)
-                            .saturating_add(MAX_FORWARD_DECODE_AHEAD),
+                time < last.presentation_time || time > last.end_time + MAX_FORWARD_DECODE_AHEAD,
                 last.presentation_time,
             ),
-            CursorPosition::StartedAt(origin) => (time != *origin, Duration::ZERO),
-            CursorPosition::Unknown => (true, Duration::ZERO),
+            CursorPosition::StartedAt(origin) => (time != *origin, Time::ZERO),
+            CursorPosition::Unknown => (true, Time::ZERO),
         };
         if seek {
             self.seek(time)?;
@@ -274,7 +254,9 @@ impl PlaybackCursor {
         }
         match &self.position {
             CursorPosition::Frame(last) => Ok(last.clone()),
-            _ => Err(MediaError::external("No video frame at the requested time")),
+            _ => Err(MediaError::External(
+                "No video frame at the requested time".into(),
+            )),
         }
     }
 }

@@ -1,38 +1,37 @@
 //! Animation rows are inserted into an otherwise implicit sequence of layer rows.
-use crate::ui::panels::timeline::LAYER_HEIGHT;
 use std::{collections::HashSet, rc::Rc};
 
 use gpui::{Context, point, px};
+use zerium_core::project::{LayerId, ScalarAddress, TimelineEditor};
 
-use super::{
-    Timeline,
-    interaction::item::{ItemMoveDrag, MoveTimelineItem},
-    layer_scroll_base,
+use crate::ui::panels::{
+    animation::animation_property_label,
+    timeline::{
+        LAYER_HEIGHT, Timeline,
+        interaction::{DragEdit, DragSource},
+        layer_scroll_base,
+    },
 };
 
-use zerium_core::timeline::{LayerId, PropertyAddress, TimelineEditor};
-
-use crate::ui::components::animation::animation_property_label;
-
 #[derive(Default)]
-pub(super) struct TimelineRows {
+pub(crate) struct TimelineRows {
     animations: Vec<AnimationRow>,
 }
 
-pub(super) struct AnimationRow {
-    pub(super) index: usize,
-    pub(super) layer: LayerId,
-    pub(super) address: PropertyAddress,
-    pub(super) label: String,
+pub(crate) struct AnimationRow {
+    pub(crate) index: usize,
+    pub(crate) layer: LayerId,
+    pub(crate) address: ScalarAddress,
+    pub(crate) label: String,
 }
 
-pub(super) enum TimelineRow<'a> {
+pub(crate) enum TimelineRow<'a> {
     Layer(LayerId),
     Property(&'a AnimationRow),
 }
 
 impl TimelineRow<'_> {
-    pub(super) fn layer(&self) -> LayerId {
+    pub(crate) fn layer(&self) -> LayerId {
         match self {
             Self::Layer(layer) => *layer,
             Self::Property(row) => row.layer,
@@ -44,20 +43,20 @@ impl TimelineRows {
     fn new(editor: &TimelineEditor, expanded: &HashSet<LayerId>) -> Self {
         let mut items = editor
             .selected_item_ids()
+            .into_iter()
             .filter_map(|id| Some((editor.item_layer(id)?, editor.item(id)?)))
             .filter(|(layer, _)| expanded.contains(layer))
             .collect::<Vec<_>>();
-        items.sort_by_key(|(layer, item)| (layer.get(), item.start(), item.id.get()));
+        items.sort_by_key(|(layer, item)| (layer.get(), item.start(), item.id().get()));
         let mut animations = Vec::new();
         for (layer, item) in items {
-            for (address, _) in item.animation_tracks() {
-                let Some(mut label) = animation_property_label(editor, item, &address) else {
+            let mut tracks = item.animated_properties();
+            tracks.sort_unstable();
+            for address in tracks {
+                let Some(mut label) = animation_property_label(editor, &address) else {
                     continue;
                 };
-                if let Some(effect) = address
-                    .effect_id
-                    .and_then(|id| item.effects.iter().find(|effect| effect.id == id))
-                {
+                if let Some(effect) = address.effect_id().and_then(|id| item.effect(id)) {
                     label = format!("{} › {label}", effect.schema().label());
                 }
                 animations.push(AnimationRow {
@@ -71,18 +70,18 @@ impl TimelineRows {
         Self { animations }
     }
 
-    pub(super) fn animations(&self) -> impl Iterator<Item = &AnimationRow> {
-        self.animations.iter()
+    pub(crate) fn animations(&self) -> &[AnimationRow] {
+        &self.animations
     }
 
-    pub(super) fn layer_row(&self, layer: LayerId) -> usize {
+    pub(crate) fn layer_row(&self, layer: LayerId) -> usize {
         layer.get() as usize
             + self
                 .animations
                 .partition_point(|row| row.layer.get() < layer.get())
     }
 
-    pub(super) fn row(&self, index: usize) -> TimelineRow<'_> {
+    pub(crate) fn row(&self, index: usize) -> TimelineRow<'_> {
         let before = self.animations.partition_point(|row| row.index < index);
         if let Some(row) = self.animations.get(before).filter(|row| row.index == index) {
             TimelineRow::Property(row)
@@ -119,23 +118,24 @@ impl TimelineRows {
 }
 
 impl Timeline {
-    pub(super) fn rebuild_rows(&mut self, cx: &Context<Self>) {
-        let moving = cx
-            .active_drag_value::<MoveTimelineItem>()
-            .is_some_and(|drag| drag.timeline_id == cx.entity_id());
-        // Presses and box selection keep their original hit geometry until release.
-        if !moving && (self.item_drag.is_some() || self.marquee_selection.is_some()) {
-            return;
-        }
+    pub(crate) fn rebuild_rows(&mut self, cx: &Context<Self>) {
+        let anchor = match &self.drag {
+            Some(DragEdit::Move { layer, .. }) if DragSource::active(cx) => Some(*layer),
+            // Presses and box selection keep the original hit geometry until release.
+            Some(DragEdit::Move { .. } | DragEdit::Resize(_)) => return,
+            _ if self.marquee_selection.is_some() => return,
+            _ => None,
+        };
         let editor = self.editor.read(cx);
         if let Some(selection) = &mut self.stop_selection {
             selection.validate(editor);
         }
-        let rows = if moving {
+        let rows = if anchor.is_some() {
             TimelineRows::default()
         } else {
             let selection = editor
                 .selected_item_ids()
+                .into_iter()
                 .filter_map(|id| editor.item_layer(id).map(|layer| (id, layer)))
                 .collect::<HashSet<_>>();
             if selection != self.last_item_selection {
@@ -144,11 +144,6 @@ impl Timeline {
                 self.last_item_selection = selection;
             }
             TimelineRows::new(editor, &self.expanded_layers)
-        };
-        let anchor = if moving {
-            self.item_drag.as_ref().and_then(ItemMoveDrag::origin_layer)
-        } else {
-            None
         };
         let scroll = layer_scroll_base(&self.layer_scroll);
         let offset = scroll.offset();
@@ -161,7 +156,7 @@ impl Timeline {
         self.rows = Rc::new(rows);
     }
 
-    pub(super) fn toggle_animation_rows(&mut self, layer: LayerId, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_animation_rows(&mut self, layer: LayerId, cx: &mut Context<Self>) {
         if !self.expanded_layers.remove(&layer) {
             self.expanded_layers.insert(layer);
         }
@@ -169,7 +164,7 @@ impl Timeline {
         if let Some(selection) = &mut self.stop_selection {
             selection.keys.retain(|(address, _)| {
                 editor
-                    .item_layer(address.item_id)
+                    .item_layer(address.item_id())
                     .is_some_and(|layer| self.expanded_layers.contains(&layer))
             });
         }

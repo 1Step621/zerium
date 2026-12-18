@@ -15,9 +15,8 @@ pub(crate) fn compile_module(resolver: &dyn Resolver, module: &str) -> Result<St
     compiler
         .compile_module(&main_path)
         .map(|result| result.syntax.to_string())
-        .map_err(|error| {
-            ShaderError::operation(format!(
-                "WESL shader '{module}' failed to translate to WGSL: {error}"
-            ))
+        .map_err(|error| ShaderError::Compilation {
+            module: module.to_owned(),
+            diagnostic: error.to_string(),
         })
 }

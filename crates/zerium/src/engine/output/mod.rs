@@ -1,12 +1,17 @@
 //! Audio and visual output, with common stream encoding contracts.
+mod error;
+pub(crate) use error::EncodingError;
 pub(crate) mod audio;
 pub(crate) mod visual;
-use super::input::AudioFormat;
-use thiserror::Error;
-use zerium_core::media::VideoFrameRate;
-use zerium_core::timeline::{
-    AudioCodec, ExportBitDepth, ExportColorSettings, ExportContainer, VideoCodec,
+use zerium_core::{
+    project::{
+        AudioCodec, ExportBitDepth, ExportColorSettings, ExportContainer, ExportSettings,
+        ProjectResolution, VideoCodec,
+    },
+    time::FrameRate,
 };
+
+use crate::engine::input::AudioFormat;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VideoDimensions {
@@ -17,11 +22,11 @@ pub(crate) struct VideoDimensions {
 impl VideoDimensions {
     pub(crate) fn validate(self) -> Result<Self, EncodingError> {
         if self.width == 0 || self.height == 0 {
-            return Err(EncodingError::Invalid("Video dimensions must be positive"));
+            return Err(EncodingError::EmptyDimensions);
         }
         // Raw-video caps and aligned plane strides use signed 32-bit dimensions.
         if self.width > i32::MAX as u32 / 4 || self.height > i32::MAX as u32 {
-            return Err(EncodingError::Invalid("Video dimensions are too large"));
+            return Err(EncodingError::DimensionsOverflow);
         }
         Ok(self)
     }
@@ -37,38 +42,45 @@ pub(crate) struct EncodingSettings {
     pub(crate) video_bitrate_kbps: Option<u32>,
     pub(crate) audio_bitrate_kbps: u32,
     pub(crate) output: VideoDimensions,
-    pub(crate) frame_rate: VideoFrameRate,
+    pub(crate) frame_rate: FrameRate,
     pub(crate) gop: u32,
     pub(crate) audio: Option<AudioFormat>,
 }
 
 impl EncodingSettings {
+    /// Translate project settings into the encoder's stream and frame contracts.
+    pub(crate) fn from_project(
+        settings: &ExportSettings,
+        resolution: ProjectResolution,
+        frame_rate: FrameRate,
+        audio: Option<AudioFormat>,
+    ) -> Result<Self, EncodingError> {
+        let output = VideoDimensions {
+            width: resolution.width(),
+            height: resolution.height(),
+        }
+        .validate()?;
+        Ok(Self {
+            color: settings.color,
+            container: settings.container,
+            gif_loop: settings.gif_loop,
+            video_codec: settings.video_codec,
+            audio_codec: settings.audio_codec,
+            video_bitrate_kbps: settings.video_bitrate_kbps,
+            audio_bitrate_kbps: settings.audio_bitrate_kbps,
+            output,
+            frame_rate,
+            gop: frame_rate.fps().round().clamp(1., f64::from(u32::MAX)) as u32,
+            audio,
+        })
+    }
+
     pub(crate) fn pixel_format(self) -> VideoPixelFormat {
         if self.container == ExportContainer::Gif {
             VideoPixelFormat::Rgba
         } else {
             self.color.depth.into()
         }
-    }
-}
-
-#[derive(Debug, Error)]
-pub(crate) enum EncodingError {
-    #[error("Encoding cancelled")]
-    Cancelled,
-    #[error("{0}")]
-    Invalid(&'static str),
-    #[error("Encoding failed: {0}")]
-    Backend(String),
-    #[error("Timed out waiting for the encoder")]
-    Timeout,
-    #[error("MP4 audio timing could not be finalized: {0}")]
-    Finalize(#[from] mp4::Error),
-}
-
-impl EncodingError {
-    pub(crate) fn backend(error: impl std::fmt::Display) -> Self {
-        Self::Backend(error.to_string())
     }
 }
 

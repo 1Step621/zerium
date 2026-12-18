@@ -55,7 +55,7 @@ fn plugin_from_resolver(
     let contracts = shader_contracts(&manifest)?;
     let modules = generate::generated_modules(&contracts);
     if fingerprint.trim() != generate::fingerprint(&modules) {
-        return Err(PluginError::invalid_definition(stale_message));
+        return Err(PluginError::InvalidDefinition(stale_message.into()));
     }
 
     for module in &modules {
@@ -87,7 +87,7 @@ pub(crate) fn read_manifest(root: &Path) -> Result<PluginManifest, PluginError> 
 
 fn read_asset(path: &Path) -> Result<String, PluginError> {
     fs::read_to_string(path).map_err(|error| {
-        PluginError::missing_asset(format!("cannot read '{}': {error}", path.display()))
+        PluginError::MissingAsset(format!("cannot read '{}': {error}", path.display()))
     })
 }
 
@@ -119,12 +119,12 @@ pub(crate) fn require_shader_modules(
 
 fn require_module(resolver: &dyn Resolver, path: &ModulePath) -> Result<(), PluginError> {
     resolver.resolve_source(path).map(|_| ()).map_err(|error| {
-        PluginError::missing_asset(format!("shader module '{path}' was not found: {error}"))
+        PluginError::MissingAsset(format!("shader module '{path}' was not found: {error}"))
     })
 }
 
 pub(crate) fn module_path(module: &str) -> Result<ModulePath, PluginError> {
     format!("package::{module}").parse().map_err(|error| {
-        PluginError::invalid_definition(format!("invalid WESL module path '{module}': {error}"))
+        PluginError::InvalidDefinition(format!("invalid WESL module path '{module}': {error}"))
     })
 }

@@ -18,16 +18,18 @@ impl WgslModule {
     /// Parse WGSL and validate its module once for reuse across pipelines.
     pub fn parse(id: impl Display, source: impl Into<Arc<str>>) -> Result<Self, ShaderError> {
         let source = source.into();
-        let module = naga::front::wgsl::parse_str(&source).map_err(|error| {
-            ShaderError::operation(format!("shader '{id}' failed to parse: {error}"))
+        let module = naga::front::wgsl::parse_str(&source).map_err(|error| ShaderError::Parse {
+            shader: id.to_string(),
+            source: Box::new(error),
         })?;
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::empty(),
         )
         .validate(&module)
-        .map_err(|error| {
-            ShaderError::operation(format!("shader '{id}' failed validation: {error}"))
+        .map_err(|error| ShaderError::Validation {
+            shader: id.to_string(),
+            source: Box::new(error),
         })?;
         Ok(Self {
             source,
@@ -36,7 +38,7 @@ impl WgslModule {
         })
     }
 
-    pub(super) fn source(&self) -> &Arc<str> {
+    pub(crate) fn source(&self) -> &Arc<str> {
         &self.source
     }
 
@@ -80,9 +82,7 @@ impl WgslModule {
             .try_fold(1_u32, u32::checked_mul)
             .unwrap_or(u32::MAX);
         if size.contains(&0) || threads > 1_024 {
-            return Err(ShaderError::operation(format!(
-                "compute shader '{id}' declares invalid workgroup {size:?}"
-            )));
+            return Err(ShaderError::Workgroup { shader: id, size });
         }
         Ok(size)
     }
@@ -100,9 +100,11 @@ impl WgslModule {
             .iter()
             .any(|candidate| candidate.stage == stage && candidate.name == entry)
         {
-            return Err(ShaderError::operation(format!(
-                "shader '{id}' does not define {stage:?} entry point '{entry}'"
-            )));
+            return Err(ShaderError::MissingEntryPoint {
+                shader: id.to_owned(),
+                stage,
+                entry: entry.to_owned(),
+            });
         }
         naga::back::pipeline_constants::process_overrides(
             &self.module,
@@ -111,10 +113,10 @@ impl WgslModule {
             constants,
         )
         .map(|(module, _)| module)
-        .map_err(|error| {
-            ShaderError::operation(format!(
-                "shader '{id}' has invalid pipeline overrides for '{entry}': {error}"
-            ))
+        .map_err(|error| ShaderError::Overrides {
+            shader: id.to_owned(),
+            entry: entry.to_owned(),
+            diagnostic: error.to_string(),
         })
     }
 }

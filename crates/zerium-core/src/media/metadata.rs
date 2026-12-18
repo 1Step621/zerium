@@ -1,13 +1,17 @@
 //! Native stream metadata, reader-result validation, and cached probe results.
+use crate::media::MediaMetadataError;
 
-use super::{MediaAsset, MediaDependency, MediaTarget};
 use std::{
     collections::{BTreeMap, HashSet, btree_map::Entry},
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
-use thiserror::Error;
+
+use crate::{
+    media::{MediaAsset, MediaDependency, MediaTarget},
+    time::{FrameRate, Time},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MediaKind {
@@ -18,7 +22,7 @@ pub enum MediaKind {
         codec: Option<String>,
         /// Nominal cadence, if reported by the stream. Variable-rate streams
         /// may omit it; decoded timestamps define their frame intervals.
-        frame_rate: Option<VideoFrameRate>,
+        frame_rate: Option<FrameRate>,
         /// Estimated count when a nominal cadence is available.
         frame_count: Option<u64>,
     },
@@ -33,87 +37,13 @@ pub enum MediaKind {
     ImageSequence {
         width: u32,
         height: u32,
-        frame_rate: VideoFrameRate,
+        frame_rate: FrameRate,
         /// File names relative to the source directory at the observed revision.
         frames: Arc<[PathBuf]>,
     },
 }
 
-/// The nominal cadence reported by a video stream.
-///
-/// This belongs to the media asset rather than the timeline. Actual decoded
-/// timestamps determine which video frame covers a requested time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct VideoFrameRate {
-    numerator: u32,
-    denominator: u32,
-}
-
-impl VideoFrameRate {
-    pub const fn new(numerator: u32, denominator: u32) -> Option<Self> {
-        if numerator == 0 || denominator == 0 {
-            return None;
-        }
-        Some(Self {
-            numerator,
-            denominator,
-        })
-    }
-
-    /// Recover a simple rational from an authored f32, including 30000/1001.
-    /// Using a rounded decimal cadence would shift exact timeline boundaries.
-    pub(super) fn from_fps(fps: f32) -> Option<Self> {
-        if !fps.is_finite() || fps <= 0. {
-            return None;
-        }
-        let mut remainder = f64::from(fps);
-        let (mut n0, mut n1) = (0_u64, 1_u64);
-        let (mut d0, mut d1) = (1_u64, 0_u64);
-        loop {
-            let whole = remainder.floor() as u64;
-            let n = whole.checked_mul(n1)?.checked_add(n0)?;
-            let d = whole.checked_mul(d1)?.checked_add(d0)?;
-            let rate = Self::new(u32::try_from(n).ok()?, u32::try_from(d).ok()?);
-            if let Some(rate) = rate
-                && rate.frames_per_second() as f32 == fps
-            {
-                return Some(rate);
-            }
-            let fraction = remainder - whole as f64;
-            if fraction == 0. {
-                return None;
-            }
-            remainder = 1. / fraction;
-            (n0, n1) = (n1, n);
-            (d0, d1) = (d1, d);
-        }
-    }
-
-    pub fn frames_per_second(self) -> f64 {
-        f64::from(self.numerator) / f64::from(self.denominator)
-    }
-
-    pub fn frame_to_seconds(self, frame: u64) -> f64 {
-        frame as f64 * f64::from(self.denominator) / f64::from(self.numerator)
-    }
-
-    pub const fn numerator(self) -> u32 {
-        self.numerator
-    }
-
-    pub const fn denominator(self) -> u32 {
-        self.denominator
-    }
-}
-
 impl MediaKind {
-    pub const fn is_temporal(&self) -> bool {
-        matches!(
-            self,
-            Self::Video { .. } | Self::Audio { .. } | Self::ImageSequence { .. }
-        )
-    }
-
     pub const fn dimensions(&self) -> Option<[u32; 2]> {
         match self {
             Self::Video { width, height, .. }
@@ -124,32 +54,24 @@ impl MediaKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
-pub enum MediaMetadataError {
-    #[error("temporal media duration must be positive")]
-    EmptyDuration,
-    #[error("visual media dimensions must be non-zero")]
-    InvalidDimensions,
-    #[error("video frame count must be non-zero")]
-    EmptyVideo,
-    #[error("image sequences require unique file names without directory components")]
-    InvalidImageSequence,
-    #[error("audio channel count and sample rate must be non-zero")]
-    InvalidAudio,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaMetadata {
-    /// Native source duration. Still images have no time axis and report zero;
+    /// Source duration. Still images have no time axis and report zero;
     /// the document decides their initial placement length.
-    pub duration: Duration,
+    pub duration: Time,
     pub kind: MediaKind,
 }
 
 impl MediaMetadata {
-    pub fn validate(&self) -> Result<(), MediaMetadataError> {
-        if self.kind.is_temporal() && self.duration.is_zero() {
-            return Err(MediaMetadataError::EmptyDuration);
+    fn validate(&self) -> Result<(), MediaMetadataError> {
+        if self.duration < Time::ZERO {
+            return Err(MediaMetadataError::InvalidDuration);
+        }
+        if let MediaKind::Video { .. } | MediaKind::Audio { .. } | MediaKind::ImageSequence { .. } =
+            self.kind
+            && self.duration == Time::ZERO
+        {
+            return Err(MediaMetadataError::InvalidDuration);
         }
         if self
             .kind
@@ -164,9 +86,10 @@ impl MediaMetadata {
                 if frames.is_empty()
                     || !frames.iter().all(|path| {
                         let mut components = path.components();
-                        matches!(components.next(), Some(std::path::Component::Normal(_)))
-                            && components.next().is_none()
-                            && seen.insert(path)
+                        let Some(std::path::Component::Normal(_)) = components.next() else {
+                            return false;
+                        };
+                        components.next().is_none() && seen.insert(path)
                     })
                 {
                     return Err(MediaMetadataError::InvalidImageSequence);
@@ -190,13 +113,16 @@ impl MediaMetadata {
     }
 
     pub fn accepts(&self, target: MediaTarget) -> bool {
-        matches!(
-            (target, &self.kind),
-            (
-                MediaTarget::Visual,
-                MediaKind::Video { .. } | MediaKind::Image { .. } | MediaKind::ImageSequence { .. }
-            ) | (MediaTarget::Audio, MediaKind::Audio { .. })
-        ) && self.validate().is_ok()
+        if let (
+            MediaTarget::Visual,
+            MediaKind::Video { .. } | MediaKind::Image { .. } | MediaKind::ImageSequence { .. },
+        )
+        | (MediaTarget::Audio, MediaKind::Audio { .. }) = (target, &self.kind)
+        {
+            self.validate().is_ok()
+        } else {
+            false
+        }
     }
 }
 
@@ -224,7 +150,7 @@ pub struct ProbedFile {
 }
 
 impl ProbedFile {
-    pub fn is_valid(&self) -> bool {
+    fn is_valid(&self) -> bool {
         let mut keys = HashSet::new();
         !self.path.as_os_str().is_empty()
             && self.media.iter().all(|reading| {
@@ -266,7 +192,12 @@ impl MediaMetadataCache {
         self.0.get(path)
     }
 
-    pub fn asset(&self, path: &Path, reader: &str, target: MediaTarget) -> Option<MediaAsset> {
+    pub(super) fn asset(
+        &self,
+        path: &Path,
+        reader: &str,
+        target: MediaTarget,
+    ) -> Option<MediaAsset> {
         self.0.get(path)?.asset(reader, target)
     }
 
@@ -275,7 +206,19 @@ impl MediaMetadataCache {
             .reading(&source.reader_id, source.target)
     }
 
-    pub fn invalidate(&mut self, source: &MediaDependency) -> bool {
+    /// Apply one observation batch, removing only the affected reader results.
+    pub(crate) fn update(&mut self, files: &[ProbedFile], invalidated: &[MediaDependency]) -> bool {
+        let mut changed = false;
+        for source in invalidated {
+            changed |= self.invalidate(source);
+        }
+        for file in files {
+            changed |= self.record(file);
+        }
+        changed
+    }
+
+    fn invalidate(&mut self, source: &MediaDependency) -> bool {
         let Some(file) = self.0.get_mut(&source.path) else {
             return false;
         };
@@ -290,7 +233,7 @@ impl MediaMetadataCache {
         changed
     }
 
-    pub fn record(&mut self, file: &ProbedFile) -> bool {
+    fn record(&mut self, file: &ProbedFile) -> bool {
         if !file.is_valid() {
             return false;
         }

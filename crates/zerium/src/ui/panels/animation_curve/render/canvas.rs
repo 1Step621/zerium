@@ -1,10 +1,10 @@
+use super::CurveGrid;
 use crate::ui::panels::animation_curve::*;
 
-pub(in crate::ui::panels::animation_curve) fn graph_canvas(
+pub(super) fn graph_canvas(
     curve: GraphSegment,
     playhead_progress: f32,
     grid: CurveGrid,
-    colors: CurvePaintColors,
     editor: Entity<AnimationCurveEditor>,
 ) -> impl IntoElement {
     canvas(
@@ -15,14 +15,9 @@ pub(in crate::ui::panels::animation_curve) fn graph_canvas(
                     cx.notify();
                 }
             });
-            CurvePaintState {
-                curve: curve.clone(),
-                playhead_progress,
-                grid: grid.clone(),
-                colors,
-            }
         },
-        move |bounds, state, window, _| {
+        move |bounds, (), window, cx| {
+            let colors = cx.theme().colors;
             let geometry = GraphGeometry::new(bounds);
             let width = geometry.plot.size.width;
             let to_point = |position| geometry.position(position);
@@ -42,49 +37,49 @@ pub(in crate::ui::panels::animation_curve) fn graph_canvas(
                 }),
                 |window| {
                     let mut minor_grid_path = PathBuilder::stroke(pixel);
-                    for x in &state.grid.frame_ticks {
+                    for x in &grid.frame_ticks {
                         minor_grid_path.move_to(to_grid_point([*x, 0.]));
                         minor_grid_path.line_to(to_grid_point([*x, 1.]));
                     }
                     if let Ok(path) = minor_grid_path.build() {
-                        window.paint_path(path, state.colors.grid_minor);
+                        window.paint_path(path, colors.border.opacity(0.20));
                     }
 
                     let mut major_grid_path = PathBuilder::stroke(pixel);
-                    for x in &state.grid.beat_ticks {
+                    for x in &grid.beat_ticks {
                         major_grid_path.move_to(to_grid_point([*x, 0.]));
                         major_grid_path.line_to(to_grid_point([*x, 1.]));
                     }
-                    for (_, normalized) in &state.grid.values {
+                    for (_, normalized) in &grid.values {
                         major_grid_path.move_to(to_grid_point([0., *normalized]));
                         major_grid_path.line_to(to_grid_point([1., *normalized]));
                     }
                     if let Ok(path) = major_grid_path.build() {
-                        window.paint_path(path, state.colors.grid_major);
+                        window.paint_path(path, colors.border.opacity(0.45));
                     }
 
                     let mut playhead_path = PathBuilder::stroke(px(1.));
-                    playhead_path.move_to(to_point([state.playhead_progress, 0.]));
-                    playhead_path.line_to(to_point([state.playhead_progress, 1.]));
+                    playhead_path.move_to(to_point([playhead_progress, 0.]));
+                    playhead_path.line_to(to_point([playhead_progress, 1.]));
                     if let Ok(path) = playhead_path.build() {
-                        window.paint_path(path, state.colors.playhead);
+                        window.paint_path(path, colors.primary.opacity(0.75));
                     }
 
                     let plot_width = f32::from(width).max(1.);
-                    let [start, end] = state.curve.endpoints;
+                    let [start, end] = curve.endpoints;
                     let mut handle_path = PathBuilder::stroke(px(1.));
                     for (stop, side) in [(start, BezierHandle::Out), (end, BezierHandle::In)] {
-                        if let Some(handle) = state.curve.handle_position(side) {
+                        if let Some(handle) = curve.handle_position(side) {
                             handle_path.move_to(to_point(stop));
                             handle_path.line_to(to_point(handle));
                         }
                     }
                     if let Ok(path) = handle_path.build() {
-                        window.paint_path(path, state.colors.handle);
+                        window.paint_path(path, colors.primary.opacity(0.65));
                     }
 
                     let mut curve_path = PathBuilder::stroke(px(2.));
-                    let mut points = state.curve.polyline(plot_width);
+                    let mut points = curve.polyline(plot_width).into_iter();
                     if let Some(start) = points.next() {
                         curve_path.move_to(to_point(start));
                     }
@@ -92,7 +87,7 @@ pub(in crate::ui::panels::animation_curve) fn graph_canvas(
                         curve_path.line_to(to_point(point));
                     }
                     if let Ok(path) = curve_path.build() {
-                        window.paint_path(path, state.colors.curve);
+                        window.paint_path(path, colors.primary);
                     }
                 },
             );

@@ -9491,11 +9491,13 @@ name = "zerium-core"
 version = "0.6.0"
 dependencies = [
  "naga",
+ "num-rational",
  "rhai",
  "rust-i18n",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
+ "uuid",
 ]
 
 [[package]]

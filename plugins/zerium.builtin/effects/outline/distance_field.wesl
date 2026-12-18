@@ -72,41 +72,25 @@ fn compute_main(@builtin(global_invocation_id) global_id: vec3<u32>) {
     // Two bounded separable EDT passes. The requested effect radius bounds each
     // 1D envelope search without changing any distance inside the visible band.
 
-    if phase == 1u {
-        let first = max(position.y - radius, 0);
-        let last = min(position.y + radius, size.y - 1);
+    let vertical = phase == 1u;
+    let axis = select(position.x, position.y, vertical);
+    let extent = select(size.x, size.y, vertical);
+    let first = max(axis - radius, 0);
+    let last = min(axis + radius, extent - 1);
 
-        for(var candidate_y = first; candidate_y <= last; candidate_y += 1) {
-            let candidate = decode_site(load_input(pixel_position(vec2(position.x, candidate_y))));
+    for(var index = first; index <= last; index += 1) {
+        let pixel = select(vec2(index, position.y), vec2(position.x, index), vertical);
+        let candidate = decode_site(load_input(pixel_position(pixel)));
 
-            if candidate.x < 0 {
-                continue;
-            }
-
-            let distance = distance_squared(position, candidate);
-
-            if distance < best_distance {
-                best_distance = distance;
-                best_site = candidate;
-            }
+        if candidate.x < 0 {
+            continue;
         }
-    } else {
-        let first = max(position.x - radius, 0);
-        let last = min(position.x + radius, size.x - 1);
 
-        for(var candidate_x = first; candidate_x <= last; candidate_x += 1) {
-            let candidate = decode_site(load_input(pixel_position(vec2(candidate_x, position.y))));
+        let distance = distance_squared(position, candidate);
 
-            if candidate.x < 0 {
-                continue;
-            }
-
-            let distance = distance_squared(position, candidate);
-
-            if distance < best_distance {
-                best_distance = distance;
-                best_site = candidate;
-            }
+        if distance < best_distance {
+            best_distance = distance;
+            best_site = candidate;
         }
     }
 

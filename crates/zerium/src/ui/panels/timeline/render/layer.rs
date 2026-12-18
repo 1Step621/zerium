@@ -1,15 +1,3 @@
-use crate::app::actions::{OpenPlacement, PlacementKind};
-use crate::ui::panels::timeline::LAYER_HEIGHT;
-use crate::ui::{
-    components::input::file::import::FileImportTarget,
-    panels::{
-        explorer::ExplorerFileDrag,
-        timeline::{LAYER_HEADER_WIDTH, Timeline, grid_canvas, timeline_item},
-    },
-    workspace::operation_hints::{Hint, OperationHintExt as _},
-};
-use rust_i18n::t;
-
 use ::ui::{
     Disableable as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -19,16 +7,32 @@ use gpui::{
     Context, Div, DragMoveEvent, ExternalPaths, MouseButton, SharedString, Stateful, div,
     prelude::*, px,
 };
+use rust_i18n::t;
+use zerium_core::project::LayerId;
 
-use zerium_core::timeline::LayerId;
-
-use super::{LayerRenderState, TimelineItemRenderData, navigation_hints};
+use crate::{
+    app::{
+        actions::{OpenPlacement, PlacementKind},
+        project::import::FileImportTarget,
+    },
+    ui::{
+        components::operation_hints::{Hint, OperationHintExt as _},
+        panels::{
+            explorer::ExplorerFileDrag,
+            timeline::{
+                LAYER_HEADER_WIDTH, LAYER_HEIGHT, Timeline, grid_canvas,
+                render::{LayerRenderState, navigation_hints},
+                timeline_item,
+            },
+        },
+    },
+};
 
 fn layer_header(
     layer_number: usize,
     state: &LayerRenderState,
     has_animation: bool,
-    cx: &mut Context<Timeline>,
+    cx: &Context<Timeline>,
 ) -> impl IntoElement {
     let layer = LayerId::new(layer_number.saturating_sub(1) as u64);
     let hidden = state.hidden_layers.contains(&layer);
@@ -125,20 +129,20 @@ fn layer_header(
                 .bg(state.colors.muted_foreground),
         )
         .operation_hints([Hint::gesture(
-            "hints.scroll",
-            "hints.zoom_time",
+            rust_i18n::t!("hints.scroll").to_string(),
+            rust_i18n::t!("hints.zoom_time").to_string(),
             gpui::Modifiers::control(),
         )])
 }
 
-pub(in crate::ui::panels::timeline) fn timeline_track(
+pub(crate) fn timeline_track(
     id: impl Into<gpui::ElementId>,
     layer_index: usize,
     state: &LayerRenderState,
-    cx: &mut Context<Timeline>,
+    cx: &Context<Timeline>,
 ) -> Stateful<Div> {
     let file_drop_highlight = state.colors.primary.opacity(0.08);
-    let drop_plugins = state.editor.read(cx).plugin_registry_arc();
+    let drop_plugins = state.editor.read(cx).plugin_registry().clone();
     div()
         .id(id)
         .relative()
@@ -182,7 +186,7 @@ pub(in crate::ui::panels::timeline) fn timeline_track(
         })
         .on_drag_move(cx.listener(
             move |this, event: &DragMoveEvent<ExternalPaths>, window, cx| {
-                let plugins = this.editor.read(cx).plugin_registry_arc();
+                let plugins = this.editor.read(cx).plugin_registry().clone();
                 if event
                     .drag(cx)
                     .paths()
@@ -202,11 +206,10 @@ pub(in crate::ui::panels::timeline) fn timeline_track(
         }))
 }
 
-pub(in crate::ui::panels::timeline) fn layer_row(
+pub(crate) fn layer_row(
     layer_index: usize,
-    state: LayerRenderState,
-    items: Vec<TimelineItemRenderData>,
-    cx: &mut Context<Timeline>,
+    state: &LayerRenderState,
+    cx: &Context<Timeline>,
 ) -> Stateful<Div> {
     let layer_number = layer_index + 1;
     let clip_top = (LAYER_HEIGHT * 0.1).max(3.);
@@ -215,12 +218,13 @@ pub(in crate::ui::panels::timeline) fn layer_row(
     let file_drop_x = state
         .file_drop_target
         .filter(|target| target.layer == LayerId::new(layer_index as u64))
-        .map(|target| {
-            state
-                .viewport
-                .x_at_seconds(state.frame_rate.frame_to_seconds(target.start))
-        });
-    let timeline_id = cx.entity_id();
+        .map(|target| state.viewport.x_at_frame(target.start));
+    let layer = LayerId::new(layer_index as u64);
+    let editor = state.editor.read(cx);
+    let items = editor.items_on_layer(layer);
+    let has_animation = items
+        .iter()
+        .any(|item| state.selected_item_ids.contains(&item.id()) && item.has_animation());
 
     div()
         .id(("timeline-layer", layer_index))
@@ -230,17 +234,9 @@ pub(in crate::ui::panels::timeline) fn layer_row(
         .flex_none()
         .flex()
         .bg(state.layer_background(layer_index))
-        .child(layer_header(
-            layer_number,
-            &state,
-            items.iter().any(|item| {
-                state.selected_item_ids.contains(&item.item.id)
-                    && item.item.animation_tracks().next().is_some()
-            }),
-            cx,
-        ))
+        .child(layer_header(layer_number, state, has_animation, cx))
         .child(
-            timeline_track(("timeline-track", layer_index), layer_index, &state, cx)
+            timeline_track(("timeline-track", layer_index), layer_index, state, cx)
                 .child(
                     div()
                         .absolute()
@@ -251,15 +247,7 @@ pub(in crate::ui::panels::timeline) fn layer_row(
                             state.colors.border.opacity(0.20),
                         ))
                         .children(items.into_iter().filter_map(|item| {
-                            timeline_item(
-                                item,
-                                &state,
-                                timeline_id,
-                                clip_top,
-                                clip_height,
-                                visible_range,
-                                cx,
-                            )
+                            timeline_item(item, state, clip_top, clip_height, visible_range, cx)
                         }))
                         .when_some(file_drop_x, |this, drop_x| {
                             this.child(

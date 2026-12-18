@@ -1,8 +1,10 @@
 //! Read a single composited scene pixel without UI overlays or display backgrounds.
 use std::{sync::mpsc, time::Duration};
 
-use super::RenderSession;
-use crate::engine::processing::visual::RenderError;
+use crate::engine::{
+    color::linear_to_srgb,
+    processing::visual::{RenderError, gpu::session::RenderSession},
+};
 
 pub(crate) struct ColorReadback {
     device: wgpu::Device,
@@ -13,25 +15,40 @@ pub(crate) struct ColorReadback {
 
 impl RenderSession {
     /// Copy the displayed pixel before another preview frame can replace it.
-    pub(crate) fn read_color(&self, position: [f32; 2]) -> Result<ColorReadback, RenderError> {
+    /// A busy surface or a lost device yields None so UI callers can retry.
+    pub(crate) fn try_read_color(
+        &self,
+        position: [f32; 2],
+    ) -> Result<Option<ColorReadback>, RenderError> {
+        let _submission_guard = match self.gpu().surface.as_ref() {
+            Some(surface) => {
+                let Some(guard) = surface.try_submit_guard() else {
+                    return Ok(None);
+                };
+                Some(guard)
+            }
+            None => None,
+        };
         if self.gpu().is_lost() {
-            return Err(RenderError::backend("GPU device was lost"));
+            return Ok(None);
         }
         if position
             .iter()
             .any(|value| !value.is_finite() || !(0. ..1.).contains(value))
         {
-            return Err(RenderError::backend("Color sample is outside the preview"));
+            return Err(RenderError::Backend(
+                "Color sample is outside the preview".into(),
+            ));
         }
         let state = self
             .state
             .lock()
-            .map_err(|_| RenderError::backend("render state lock poisoned"))?;
+            .map_err(|_| RenderError::Backend("render state lock poisoned".into()))?;
         let frame = state
             .frame
             .as_ref()
-            .ok_or_else(|| RenderError::backend("No preview frame is available"))?;
-        let texture = &frame.scene.texture;
+            .ok_or_else(|| RenderError::Backend("No preview frame is available".into()))?;
+        let texture = frame.scene.texture();
         let buffer = self
             .shared
             .gpu
@@ -76,12 +93,12 @@ impl RenderSession {
         let submission = self.shared.gpu.queue.submit([encoder.finish()]);
         // Submission order protects the copied pixel from subsequent frame renders.
         drop(state);
-        Ok(ColorReadback {
+        Ok(Some(ColorReadback {
             device: self.shared.gpu.device.clone(),
             buffer,
             submission,
             mapped: receiver,
-        })
+        }))
     }
 }
 
@@ -93,16 +110,16 @@ impl ColorReadback {
                 submission_index: Some(self.submission),
                 timeout: Some(Duration::from_secs(5)),
             })
-            .map_err(|error| RenderError::backend(error.to_string()))?;
+            .map_err(|error| RenderError::Backend(error.to_string()))?;
         self.mapped
             .recv()
-            .map_err(|error| RenderError::backend(error.to_string()))?
-            .map_err(|error| RenderError::backend(error.to_string()))?;
+            .map_err(|error| RenderError::Backend(error.to_string()))?
+            .map_err(|error| RenderError::Backend(error.to_string()))?;
         let mapped = self
             .buffer
             .slice(..)
             .get_mapped_range()
-            .map_err(|error| RenderError::backend(error.to_string()))?;
+            .map_err(|error| RenderError::Backend(error.to_string()))?;
         let color: [f32; 4] = std::array::from_fn(|channel| {
             let offset = channel * 2;
             half::f16::from_le_bytes([mapped[offset], mapped[offset + 1]]).to_f32()
@@ -110,8 +127,8 @@ impl ColorReadback {
         drop(mapped);
         self.buffer.unmap();
         if !color.iter().all(|value| value.is_finite()) {
-            return Err(RenderError::backend(
-                "Preview pixel contains a non-finite color",
+            return Err(RenderError::Backend(
+                "Preview pixel contains a non-finite color".into(),
             ));
         }
         let [r, g, b, alpha] = color;
@@ -119,19 +136,10 @@ impl ColorReadback {
             return Ok([0.; 4]);
         }
         Ok([
-            display_channel(r / alpha),
-            display_channel(g / alpha),
-            display_channel(b / alpha),
+            linear_to_srgb((r / alpha).clamp(0., 1.)),
+            linear_to_srgb((g / alpha).clamp(0., 1.)),
+            linear_to_srgb((b / alpha).clamp(0., 1.)),
             alpha.clamp(0., 1.),
         ])
-    }
-}
-
-fn display_channel(linear: f32) -> f32 {
-    let linear = linear.clamp(0., 1.);
-    if linear <= 0.0031308 {
-        linear * 12.92
-    } else {
-        1.055 * linear.powf(1. / 2.4) - 0.055
     }
 }

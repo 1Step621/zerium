@@ -113,3 +113,18 @@ in the addition picker. Item categories are `shape`, `text`, `media`, `scene`
 
 The [bundled plugin](../../plugins/zerium.builtin/) provides complete examples.
 For runtime ownership, see [Plugin loading and validation](../architecture/runtime.md#plugin-loading-and-validation).
+
+## Breaking changes
+
+`api_version` stays fixed at `1`. The loader expects the current schema.
+Write array defaults as [ordered elements](properties.md#arrays) and update bounds
+scripts to use [coordinate-based property reads](rendering.md#render-surfaces-and-bounds).
+Replace `()` in either coordinate with `0`.
+
+Playback declarations now omit `source_duration`. Each timeline item stores
+its clip length, which is preserved when speed changes. Remove the old playback
+reference and any unused source-length property.
+
+Project-file migrations preserve old playback timing for the bundled video,
+audio, and image-sequence items. Old projects using custom playback declarations
+require a separate migration by the plugin author.

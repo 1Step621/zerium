@@ -1,8 +1,3 @@
-use super::{
-    NumberValueDrag, number_input_drag,
-    value::{NumericDrag, NumericInput},
-};
-use crate::ui::components::input::set_input_text;
 use ::ui::{
     Sizable as _,
     input::{InputState, NumberInput, NumberInputEvent},
@@ -12,13 +7,25 @@ use gpui::{
     div, prelude::*,
 };
 
-/// Edits a local input value without applying it to a project or property.
-/// Dialogs can keep their usual Apply/Cancel behavior while sharing numeric gestures.
+use crate::ui::components::MouseReleaseExt as _;
+use crate::ui::components::{
+    input::{
+        number::{
+            NumberValueDrag, number_input_drag,
+            value::{NumericDrag, NumericInput},
+        },
+        set_input_text,
+    },
+    operation_hints::Hint,
+};
+
+/// A local numeric input for forms that apply changes on confirmation.
 pub(crate) struct SettingsNumberInput {
     input: Entity<InputState>,
     number: NumericInput,
     step: f64,
     suffix: String,
+    drag_hint: Option<(SharedString, SharedString)>,
     drag: Option<NumericDrag>,
     _subscription: Subscription,
 }
@@ -29,6 +36,7 @@ impl SettingsNumberInput {
         number: NumericInput,
         step: f64,
         suffix: &str,
+        drag_hint: Option<(SharedString, SharedString)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -37,7 +45,7 @@ impl SettingsNumberInput {
             &input,
             window,
             |this: &mut Self, input, event: &NumberInputEvent, window, cx| {
-                let Some(value) = this.number.parse_number(&input.read(cx).value()) else {
+                let Some(value) = this.number.parse(&input.read(cx).value()) else {
                     return;
                 };
                 let delta = this.number.step_delta(this.number.step(this.step), event);
@@ -49,6 +57,7 @@ impl SettingsNumberInput {
             number,
             step,
             suffix: suffix.to_owned(),
+            drag_hint,
             drag: None,
             _subscription: subscription,
         }
@@ -62,8 +71,8 @@ impl SettingsNumberInput {
         let (min, max) = self.number.bounds();
         let Some(text) = self
             .number
-            .value_from_number(value.clamp(min, max))
-            .and_then(|value| value.numeric_text())
+            .normalize(value.clamp(min, max))
+            .map(|value| self.number.format(value))
         else {
             return;
         };
@@ -76,8 +85,7 @@ impl SettingsNumberInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = event.drag(cx);
-        if target.owner_id != cx.entity_id() {
+        if event.drag(cx).input_for(cx).is_none() {
             return;
         }
         if event.event.pressed_button != Some(MouseButton::Left) {
@@ -87,10 +95,7 @@ impl SettingsNumberInput {
         let Some(drag) = &self.drag else {
             return;
         };
-        let value = drag.value_at(
-            f32::from(event.event.position.x),
-            event.event.modifiers.shift,
-        );
+        let value = drag.value_at(&event.event);
         cx.set_active_drag_cursor_style(gpui::CursorStyle::ResizeLeftRight, window);
         self.set_number(value, window, cx);
     }
@@ -104,14 +109,7 @@ impl Render for SettingsNumberInput {
             .min_w_0()
             .flex()
             .on_drag_move(cx.listener(Self::move_number))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.drag = None),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.drag = None),
-            )
+            .on_left_release(cx, |this, _| this.drag = None)
             .child(number_input_drag(
                 &cx.entity(),
                 &self.input,
@@ -122,18 +120,16 @@ impl Render for SettingsNumberInput {
                         input.suffix(div().child(self.suffix.clone()))
                     }),
                 false,
-                |this, event, cx| {
+                |this, start_x, cx| {
                     let step = this.number.step(this.step);
-                    this.drag =
-                        this.number
-                            .parse_number(&this.input.read(cx).value())
-                            .map(|value| NumericDrag {
-                                start_x: f32::from(event.position.x),
-                                start_value: value,
-                                step,
-                                sensitivity: step,
-                            });
+                    this.drag = this
+                        .number
+                        .parse(&this.input.read(cx).value())
+                        .map(|value| NumericDrag::new(start_x, value, step, step));
                 },
+                self.drag_hint.as_ref().map(|(input, label)| {
+                    Hint::gesture(input.clone(), label.clone(), gpui::Modifiers::shift())
+                }),
             ))
     }
 }

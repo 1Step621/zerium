@@ -112,7 +112,6 @@ fn vertex_main(
     let size = vec2(properties.size.v0, properties.size.v1);
     let quad = outlined_quad(
         vertex_index,
-        instance_index,
         vec2(properties.position.v0, properties.position.v1),
         size,
         vec2(properties.origin.v0, properties.origin.v1),

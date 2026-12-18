@@ -6,25 +6,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     localized_text::LocalizedText,
-    property::{PropertyError, ScalarPropertyType},
+    property::{ScalarPropertyType, SchemaError},
 };
 
 fn is_one(value: &f32) -> bool {
     *value == 1.
 }
 
-fn is_true(value: &bool) -> bool {
-    *value
-}
-
 fn is_false(value: &bool) -> bool {
     !*value
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum PropertyEditor {
+pub enum TextEditor {
+    #[default]
+    #[serde(skip)]
+    SingleLine,
+    MultiLine,
     FontFamily,
+}
+
+impl TextEditor {
+    fn is_default(&self) -> bool {
+        *self == Self::SingleLine
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -38,12 +44,8 @@ pub struct PropertyUi {
     step: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     drag_step: Option<f32>,
-    #[serde(skip_serializing_if = "is_true")]
-    visible: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    multiline: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    editor: Option<PropertyEditor>,
+    #[serde(skip_serializing_if = "TextEditor::is_default")]
+    editor: TextEditor,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     extensions: Vec<String>,
     #[serde(skip_serializing_if = "is_false")]
@@ -57,9 +59,7 @@ impl Default for PropertyUi {
             unit: String::new(),
             step: 1.,
             drag_step: None,
-            visible: true,
-            multiline: false,
-            editor: None,
+            editor: TextEditor::default(),
             extensions: Vec::new(),
             directory: false,
         }
@@ -109,58 +109,29 @@ impl PropertyUi {
         self.drag_step
     }
 
-    pub fn is_visible(&self) -> bool {
-        self.visible
+    pub const fn editor(&self) -> TextEditor {
+        self.editor
     }
 
-    pub const fn is_multiline(&self) -> bool {
-        self.multiline
-    }
-
-    pub const fn uses_font_family_editor(&self) -> bool {
-        matches!(self.editor, Some(PropertyEditor::FontFamily))
-    }
-
-    pub(in crate::property) fn validate(
-        &self,
-        owner_kind: &str,
-        owner_id: &str,
-        property_id: &str,
-        ty: &ScalarPropertyType,
-        is_array: bool,
-    ) -> Result<(), PropertyError> {
-        let invalid = |message: &str| {
-            PropertyError::invalid_definition(format!(
-                "{owner_kind} '{owner_id}' property '{property_id}' {message}"
-            ))
-        };
-
+    pub(crate) fn validate(&self, ty: &ScalarPropertyType) -> Result<(), SchemaError> {
         if self
             .drag_step
             .is_some_and(|step| !step.is_finite() || step <= 0.)
         {
-            return Err(invalid("UI drag_step must be positive"));
+            return Err(SchemaError::InvalidDragStep);
         }
         if !self.step.is_finite() || self.step <= 0. {
-            return Err(invalid("UI step must be positive"));
+            return Err(SchemaError::InvalidStep);
         }
         if self.label.as_ref().is_some_and(LocalizedText::is_empty) {
-            return Err(invalid("UI scalar label must not be empty"));
+            return Err(SchemaError::EmptyUiLabel);
         }
-        if self.multiline && (is_array || *ty != ScalarPropertyType::String) {
-            return Err(invalid("ui.multiline requires a string type"));
+        if !self.editor.is_default() && *ty != ScalarPropertyType::String {
+            return Err(SchemaError::EditorType);
         }
-        if self.uses_font_family_editor() && (!is_array || *ty != ScalarPropertyType::String) {
-            return Err(invalid(
-                "ui.editor requires an array of strings for the font_family editor",
-            ));
-        }
-
         let mut seen = HashSet::new();
         if self.directory && (*ty != ScalarPropertyType::File || !self.extensions.is_empty()) {
-            return Err(invalid(
-                "ui.directory requires a file type without extensions",
-            ));
+            return Err(SchemaError::DirectoryType);
         }
         if !self.extensions.is_empty()
             && (*ty != ScalarPropertyType::File
@@ -172,9 +143,7 @@ impl PropertyUi {
                         && seen.insert(extension)
                 }))
         {
-            return Err(invalid(
-                "ui.extensions requires a file type and unique lowercase extensions",
-            ));
+            return Err(SchemaError::InvalidExtensions);
         }
 
         Ok(())

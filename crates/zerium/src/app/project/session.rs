@@ -1,7 +1,9 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
+
+use gpui::{AppContext, Entity};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ProjectSessionId(u64);
@@ -16,16 +18,14 @@ pub(crate) enum ProjectActivity {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ProjectOperation {
-    session: ProjectSessionId,
-    serial: u64,
-}
+pub(crate) struct ProjectOperation(u64);
 
 pub(crate) struct ProjectSession {
     id: ProjectSessionId,
     path: Option<PathBuf>,
+    saved_revision: u64,
     next_operation: u64,
-    operations: HashMap<u64, ProjectActivity>,
+    operations: HashMap<ProjectOperation, ProjectActivity>,
 }
 
 impl Default for ProjectSession {
@@ -33,6 +33,7 @@ impl Default for ProjectSession {
         Self {
             id: ProjectSessionId(1),
             path: None,
+            saved_revision: 0,
             next_operation: 1,
             operations: HashMap::new(),
         }
@@ -52,47 +53,72 @@ impl ProjectSession {
         self.path.as_deref()
     }
 
-    pub(crate) fn set_path(&mut self, path: Option<PathBuf>) {
+    pub(super) fn is_dirty(&self, revision: u64) -> bool {
+        revision != self.saved_revision
+    }
+
+    pub(super) fn mark_saved(&mut self, path: Option<PathBuf>, revision: u64) {
+        self.saved_revision = revision;
         self.path = path.map(|path| std::path::absolute(&path).unwrap_or(path));
     }
 
-    pub(crate) fn advance(&mut self, path: Option<PathBuf>) -> ProjectSessionId {
-        self.set_path(path);
-        self.id = ProjectSessionId(self.id.0.saturating_add(1));
+    pub(super) fn advance(&mut self, path: Option<PathBuf>, revision: u64) {
+        self.mark_saved(path, revision);
+        self.id = ProjectSessionId(
+            self.id
+                .0
+                .checked_add(1)
+                .expect("project session IDs exhausted"),
+        );
         self.operations.clear();
-        self.id
-    }
-
-    pub(crate) fn begin(&mut self, activity: ProjectActivity) -> ProjectOperation {
-        let serial = self.next_operation;
-        self.next_operation = self.next_operation.saturating_add(1);
-        self.operations.insert(serial, activity);
-        ProjectOperation {
-            session: self.id,
-            serial,
-        }
     }
 
     pub(crate) fn operation_is_current(&self, operation: ProjectOperation) -> bool {
-        self.is_current(operation.session) && self.operations.contains_key(&operation.serial)
+        self.operations.contains_key(&operation)
     }
 
-    pub(crate) fn finish(&mut self, operation: ProjectOperation) -> bool {
-        if !self.operation_is_current(operation) {
-            return false;
-        }
-        self.operations.remove(&operation.serial);
-        true
+    pub(super) fn busy_activities(&self) -> BTreeSet<ProjectActivity> {
+        self.operations.values().copied().collect()
+    }
+}
+
+/// Registration and observer notifications are one operation, including for
+/// completions arriving after the project has been replaced.
+pub(crate) trait ProjectSessionEntityExt {
+    fn begin_operation(
+        &self,
+        cx: &mut impl AppContext,
+        activity: ProjectActivity,
+    ) -> ProjectOperation;
+    fn finish_operation(&self, cx: &mut impl AppContext, operation: ProjectOperation) -> bool;
+}
+
+impl ProjectSessionEntityExt for Entity<ProjectSession> {
+    fn begin_operation(
+        &self,
+        cx: &mut impl AppContext,
+        activity: ProjectActivity,
+    ) -> ProjectOperation {
+        self.update(cx, |session, cx| {
+            // IDs must never repeat across project replacements.
+            let operation = ProjectOperation(session.next_operation);
+            session.next_operation = session
+                .next_operation
+                .checked_add(1)
+                .expect("project operation IDs exhausted");
+            session.operations.insert(operation, activity);
+            cx.notify();
+            operation
+        })
     }
 
-    pub(crate) fn busy_activities(&self) -> Vec<ProjectActivity> {
-        let mut activities = Vec::new();
-        for activity in self.operations.values() {
-            if !activities.contains(activity) {
-                activities.push(*activity);
+    fn finish_operation(&self, cx: &mut impl AppContext, operation: ProjectOperation) -> bool {
+        self.update(cx, |session, cx| {
+            if session.operations.remove(&operation).is_none() {
+                return false;
             }
-        }
-        activities.sort();
-        activities
+            cx.notify();
+            true
+        })
     }
 }

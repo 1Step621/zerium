@@ -1,20 +1,21 @@
-use crate::ui::components::animation::animation_stop_marker;
-use crate::ui::panels::timeline::LAYER_HEIGHT;
-use crate::ui::panels::timeline::Timeline;
-use crate::ui::panels::timeline::{
-    LAYER_HEADER_WIDTH,
-    interaction::keyframe::MoveAnimationStop,
-    render::{LayerRenderState, navigation_hints, timeline_track},
-};
-use crate::ui::workspace::operation_hints::OperationHintExt as _;
+use std::ops::RangeInclusive;
+
 use gpui::{
     Bounds, ClickEvent, DispatchPhase, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent,
     SharedString, canvas, div, fill, point, prelude::*, px, size,
 };
-use std::ops::RangeInclusive;
-use zerium_core::timeline::{PropertyAddress, TimelineTime};
+use zerium_core::{project::ScalarAddress, time::Time};
 
-pub(in crate::ui::panels::timeline) fn animation_row(
+use crate::ui::{
+    components::{animation::animation_stop_marker, operation_hints::OperationHintExt as _},
+    panels::timeline::{
+        LAYER_HEADER_WIDTH, LAYER_HEIGHT, Timeline,
+        interaction::DragSource,
+        render::{LayerRenderState, navigation_hints, timeline_track},
+    },
+};
+
+pub(crate) fn animation_row(
     row: &crate::ui::panels::timeline::rows::AnimationRow,
     last_in_layer: bool,
     state: &LayerRenderState,
@@ -29,27 +30,23 @@ pub(in crate::ui::panels::timeline) fn animation_row(
     let layer_index = layer.get() as usize;
     let address = address.clone();
     let editor = state.editor.read(cx);
-    let Some(item) = editor.item(address.item_id) else {
+    let Some(item) = editor.item(address.item_id()) else {
         return div().into_any_element();
     };
     let Some(track) = editor.animation_track(&address) else {
         return div().into_any_element();
     };
-    let clock = item.animation_clock(track);
+    let clock = item.animation_clock(track, editor.frame_rate());
     let pattern_time_range = clock.pattern_time_range();
-    let (start, end) = state.viewport.visible_time_range(state.viewport_width);
-    let (visible_start, visible_end) = (
-        TimelineTime::from_frames(start * state.frame_rate.frames_per_second()),
-        TimelineTime::from_frames(end * state.frame_rate.frames_per_second()),
-    );
-    let pixels_per_frame =
-        state.viewport.pixels_per_second() / state.frame_rate.frames_per_second();
-    let stride = (8. / (clock.span_frames() * pixels_per_frame))
+    let (visible_start, visible_end) = state.viewport.visible_time_range(state.viewport_width);
+    let visible_start = visible_start.nearest_frame(editor.frame_rate());
+    let visible_end = visible_end.nearest_frame(editor.frame_rate());
+    let pixels_per_second = state.viewport.pixels_per_second();
+    let stride = (8. / (clock.span().get() * pixels_per_second))
         .ceil()
         .max(1.) as usize;
     let mut ghosts = Vec::new();
     let mut keys = Vec::new();
-    let timeline = cx.entity();
     let focused_segment = state
         .focused_animation
         .as_ref()
@@ -57,11 +54,8 @@ pub(in crate::ui::panels::timeline) fn animation_row(
         .map(|(_, segment)| *segment);
     let mut segments = Vec::new();
     for (index, stops) in track.stops().windows(2).enumerate() {
-        let [left, right] = [&stops[0], &stops[1]].map(|stop| {
-            state
-                .viewport
-                .x_at_seconds(clock.key_time_at(stop.frame()).seconds(state.frame_rate))
-        });
+        let [left, right] = [&stops[0], &stops[1]]
+            .map(|stop| state.viewport.x_at_time(clock.key_time_at(stop.frame())));
         let (left, right) = (left.max(0.), right.min(state.viewport_width));
         if right <= left {
             continue;
@@ -95,11 +89,11 @@ pub(in crate::ui::panels::timeline) fn animation_row(
         );
     }
     for (index, stop) in track.stops().iter().enumerate() {
-        for time in clock
+        for frame in clock
             .occurrences(stop.frame(), visible_start, visible_end)
             .step_by(stride)
         {
-            let x = state.viewport.x_at_seconds(time.seconds(state.frame_rate));
+            let x = state.viewport.x_at_frame(frame);
             ghosts.push(
                 div()
                     .absolute()
@@ -110,83 +104,17 @@ pub(in crate::ui::panels::timeline) fn animation_row(
             );
         }
         let time = clock.key_time_at(stop.frame());
-        let x = state.viewport.x_at_seconds(time.seconds(state.frame_rate));
+        let x = state.viewport.x_at_time(time);
         if x < -8. || x > state.viewport_width + 8. {
             continue;
         }
         let fixed = index == 0 || index + 1 == track.stops().len();
-        let selected = state.selected_stops.contains(&(address.clone(), index));
-        let key_address = address.clone();
-        let click_address = address.clone();
-        let menu_address = address.clone();
-        let drag_timeline = timeline.clone();
-        let drag = MoveAnimationStop {
-            timeline_id: cx.entity_id(),
-            address: address.clone(),
-            stop: index,
-        };
-        let key = div()
-            .id(("dope-stop", index))
-            .absolute()
-            .left(px(x - 7.))
-            .top(px(LAYER_HEIGHT * 0.5 - 7.))
-            .size(px(14.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .when(!fixed, |key| key.cursor(gpui::CursorStyle::ResizeLeftRight))
-            .child(animation_stop_marker(fixed, selected, state.colors))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    if !fixed {
-                        this.begin_stop_interaction(key_address.clone(), index, event, cx);
-                    } else {
-                        this.edit_stops(cx).keys.clear();
-                        this.transport.update(cx, |transport, cx| {
-                            transport.set_playhead(time.nearest_frame(), cx)
-                        });
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }),
-            )
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                if !fixed {
-                    this.select_stop(click_address.clone(), index, event.modifiers().shift, cx);
-                }
-                cx.stop_propagation();
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.begin_stop_context_menu(menu_address.clone(), index, event, cx);
-                }),
-            )
-            .when(!fixed, |key| {
-                key.on_drag(drag, move |drag, _, _, cx| {
-                    cx.stop_propagation();
-                    let source = drag.clone();
-                    drag_timeline.update(cx, |this, cx| {
-                        this.begin_stop_drag(source, cx);
-                    });
-                    cx.new(|_| drag.clone())
-                })
-            });
-        keys.push(key);
+        keys.push(stop_marker(&address, index, time, fixed, state, cx));
     }
-    let start_x = state
-        .viewport
-        .x_at_seconds(state.frame_rate.frame_to_seconds(item.start()))
-        .max(0.);
+    let start_x = state.viewport.x_at_frame(item.start()).max(0.);
     let end_x = state
         .viewport
-        .x_at_seconds(
-            state
-                .frame_rate
-                .frame_to_seconds(item.end_exclusive(state.frame_rate)),
-        )
+        .x_at_frame(item.end_exclusive())
         .min(state.viewport_width);
     let label_address = address.clone();
     div()
@@ -273,15 +201,83 @@ pub(in crate::ui::panels::timeline) fn animation_row(
         .into_any_element()
 }
 
+fn stop_marker(
+    address: &ScalarAddress,
+    index: usize,
+    time: Time,
+    fixed: bool,
+    state: &LayerRenderState,
+    cx: &Context<Timeline>,
+) -> gpui::AnyElement {
+    let x = state.viewport.x_at_time(time);
+    let selected = state.selected_stops.contains(&(address.clone(), index));
+    let key_address = address.clone();
+    let click_address = address.clone();
+    let menu_address = address.clone();
+    let drag_timeline = cx.entity();
+    let drag_address = address.clone();
+    let context = state.editor.read(cx).edit_context();
+    let key = div()
+        .id(("dope-stop", index))
+        .absolute()
+        .left(px(x - 7.))
+        .top(px(LAYER_HEIGHT * 0.5 - 7.))
+        .size(px(14.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .when(!fixed, |key| key.cursor(gpui::CursorStyle::ResizeLeftRight))
+        .child(animation_stop_marker(fixed, selected, state.colors))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                if !fixed {
+                    this.begin_stop_interaction(key_address.clone(), index, event, cx);
+                } else {
+                    this.edit_stops(cx).keys.clear();
+                    this.transport.update(cx, |transport, cx| {
+                        transport
+                            .set_playhead(time.nearest_frame(this.editor.read(cx).frame_rate()), cx)
+                    });
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            }),
+        )
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            if !fixed {
+                this.select_stop(click_address.clone(), index, event.modifiers().shift, cx);
+            }
+            cx.stop_propagation();
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.begin_stop_context_menu(menu_address.clone(), index, event, cx);
+            }),
+        )
+        .when(!fixed, |key| {
+            key.on_drag(DragSource::new(cx), move |source, _, _, cx| {
+                drag_timeline.update(cx, |this, cx| {
+                    if context.is_current(this.editor.read(cx)) {
+                        this.begin_stop_drag(drag_address.clone(), index, cx);
+                    }
+                });
+                source.preview(cx)
+            })
+        });
+    key.into_any_element()
+}
+
 fn stop_insertion_guide(
-    address: &PropertyAddress,
-    pattern_time_range: RangeInclusive<TimelineTime>,
+    address: &ScalarAddress,
+    pattern_time_range: RangeInclusive<Time>,
     state: &LayerRenderState,
     cx: &Context<Timeline>,
 ) -> gpui::AnyElement {
     let timeline = cx.entity_id();
     let viewport = state.viewport;
-    let frame_rate = state.frame_rate;
     let color = state.colors.muted_foreground.opacity(0.65);
     let follow_pointer = !state.context_menu_open;
     let menu_frame = state
@@ -303,14 +299,13 @@ fn stop_insertion_guide(
                         f32::from(window.mouse_position().x - bounds.origin.x),
                         0.,
                         f32::from(bounds.size.width),
-                        frame_rate,
                     )
                 })
             });
-            if let Some(frame) =
-                frame.filter(|frame| pattern_time_range.contains(&TimelineTime::from_frame(*frame)))
-            {
-                let x = viewport.x_at_seconds(frame_rate.frame_to_seconds(frame));
+            if let Some(frame) = frame.filter(|frame| {
+                pattern_time_range.contains(&Time::from_frame(*frame, viewport.frame_rate()))
+            }) {
+                let x = viewport.x_at_frame(frame);
                 let bottom = f32::from(bounds.size.height) - 5.;
                 for y in (5..bottom.max(5.) as usize).step_by(6) {
                     window.paint_quad(fill(

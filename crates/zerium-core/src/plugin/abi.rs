@@ -1,32 +1,105 @@
-use std::mem::size_of;
+use std::{mem::size_of, sync::Arc};
 
-use super::{PluginError, schema::validation::validate_wgsl_identifier};
-use crate::property::{
-    PropertyDefinition, PropertySchema, PropertyValue, PropertyValues, ScalarPropertyType,
-    ValueSchema,
+use crate::{
+    plugin::{PluginError, schema::validation::validate_wgsl_identifier},
+    project::SampledProperties,
+    property::{PropertySchema, ScalarPropertyType, ScalarValue},
 };
 
 /// Property blocks are copied for every rendered instance/pass. Large data belongs in a separate
 /// resource, not in this per-frame ABI.
-pub(super) const MAX_PROPERTY_BLOCK_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_PROPERTY_BLOCK_BYTES: usize = 8 * 1024 * 1024;
 
 /// Declarations and their compiled shader offsets share one immutable contract.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PropertyLayout {
-    properties: Vec<PropertySchema>,
-    fields: Box<[PropertyLayoutField]>,
+    properties: Arc<[PropertySchema]>,
+    fields: Arc<[PropertyLayoutField]>,
     header_size: usize,
     worst_case_size: usize,
 }
 
+/// The subset of property types visible to the shader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShaderScalar {
+    F32,
+    I32,
+    U32,
+    Bool,
+    Color,
+}
+
+impl ShaderScalar {
+    fn from_type(ty: ScalarPropertyType) -> Option<Self> {
+        Some(match ty {
+            ScalarPropertyType::File | ScalarPropertyType::String => return None,
+            ScalarPropertyType::F32 => Self::F32,
+            ScalarPropertyType::I32 => Self::I32,
+            ScalarPropertyType::U32 | ScalarPropertyType::Enum(_) => Self::U32,
+            ScalarPropertyType::Bool => Self::Bool,
+            ScalarPropertyType::Color => Self::Color,
+        })
+    }
+
+    fn size(self) -> usize {
+        match self {
+            Self::Color => 4 * size_of::<u32>(),
+            _ => size_of::<u32>(),
+        }
+    }
+}
+
+/// Byte offsets and component indices are shared by the packer and shader generator.
 #[derive(Clone, Debug, PartialEq)]
-struct PropertyLayoutField {
+pub struct PropertyLayoutField {
     property_index: usize,
     offset: usize,
+    stride: usize,
+    components: Box<[ShaderComponent]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShaderComponent {
+    pub index: usize,
+    pub offset: usize,
+    pub ty: ShaderScalar,
+}
+
+impl PropertyLayoutField {
+    fn compile(property_index: usize, offset: usize, schema: &PropertySchema) -> Self {
+        let mut stride = 0;
+        let components = schema
+            .components()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, scalar)| {
+                let ty = ShaderScalar::from_type(scalar.ty())?;
+                let offset = stride;
+                stride += ty.size();
+                Some(ShaderComponent { index, offset, ty })
+            })
+            .collect();
+        Self {
+            property_index,
+            offset,
+            stride,
+            components,
+        }
+    }
+
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+    pub fn stride(&self) -> usize {
+        self.stride
+    }
+    pub fn components(&self) -> &[ShaderComponent] {
+        &self.components
+    }
 }
 
 impl PropertyLayout {
-    pub(super) fn compile(
+    pub(crate) fn compile(
         owner_kind: &str,
         owner_id: &str,
         properties: Vec<PropertySchema>,
@@ -40,43 +113,41 @@ impl PropertyLayout {
             let id = property.id();
             validate_wgsl_identifier("property", id)?;
             if !ids.insert(id) {
-                return Err(PluginError::invalid_definition(format!(
+                return Err(PluginError::InvalidDefinition(format!(
                     "{owner_kind} '{owner_id}' has duplicate property ID '{id}'"
                 )));
             }
-            if !property
-                .value_schema()
-                .scalars()
-                .iter()
-                .any(|scalar| scalar.ty.is_shader_value())
-            {
+            let layout = PropertyLayoutField::compile(property_index, header_size, property);
+            let value_size = layout.stride;
+            if value_size == 0 {
                 continue;
             }
-            let field = if let PropertyDefinition::Array { .. } = property.definition() {
+            let array = property.array_bounds();
+            let field = if array.is_some() {
                 format!("{id}_len")
             } else {
                 id.to_owned()
             };
             if !shader_fields.insert(field.clone()) {
-                return Err(PluginError::invalid_definition(format!(
+                return Err(PluginError::InvalidDefinition(format!(
                     "{owner_kind} '{owner_id}' has conflicting shader property field '{field}'"
                 )));
             }
-            let size = match property.definition() {
-                PropertyDefinition::Array { .. } => 8,
-                PropertyDefinition::Value(schema) => abi_size(schema),
-            };
+            let size = if array.is_some() { 8 } else { value_size };
             let next = header_size.checked_add(size).ok_or_else(|| {
-                PluginError::invalid_definition(format!(
+                PluginError::InvalidDefinition(format!(
                     "{owner_kind} '{owner_id}' property layout overflow"
                 ))
             })?;
-            fields.push(PropertyLayoutField {
-                property_index,
-                offset: header_size,
-            });
+            fields.push(layout);
             header_size = next;
-            let payload_size = max_dynamic_size(property)?;
+            let payload_size = if let Some(array) = array {
+                value_size.checked_mul(*array.end()).ok_or_else(|| {
+                    PluginError::InvalidDefinition("property ABI maximum size overflows".into())
+                })?
+            } else {
+                0
+            };
             worst_case_size = worst_case_size
                 .checked_add(size)
                 .and_then(|total| total.checked_add(payload_size))
@@ -88,8 +159,8 @@ impl PropertyLayout {
         }
 
         Ok(Self {
-            properties,
-            fields: fields.into_boxed_slice(),
+            properties: properties.into(),
+            fields: fields.into(),
             header_size,
             worst_case_size,
         })
@@ -99,183 +170,91 @@ impl PropertyLayout {
         &self.properties
     }
 
-    pub fn fields(&self) -> impl ExactSizeIterator<Item = (&PropertySchema, usize)> {
+    pub fn fields(&self) -> Vec<(&PropertySchema, &PropertyLayoutField)> {
         self.fields
             .iter()
-            .map(|field| (&self.properties[field.property_index], field.offset))
+            .map(|field| (&self.properties[field.property_index], field))
+            .collect()
     }
 
-    pub fn pack(
-        &self,
-        owner_kind: &str,
-        owner_id: &str,
-        values: &PropertyValues,
-    ) -> Result<Vec<u8>, PluginError> {
-        values.validate_for(owner_kind, owner_id, &self.properties)?;
-        let actual_size = self.actual_size(owner_kind, owner_id, values)?;
-        if actual_size > MAX_PROPERTY_BLOCK_BYTES || actual_size > self.worst_case_size {
-            return Err(property_budget_error(owner_kind, owner_id));
-        }
-
-        let mut bytes = vec![0; self.header_size];
-        bytes.reserve(actual_size - self.header_size);
-        for (property, offset) in self.fields() {
-            let value = values
-                .property(property.id())
-                .expect("all properties were validated before packing");
-            match (property.definition(), value) {
-                (
-                    PropertyDefinition::Array {
-                        element: element_schema,
-                        ..
-                    },
-                    PropertyValue::Array(values),
-                ) => {
-                    let data_offset = u32::try_from(bytes.len())
-                        .map_err(|_| property_budget_error(owner_kind, owner_id))?;
-                    write_u32(&mut bytes, offset, data_offset);
-                    write_u32(&mut bytes, offset + 4, values.len() as u32);
-                    let element_size = abi_size(element_schema);
-                    let data_size = values
-                        .len()
-                        .checked_mul(element_size)
-                        .ok_or_else(|| property_budget_error(owner_kind, owner_id))?;
-                    let data_end = bytes
-                        .len()
-                        .checked_add(data_size)
-                        .ok_or_else(|| property_budget_error(owner_kind, owner_id))?;
-                    bytes.resize(data_end, 0);
-                    for (index, element) in values.iter().enumerate() {
-                        pack_value(
-                            &mut bytes,
-                            data_offset as usize + index * element_size,
-                            element_schema,
-                            element.value(),
-                        );
-                    }
-                }
-                (PropertyDefinition::Value(schema), value) => {
-                    pack_value(&mut bytes, offset, schema, value);
-                }
-                _ => unreachable!("property values were validated before packing"),
-            }
-        }
-        debug_assert_eq!(bytes.len(), actual_size);
-        Ok(bytes)
-    }
-
-    fn actual_size(
-        &self,
-        owner_kind: &str,
-        owner_id: &str,
-        values: &PropertyValues,
-    ) -> Result<usize, PluginError> {
+    /// Pack properties sampled with this layout.
+    pub(crate) fn pack(&self, values: &SampledProperties) -> Option<Vec<u8>> {
         let mut size = self.header_size;
-        for (property, _) in self.fields() {
-            let value = values
-                .property(property.id())
-                .expect("all properties were validated before packing");
-            size = size
-                .checked_add(dynamic_value_size(property, value)?)
-                .ok_or_else(|| property_budget_error(owner_kind, owner_id))?;
-            if size > MAX_PROPERTY_BLOCK_BYTES {
-                return Err(property_budget_error(owner_kind, owner_id));
+        for field in self.fields.iter() {
+            let property = &self.properties[field.property_index];
+            if property.array_bounds().is_some() {
+                let len = values.array_len(property.id())?;
+                size = size.checked_add(len.checked_mul(field.stride)?)?;
             }
         }
-        Ok(size)
+        if size > self.worst_case_size {
+            return None;
+        }
+
+        let mut bytes = Vec::with_capacity(size);
+        bytes.resize(self.header_size, 0);
+        for field in self.fields.iter() {
+            let property = &self.properties[field.property_index];
+            let elements = values.elements(property.id())?;
+            let mut payload = field.offset;
+            if property.array_bounds().is_some() {
+                payload = bytes.len();
+                write_u32(&mut bytes, field.offset, payload as u32);
+                write_u32(&mut bytes, field.offset + 4, elements.len() as u32);
+                bytes.resize(payload + elements.len() * field.stride, 0);
+            }
+            for element in elements {
+                for component in field.components() {
+                    pack_scalar(
+                        &mut bytes,
+                        payload + component.offset,
+                        component.ty,
+                        element.get(component.index)?,
+                    )?;
+                }
+                payload += field.stride;
+            }
+        }
+        debug_assert_eq!(bytes.len(), size);
+        Some(bytes)
     }
 }
 
 fn property_budget_error(owner_kind: &str, owner_id: &str) -> PluginError {
-    PluginError::invalid_definition(format!(
+    PluginError::InvalidDefinition(format!(
         "{owner_kind} '{owner_id}' property ABI exceeds the {} byte budget",
         MAX_PROPERTY_BLOCK_BYTES
     ))
 }
 
-fn max_dynamic_size(property: &PropertySchema) -> Result<usize, PluginError> {
-    match property.definition() {
-        PropertyDefinition::Value(_) => Ok(0),
-        PropertyDefinition::Array {
-            element, max_items, ..
-        } => abi_size(element)
-            .checked_mul(*max_items as usize)
-            .ok_or_else(|| PluginError::invalid_definition("property ABI maximum size overflows")),
-    }
-}
-
-pub const fn scalar_abi_size(ty: &ScalarPropertyType) -> usize {
-    let word_count = match ty {
-        ScalarPropertyType::File | ScalarPropertyType::String => 0,
-        ScalarPropertyType::F32
-        | ScalarPropertyType::I32
-        | ScalarPropertyType::U32
-        | ScalarPropertyType::Bool
-        | ScalarPropertyType::Enum(_) => 1,
-        ScalarPropertyType::Color => 4,
-    };
-    word_count * size_of::<u32>()
-}
-
-pub fn abi_size(schema: &ValueSchema) -> usize {
-    schema
-        .scalars()
-        .iter()
-        .map(|scalar| scalar_abi_size(&scalar.ty))
-        .sum()
-}
-
-fn dynamic_value_size(
-    property: &PropertySchema,
-    value: &PropertyValue,
-) -> Result<usize, PluginError> {
-    match (property.definition(), value) {
-        (PropertyDefinition::Array { element, .. }, PropertyValue::Array(values)) => values
-            .len()
-            .checked_mul(abi_size(element))
-            .ok_or_else(|| PluginError::invalid_definition("property ABI size overflows")),
-        _ => Ok(0),
-    }
-}
-
-fn pack_scalar(bytes: &mut [u8], offset: usize, ty: &ScalarPropertyType, value: &PropertyValue) {
+fn pack_scalar(
+    bytes: &mut [u8],
+    offset: usize,
+    ty: ShaderScalar,
+    value: &ScalarValue,
+) -> Option<()> {
     match (ty, value) {
-        (ScalarPropertyType::File, PropertyValue::File(_))
-        | (ScalarPropertyType::String, PropertyValue::String(_)) => {}
-        (ScalarPropertyType::F32, PropertyValue::F32(value)) => {
+        (ShaderScalar::F32, ScalarValue::F32(value)) => {
             write_u32(bytes, offset, value.to_bits());
         }
-        (ScalarPropertyType::I32, PropertyValue::I32(value)) => {
+        (ShaderScalar::I32, ScalarValue::I32(value)) => {
             write_u32(bytes, offset, *value as u32);
         }
-        (ScalarPropertyType::U32, PropertyValue::U32(value))
-        | (ScalarPropertyType::Enum(_), PropertyValue::Enum(value)) => {
+        (ShaderScalar::U32, ScalarValue::U32(value))
+        | (ShaderScalar::U32, ScalarValue::Enum(value)) => {
             write_u32(bytes, offset, *value);
         }
-        (ScalarPropertyType::Bool, PropertyValue::Bool(value)) => {
+        (ShaderScalar::Bool, ScalarValue::Bool(value)) => {
             write_u32(bytes, offset, u32::from(*value));
         }
-        (ScalarPropertyType::Color, PropertyValue::Color(values)) => {
+        (ShaderScalar::Color, ScalarValue::Color(values)) => {
             for (index, value) in values.iter().enumerate() {
                 write_u32(bytes, offset + index * 4, value.to_bits());
             }
         }
-        _ => unreachable!("property value type was validated before packing"),
+        _ => return None,
     }
-}
-
-fn pack_value(bytes: &mut [u8], offset: usize, schema: &ValueSchema, value: &PropertyValue) {
-    match (schema, value) {
-        (ValueSchema::Scalar(scalar), value) => pack_scalar(bytes, offset, &scalar.ty, value),
-        (ValueSchema::Tuple(tuple), PropertyValue::Tuple(values)) => {
-            let mut byte_offset = offset;
-            for (scalar, value) in tuple.iter().zip(values) {
-                pack_scalar(bytes, byte_offset, &scalar.ty, value);
-                byte_offset += scalar_abi_size(&scalar.ty);
-            }
-        }
-        _ => unreachable!("property value type was validated before packing"),
-    }
+    Some(())
 }
 
 fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {

@@ -1,7 +1,7 @@
 //! Zerium application entry point.
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
-#![deny(unreachable_pub)]
+#![deny(private_bounds, private_interfaces, unreachable_pub)]
 
 rust_i18n::i18n!("../../locales", fallback = "en-us");
 

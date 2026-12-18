@@ -1,17 +1,26 @@
 //! Media assets, reader metadata, and source playback.
+mod error;
+pub use error::{MediaMetadataError, MediaPlaybackError};
+mod mapping;
 mod metadata;
 mod playback;
+mod samples;
+
+use std::{borrow::Borrow, path::PathBuf};
+
+pub use mapping::TimeMapping;
+pub use playback::{AudioPlayback, MediaEndBehavior, MediaPlayback, MediaSample};
+pub use samples::SampleClock;
 
 pub use self::metadata::{
-    FileMediaMetadata, MediaKind, MediaMetadata, MediaMetadataCache, MediaMetadataError,
-    MediaRevision, ProbedFile, VideoFrameRate,
+    FileMediaMetadata, MediaKind, MediaMetadata, MediaMetadataCache, MediaRevision, ProbedFile,
 };
-pub use playback::{MediaEndBehavior, MediaPlayback, MediaSample};
+use crate::{
+    property::ScalarValue,
+    time::{Frame, FrameRate, Time},
+};
 
-use crate::property::PropertyValues;
-use std::{path::PathBuf, time::Duration};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MediaTarget {
     Visual,
     Audio,
@@ -22,12 +31,12 @@ pub struct MediaAsset {
     pub reader_id: String,
     pub path: PathBuf,
     pub revision: MediaRevision,
-    pub duration: Duration,
+    pub duration: Time,
     pub kind: MediaKind,
 }
 
 /// A file and the reader interpretation needed to discover its metadata.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MediaDependency {
     pub path: PathBuf,
     pub reader_id: String,
@@ -66,37 +75,38 @@ pub struct MediaSource<'a> {
 }
 
 impl MediaSource<'_> {
-    pub fn asset(
+    pub fn asset<T: Borrow<ScalarValue>>(
         &self,
-        properties: &PropertyValues,
         cache: &MediaMetadataCache,
+        mut value: impl FnMut(&str) -> Option<T>,
     ) -> Option<MediaAsset> {
         let mut asset = cache.asset(
-            properties.property(self.file)?.file()?,
+            value(self.file)?.borrow().as_file()?,
             self.reader,
             self.input.target(),
         )?;
-        self.apply_frame_rate(&mut asset, properties)?;
+        self.apply_frame_rate(&mut asset, |id| value(id)?.borrow().as_f32())?;
         Some(asset)
     }
 
     pub(crate) fn apply_frame_rate(
         &self,
         asset: &mut MediaAsset,
-        properties: &PropertyValues,
+        read_fps: impl FnOnce(&str) -> Option<f32>,
     ) -> Option<()> {
-        if let Some(property) = self.frame_rate
-            && let MediaKind::ImageSequence {
+        if let (
+            Some(property),
+            MediaKind::ImageSequence {
                 frame_rate, frames, ..
-            } = &mut asset.kind
+            },
+        ) = (self.frame_rate, &mut asset.kind)
         {
-            let fps = properties.property(property)?.as_f32()?;
+            let fps = read_fps(property)?;
             if !fps.is_finite() || !(0.001..=1000.).contains(&fps) {
                 return None;
             }
-            *frame_rate = VideoFrameRate::from_fps(fps)?;
-            asset.duration =
-                Duration::from_secs_f64(frame_rate.frame_to_seconds(frames.len() as u64));
+            *frame_rate = FrameRate::from_fps(fps)?;
+            asset.duration = Time::from_frame(Frame::new(frames.len() as u64), *frame_rate);
         }
         Some(())
     }

@@ -1,5 +1,3 @@
-use rust_i18n::t;
-
 use std::{
     collections::hash_map::DefaultHasher,
     fs,
@@ -9,37 +7,36 @@ use std::{
 
 use directories::UserDirs;
 use gpui::{ClickEvent, Context, SharedString, Window, prelude::*};
+use rust_i18n::t;
 
-use crate::{app::project::ProjectSession, ui::components::input::file::import::FileImportTarget};
-
-use super::Explorer;
+use crate::{
+    app::project::{ProjectSession, import::FileImportTarget},
+    ui::panels::explorer::Explorer,
+};
 
 #[derive(Clone)]
-pub(super) struct ExplorerEntry {
-    pub(super) element_id: u64,
-    pub(super) path: PathBuf,
-    pub(super) name: SharedString,
-    pub(super) is_directory: bool,
-    pub(super) import_target: Option<FileImportTarget>,
+pub(crate) struct ExplorerEntry {
+    pub(crate) element_id: u64,
+    pub(crate) path: PathBuf,
+    pub(crate) name: SharedString,
+    pub(crate) is_directory: bool,
+    pub(crate) import_target: Option<FileImportTarget>,
 }
 
 impl Explorer {
-    pub(super) fn import_target(&self, path: &Path) -> Option<FileImportTarget> {
-        FileImportTarget::for_path(path, &self.plugins)
-    }
-
-    pub(super) fn load_directory(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn load_directory(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.load_generation = self.load_generation.saturating_add(1);
         let generation = self.load_generation;
         let session_id = self.session.read(cx).id();
         let session = self.session.clone();
         self.error = None;
+        let plugins = self.plugins.clone();
         self._load_task = cx.spawn(async move |explorer, cx| {
             let input = path.clone();
             let result = cx
-                .background_spawn(async move { read_directory(&input) })
+                .background_spawn(async move { read_directory(&input, &plugins) })
                 .await;
-            if !session.update(cx, |session, _| session.is_current(session_id)) {
+            if !session.read_with(cx, |session, _| session.is_current(session_id)) {
                 return;
             }
             explorer
@@ -48,24 +45,9 @@ impl Explorer {
                         return;
                     }
                     match result {
-                        Ok(raw_entries) => {
+                        Ok(entries) => {
                             explorer.current_directory = path;
-                            explorer.entries = raw_entries
-                                .into_iter()
-                                .map(|(path, name, is_directory)| {
-                                    let mut hasher = DefaultHasher::new();
-                                    path.hash(&mut hasher);
-                                    ExplorerEntry {
-                                        element_id: hasher.finish(),
-                                        import_target: (!is_directory)
-                                            .then(|| explorer.import_target(&path))
-                                            .flatten(),
-                                        path,
-                                        name: name.into(),
-                                        is_directory,
-                                    }
-                                })
-                                .collect();
+                            explorer.entries = entries;
                             explorer.selected_paths.clear();
                             explorer.marquee = None;
                             explorer.error = None;
@@ -83,7 +65,7 @@ impl Explorer {
         });
     }
 
-    pub(super) fn open_parent(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_parent(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(parent) = self.current_directory.parent().map(Path::to_path_buf) else {
             return;
         };
@@ -91,7 +73,7 @@ impl Explorer {
         cx.notify();
     }
 
-    pub(super) fn open_home(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_home(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(home) = UserDirs::new().map(|directories| directories.home_dir().to_path_buf())
         else {
             return;
@@ -100,7 +82,7 @@ impl Explorer {
         cx.notify();
     }
 
-    pub(super) fn choose_directory(
+    pub(crate) fn choose_directory(
         &mut self,
         _: &ClickEvent,
         window: &mut Window,
@@ -132,12 +114,12 @@ impl Explorer {
         .detach();
     }
 
-    pub(super) fn refresh(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn refresh(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.load_directory(self.current_directory.clone(), cx);
         cx.notify();
     }
 
-    pub(super) fn open_entry(
+    pub(crate) fn open_entry(
         &mut self,
         path: PathBuf,
         is_directory: bool,
@@ -151,7 +133,7 @@ impl Explorer {
     }
 }
 
-pub(super) fn default_directory(session: &ProjectSession) -> PathBuf {
+pub(crate) fn default_directory(session: &ProjectSession) -> PathBuf {
     session
         .path()
         .and_then(Path::parent)
@@ -161,7 +143,10 @@ pub(super) fn default_directory(session: &ProjectSession) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn read_directory(path: &Path) -> Result<Vec<(PathBuf, String, bool)>, String> {
+fn read_directory(
+    path: &Path,
+    plugins: &zerium_core::plugin::PluginRegistry,
+) -> Result<Vec<ExplorerEntry>, String> {
     let directory = fs::read_dir(path).map_err(|error| {
         t!("explorer.open_failed", path = path.display(), error = error).to_string()
     })?;
@@ -191,13 +176,25 @@ fn read_directory(path: &Path) -> Result<Vec<(PathBuf, String, bool)>, String> {
                 .to_string()
             })?
             .is_dir();
-        entries.push((entry_path, name, is_directory));
+        let mut hasher = DefaultHasher::new();
+        entry_path.hash(&mut hasher);
+        entries.push(ExplorerEntry {
+            element_id: hasher.finish(),
+            import_target: if is_directory {
+                None
+            } else {
+                FileImportTarget::for_path(&entry_path, plugins)
+            },
+            path: entry_path,
+            name: name.into(),
+            is_directory,
+        });
     }
     entries.sort_by(|left, right| {
         right
-            .2
-            .cmp(&left.2)
-            .then_with(|| left.1.to_lowercase().cmp(&right.1.to_lowercase()))
+            .is_directory
+            .cmp(&left.is_directory)
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
     });
     Ok(entries)
 }

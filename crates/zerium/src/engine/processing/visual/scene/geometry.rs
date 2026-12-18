@@ -1,20 +1,29 @@
 //! Logical composition-space bounds, independent of the texture resolution.
 
 use std::collections::BTreeMap;
+
 use zerium_core::{
-    plugin::{OutputBoundsSchema, program_context},
-    property::PropertyValues,
+    plugin::{BoundsError, OutputBoundsSchema, program_context},
+    project::SampledProperties,
 };
 
-use super::{RenderSize, RenderView};
+use crate::engine::processing::visual::scene::{RenderSize, RenderView};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SurfaceRect {
-    pub min: [f64; 2],
-    pub max: [f64; 2],
+    pub(crate) min: [f64; 2],
+    pub(crate) max: [f64; 2],
 }
 
 impl SurfaceRect {
+    pub(crate) fn extent(self) -> [f64; 2] {
+        [self.max[0] - self.min[0], self.max[1] - self.min[1]]
+    }
+
+    pub(crate) fn key(self) -> [u64; 4] {
+        [self.min[0], self.min[1], self.max[0], self.max[1]].map(f64::to_bits)
+    }
+
     pub(crate) const EMPTY: Self = Self {
         min: [0.; 2],
         max: [0.; 2],
@@ -105,11 +114,12 @@ pub(crate) struct RasterGrid {
 impl RasterGrid {
     pub(crate) fn key(self) -> [u64; 4] {
         [
-            self.origin[0].to_bits(),
-            self.origin[1].to_bits(),
-            self.density[0].to_bits(),
-            self.density[1].to_bits(),
+            self.origin[0],
+            self.origin[1],
+            self.density[0],
+            self.density[1],
         ]
+        .map(f64::to_bits)
     }
 
     pub(crate) fn new(output: RenderSize, composition: RenderSize, scale: u32) -> Self {
@@ -149,6 +159,10 @@ impl RasterGrid {
 }
 
 impl RenderView {
+    pub(crate) fn key(self) -> [u32; 4] {
+        [self.position[0], self.position[1], self.zoom, self.angle].map(f32::to_bits)
+    }
+
     pub(crate) fn inverse_transform(self) -> [[f64; 3]; 2] {
         let (sin, cos) = self.angle.to_radians().sin_cos();
         let (sin, cos, zoom) = (f64::from(sin), f64::from(cos), f64::from(self.zoom));
@@ -182,21 +196,21 @@ impl RenderView {
 
 /// Logical rectangles available to output-bounds programs.
 pub(crate) struct BoundsContext<'a> {
-    pub input: SurfaceRect,
-    pub source: SurfaceRect,
-    pub viewport: SurfaceRect,
-    pub images: &'a [(String, SurfaceRect)],
+    pub(crate) input: SurfaceRect,
+    pub(crate) source: SurfaceRect,
+    pub(crate) viewport: SurfaceRect,
+    pub(crate) images: &'a [(String, SurfaceRect)],
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BoundsOperation {
     schema: OutputBoundsSchema,
-    values: PropertyValues,
+    values: SampledProperties,
     overrides: BTreeMap<String, f64>,
 }
 
 impl BoundsOperation {
-    pub(crate) fn evaluate(&self, rects: &BoundsContext<'_>) -> Result<SurfaceRect, String> {
+    pub(crate) fn evaluate(&self, rects: &BoundsContext<'_>) -> Result<SurfaceRect, BoundsError> {
         let Self {
             schema,
             values,
@@ -230,7 +244,7 @@ impl BoundsOperation {
 
     pub(crate) fn from_schema(
         schema: &OutputBoundsSchema,
-        values: &PropertyValues,
+        values: &SampledProperties,
         overrides: &BTreeMap<String, f64>,
     ) -> Box<Self> {
         Box::new(Self {

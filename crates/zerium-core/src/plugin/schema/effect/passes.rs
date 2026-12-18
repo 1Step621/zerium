@@ -1,15 +1,21 @@
 //! Render, compute, and temporal pass declarations.
 
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
 use crate::{
     plugin::{
         PluginError, ShaderSchema,
-        schema::{validate_shader_module, validation::validate_wgsl_identifier},
+        schema::{
+            validate_shader_module,
+            validation::{PropertyReferences, validate_wgsl_identifier},
+        },
     },
-    property::{PropertySchema, PropertyValue, PropertyValues, ScalarPropertyType},
-    timeline::FrameDuration,
+    project::SampledProperties,
+    property::{PropertySchema, ScalarPropertyType, ScalarValue},
+    time::{Frame, FrameRate, Time},
 };
-use serde::Deserialize;
-use std::collections::BTreeMap;
 
 const MAX_TEMPORAL_SAMPLES: u32 = 32;
 
@@ -63,28 +69,35 @@ impl EffectPassSchema {
     pub fn shader_module(&self) -> Option<&str> {
         match self {
             Self::Render { shader, .. } => Some(shader.module()),
-            Self::Compute { shader, .. } => Some(&shader.module),
+            Self::Compute { shader, .. } => Some(shader.module()),
             Self::Temporal { reducer, .. } => Some(reducer.module()),
             Self::Sample { .. } => None,
         }
     }
 
-    pub(in crate::plugin) fn validate(
+    pub(crate) fn validate(
         &self,
         effect_id: &str,
         properties: &[PropertySchema],
-        inputs: &[crate::plugin::TextureInput],
         pass_index: usize,
     ) -> Result<(), PluginError> {
-        if let Some(bounds) = self.bounds() {
-            let overrides = self.overrides().expect("shader pass overrides");
-            bounds.validate("effect pass", effect_id, properties, inputs, overrides)?;
+        if let Self::Render {
+            bounds, overrides, ..
+        }
+        | Self::Compute {
+            bounds, overrides, ..
+        }
+        | Self::Temporal {
+            bounds, overrides, ..
+        } = self
+        {
+            bounds.validate("effect pass", effect_id)?;
             for (key, value) in overrides {
                 if key.parse::<u16>().is_err() {
                     validate_wgsl_identifier("pipeline override", key)?;
                 }
                 if !value.is_finite() {
-                    return Err(PluginError::invalid_definition(format!(
+                    return Err(PluginError::InvalidDefinition(format!(
                         "effect '{effect_id}' pass {pass_index} override '{key}' must be finite"
                     )));
                 }
@@ -93,7 +106,7 @@ impl EffectPassSchema {
         if let Self::Sample { .. } | Self::Temporal { .. } = self
             && pass_index != 0
         {
-            return Err(PluginError::invalid_definition(format!(
+            return Err(PluginError::InvalidDefinition(format!(
                 "effect '{effect_id}' sampling pass must be first"
             )));
         }
@@ -147,35 +160,33 @@ impl SampleTimeSchema {
             Self::Offset { offset } => offset,
             Self::Progress { progress } => progress,
         };
-        if !properties
-            .iter()
-            .any(|p| p.id() == id && p.scalar_type(None, None) == Some(&ScalarPropertyType::F32))
-        {
-            return Err(PluginError::invalid_definition(format!(
-                "effect '{effect_id}' sample property '{id}' must be f32"
-            )));
-        }
-        Ok(())
+        let context = format!("effect '{effect_id}' sample");
+        PropertyReferences::new(&context, properties)
+            .scalar(id, ScalarPropertyType::F32)
+            .map(|_| ())
     }
 
     pub fn sample_time(
         &self,
-        values: &PropertyValues,
-        local_frame: f64,
-        duration: FrameDuration,
-    ) -> Option<f64> {
+        values: &SampledProperties,
+        local_time: Time,
+        duration: Frame,
+        rate: FrameRate,
+    ) -> Option<Time> {
         let id = match self {
             Self::Offset { offset } => offset,
             Self::Progress { progress } => progress,
         };
-        let value = values.property(id)?.as_f32()?;
+        let value = values.get(id)?.as_f32()?;
         if !value.is_finite() {
             return None;
         }
         Some(match self {
-            Self::Offset { .. } => local_frame + f64::from(value),
+            Self::Offset { .. } => {
+                local_time + Time::from_frame(Frame::ONE, rate) * f64::from(value)
+            }
             Self::Progress { .. } => {
-                f64::from(value.clamp(0., 1.)) * duration.get().saturating_sub(1) as f64
+                Time::from_frame(duration - Frame::ONE, rate) * f64::from(value.clamp(0., 1.))
             }
         })
     }
@@ -190,6 +201,10 @@ pub struct ComputeShaderSchema {
 }
 
 impl ComputeShaderSchema {
+    pub fn module(&self) -> &str {
+        &self.module
+    }
+
     pub fn entry(&self) -> &str {
         &self.entry
     }
@@ -218,17 +233,8 @@ fn default_compute_entry() -> String {
 
 impl TemporalSamplingSchema {
     fn validate(&self, effect_id: &str, properties: &[PropertySchema]) -> Result<(), PluginError> {
-        let scalar = |id: &str, ty: ScalarPropertyType| {
-            properties
-                .iter()
-                .find(|property| property.id() == id)
-                .filter(|property| property.scalar_type(None, None) == Some(&ty))
-                .ok_or_else(|| {
-                    PluginError::invalid_definition(format!(
-                        "effect '{effect_id}' temporal property '{id}' has the wrong type"
-                    ))
-                })
-        };
+        let context = format!("effect '{effect_id}' temporal");
+        let references = PropertyReferences::new(&context, properties);
 
         match self {
             Self::Range {
@@ -236,16 +242,19 @@ impl TemporalSamplingSchema {
                 start_offset,
                 end_offset,
             } => {
-                let count = scalar(sample_count, ScalarPropertyType::U32)?;
-                scalar(start_offset, ScalarPropertyType::F32)?;
-                scalar(end_offset, ScalarPropertyType::F32)?;
-                let constraints = count.configuration_constraints(None);
+                let count = references.scalar(sample_count, ScalarPropertyType::U32)?;
+                references.scalar(start_offset, ScalarPropertyType::F32)?;
+                references.scalar(end_offset, ScalarPropertyType::F32)?;
+                let constraints = count
+                    .single_scalar()
+                    .expect("validated scalar sample count")
+                    .constraints();
                 if !constraints.min.is_some_and(|min| min >= 1.)
                     || !constraints
                         .max
                         .is_some_and(|max| max <= f64::from(MAX_TEMPORAL_SAMPLES))
                 {
-                    return Err(PluginError::invalid_definition(format!(
+                    return Err(PluginError::InvalidDefinition(format!(
                         "effect '{}' temporal sample count must be constrained to 1..={MAX_TEMPORAL_SAMPLES}",
                         effect_id
                     )));
@@ -253,25 +262,17 @@ impl TemporalSamplingSchema {
             }
 
             Self::Offsets { offsets } => {
-                let valid = properties
-                    .iter()
-                    .find(|property| property.id() == offsets)
-                    .and_then(PropertySchema::array)
-                    .is_some_and(|array| {
-                        array
-                            .element
-                            .scalar(None)
-                            .is_some_and(|scalar| scalar.ty == ScalarPropertyType::F32)
-                            && array.min_items >= 1
-                            && array.max_items <= MAX_TEMPORAL_SAMPLES
-                    });
-
-                if !valid {
-                    return Err(PluginError::invalid_definition(format!(
-                        "effect '{}' temporal offsets '{offsets}' must be a nonempty f32 array with at most {MAX_TEMPORAL_SAMPLES} entries",
-                        effect_id
-                    )));
-                }
+                references.check(
+                    offsets,
+                    &format!("a nonempty f32 array with at most {MAX_TEMPORAL_SAMPLES} entries"),
+                    |property| {
+                        property.array_bounds().is_some_and(|bounds| {
+                            *bounds.start() > 0 && *bounds.end() <= MAX_TEMPORAL_SAMPLES as usize
+                        }) && property
+                            .scalar_element()
+                            .is_some_and(|scalar| scalar.ty() == ScalarPropertyType::F32)
+                    },
+                )?;
             }
         }
 
@@ -279,44 +280,50 @@ impl TemporalSamplingSchema {
     }
 
     /// Resolve absolute item-local source times at the consuming effect's clock.
-    pub fn sample_times(&self, values: &PropertyValues, local_frame: f64) -> Option<Vec<f64>> {
+    pub fn sample_times(
+        &self,
+        values: &SampledProperties,
+        local_time: Time,
+        rate: FrameRate,
+    ) -> Option<Vec<Time>> {
+        let frame_time = Time::from_frame(Frame::ONE, rate);
         match self {
             Self::Range {
                 sample_count,
                 start_offset,
                 end_offset,
             } => {
-                let count = values.property(sample_count)?.as_u32()?;
-                let start = values.property(start_offset)?.as_f32()?;
-                let end = values.property(end_offset)?.as_f32()?;
+                let count = values.get(sample_count)?.as_u32()?;
+                let start = values.get(start_offset)?.as_f32()?;
+                let end = values.get(end_offset)?.as_f32()?;
                 if !start.is_finite() || !end.is_finite() {
                     return None;
                 }
 
                 let count = count.clamp(1, MAX_TEMPORAL_SAMPLES);
-                let start = f64::from(start);
-                let span = f64::from(end) - start;
+                let start = frame_time * f64::from(start);
+                let end = frame_time * f64::from(end);
                 Some(
                     (0..count)
                         .map(|index| {
-                            local_frame + start + (f64::from(index) + 0.5) * span / f64::from(count)
+                            local_time
+                                + start
+                                    .interpolate(end, (f64::from(index) + 0.5) / f64::from(count))
                         })
                         .collect(),
                 )
             }
 
-            Self::Offsets { offsets } => {
-                let elements = values.property(offsets)?.as_array()?;
-                elements
-                    .iter()
-                    .map(|element| match element.value() {
-                        PropertyValue::F32(value) if value.is_finite() => {
-                            Some(local_frame + f64::from(*value))
-                        }
-                        _ => None,
-                    })
-                    .collect()
-            }
+            Self::Offsets { offsets } => values
+                .scalar_array(offsets)?
+                .into_iter()
+                .map(|element| match element {
+                    ScalarValue::F32(value) if value.is_finite() => {
+                        Some(local_time + frame_time * f64::from(*value))
+                    }
+                    _ => None,
+                })
+                .collect(),
         }
     }
 }

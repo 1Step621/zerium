@@ -1,4 +1,6 @@
 //! Routes color inputs to a one-click sample of the preview's composited image.
+use std::sync::Arc;
+
 use ::ui::{
     IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -11,7 +13,11 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use crate::ui::{components::input::color_to_hsla, panels::preview::Preview};
+use crate::{
+    app::transport::TransportMode,
+    engine::processing::visual::RenderSession,
+    ui::{components::input::color::color_to_hsla, panels::preview::Preview},
+};
 
 struct SamplingTarget {
     preview: WeakEntity<Preview>,
@@ -20,22 +26,23 @@ struct SamplingTarget {
 
 impl Global for SamplingTarget {}
 
-pub(in crate::ui::panels::preview) struct ColorPick {
+pub(crate) struct ColorPick {
     picker: WeakEntity<ColorPickerState>,
     revision: u64,
+    renderer: Arc<RenderSession>,
     focus: FocusHandle,
     previous_focus: Option<FocusHandle>,
     task: Option<Task<()>>,
 }
 
-pub(in crate::ui::panels::preview) fn register(window: &Window, cx: &mut Context<Preview>) {
+pub(crate) fn register(window: &Window, cx: &mut Context<Preview>) {
     cx.set_global(SamplingTarget {
         preview: cx.entity().downgrade(),
         window: window.window_handle().window_id(),
     });
 }
 
-pub(in crate::ui) fn color_input(picker: &Entity<ColorPickerState>) -> gpui::Div {
+pub(crate) fn color_input(picker: &Entity<ColorPickerState>) -> gpui::Div {
     let target = picker.downgrade();
     div()
         .min_w_0()
@@ -78,12 +85,17 @@ impl Preview {
         cx: &mut Context<Self>,
     ) {
         self.cancel_color_pick(window, cx);
-        if self.rendered_frame.is_none() || self.error.is_some() {
+        let renderer = self
+            .render_runtime
+            .read(cx)
+            .preview_session()
+            .filter(|_| self.rendered_frame.is_some() && self.error.is_none());
+        let Some(renderer) = renderer else {
             self.notifications.update(cx, |notifications, cx| {
                 notifications.push(t!("color.preview_unavailable").to_string(), cx);
             });
             return;
-        }
+        };
         self.transport.update(cx, |transport, cx| {
             transport.stop_in_place(cx);
         });
@@ -96,6 +108,7 @@ impl Preview {
         self.color_pick = Some(ColorPick {
             picker,
             revision: self.editor.read(cx).render_revision(),
+            renderer,
             focus,
             previous_focus,
             task: None,
@@ -103,31 +116,24 @@ impl Preview {
         cx.notify();
     }
 
-    pub(in crate::ui::panels::preview) fn cancel_color_pick(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn cancel_color_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(pick) = self.color_pick.take() {
-            if pick.focus.is_focused(window)
-                && let Some(focus) = pick.previous_focus
-            {
+            if let (true, Some(focus)) = (pick.focus.is_focused(window), pick.previous_focus) {
                 focus.focus(window, cx);
             }
             cx.notify();
         }
     }
 
-    pub(in crate::ui::panels::preview) fn validate_color_pick(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.color_pick.as_ref().is_some_and(|pick| {
-            pick.revision != self.editor.read(cx).render_revision()
-                || pick.picker.upgrade().is_none()
-                || self.transport.read(cx).is_playing()
-        }) {
+    pub(crate) fn validate_color_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pick) = &self.color_pick else {
+            return;
+        };
+        if pick.revision != self.editor.read(cx).render_revision()
+            || pick.picker.upgrade().is_none()
+        {
+            self.cancel_color_pick(window, cx);
+        } else if let TransportMode::Playing(_) = self.transport.read(cx).mode() {
             self.cancel_color_pick(window, cx);
         }
     }
@@ -138,30 +144,16 @@ impl Preview {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pick) = self.color_pick.as_ref().filter(|pick| pick.task.is_none()) else {
+        let Some(pick) = self.color_pick.as_mut().filter(|pick| pick.task.is_none()) else {
             return;
         };
         // Sample only a completed frame matching the editor state captured at start.
-        if !self
-            .rendered_frame
-            .is_some_and(|frame| frame.editor_revision == pick.revision)
-        {
+        if self.rendered_frame.map(|frame| frame.editor_revision) != Some(pick.revision) {
             return;
         }
-        let Some(renderer) = self.render_runtime.read(cx).preview_session() else {
-            return;
-        };
-        let Some(surface) = self.surface.clone() else {
-            return;
-        };
-        let Some(_submission_guard) = surface.try_submit_guard() else {
-            return;
-        };
-        if surface.is_device_lost() {
-            return;
-        }
-        let readback = match renderer.read_color(position) {
-            Ok(readback) => readback,
+        let readback = match pick.renderer.try_read_color(position) {
+            Ok(Some(readback)) => readback,
+            Ok(None) => return,
             Err(error) => {
                 self.cancel_color_pick(window, cx);
                 self.notifications.update(cx, |notifications, cx| {
@@ -201,13 +193,10 @@ impl Preview {
                 }
             });
         });
-        self.color_pick.as_mut().expect("active color pick").task = Some(task);
+        pick.task = Some(task);
     }
 
-    pub(in crate::ui::panels::preview) fn color_pick_overlay(
-        &self,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    pub(crate) fn color_pick_overlay(&self, cx: &Context<Self>) -> impl IntoElement {
         let preview = cx.entity();
         let focus = self
             .color_pick

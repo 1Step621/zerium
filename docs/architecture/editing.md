@@ -5,84 +5,285 @@
 ## Transactions and read models
 
 Persistent changes go through `TimelineEditor`, which validates edits, records
-Undo history, and advances the project revision. Property, animation, move and
-resize commands prepare detached item candidates and publish the batch only after
-validation. They capture a history snapshot only when beginning an Undo group;
-continuous updates do not retain a rollback snapshot that would force project
-maps to be cloned. Structural commands that update several parts of a project
-use a rollback boundary restoring documents, ID allocators, selection, and media
-observations on failure or no change. History and revisions advance
-only for committed changes.
+Undo history, and advances the project revision. Every item change is one
+request: an insertion, a replacement, or a removal. The document validates the
+whole batch, including the property changes, and publishes it in one step.
+Property, blend, animation, move, and resize commands prepare detached items.
+Each item carries its values, so a batch publishes only those complete items
+that changed. Splitting submits both halves together; exact-position batches
+validate before inserting anything. Undo groups retain a project snapshot at
+their first edit and share unmodified data. Commands that update several parts
+of a project use a rollback boundary to restore project data, selection, and
+media observations on failure or no change. At this boundary, `EditOutcome::Commit`
+records the edit and `EditOutcome::Rollback` restores the previous state.
+Both carry the command's return value, so an unchanged default can return
+`Ok(false)` without creating an Undo entry.
 
-Media discovery has a separate revision in the immutable project. Validated item
-edits infer their impact from file reference changes; generic commands explicitly
-declare whether they affect media dependencies. Naming, curve, numeric and project
-display changes preserve the media revision. Undo restores the revision with its
-project, while fresh edits allocate new revisions across history branches.
+### The three layers of state
+
+The editor keeps three kinds of state apart, because they have different
+lifetimes and different readers.
+
+- **Authored state** includes scene variables, items, effects, and stretch points.
+  The editor exposes borrowed views. Commands change detached items, and the
+  document validates their placement before publishing the batch. The project
+  owns the scene index and removes references when a scene is deleted.
+- **Derived state** includes each variable collection's dependency plan and
+  the evaluation results computed from its definitions.
+- **Session state** includes the playhead, selection, history, and playback
+  state. These stay out of the project file.
+
+A scene shares its variables and their dependency plan through one
+`Arc<SceneVariables>`. Editing a variable invalidates the plan and detaches
+the collection from any snapshots. The evaluation cache compares the
+`VariableRevision` of the current collection with the revision that produced
+each result. The revision holds a weak reference to the collection.
+Two edits made from the same Undo point
+therefore cannot reuse each other's results. Editing an item leaves the
+scene's variable collection intact.
+
+The editor tracks four revisions.
+
+| Revision | Meaning | Restored by Undo |
+|---|---|---|
+| `edit` | Session lifetime; an edit context can tell that it is stale | no |
+| `project` | Identity of the authored project; used by dirty tracking and media discovery | yes |
+| `render` | The rendered image may have changed | no |
+| `property_layout` | Array positions used by existing edit targets | yes |
+
+A rename advances the project revision but not the render revision: the image
+did not change, so the preview keeps its frame.
+
+Two things are deliberately not changed. Undo keeps whole-project snapshots,
+because inverse commands would add more logic than they remove. The layer
+index of a document stays eager, because it is the definition of the order and
+sorting on demand would cost every query.
+
+Model edits check rejectable property and source-mapping values before mutation;
+failed edits leave their target unchanged. Property edits distinguish invalid
+input from an accepted value that makes no change. Complete timing and placement
+validation happens when the detached edit batch is prepared for publication.
+The document stores each item's layer alongside the item and maintains one
+ordered layer index through a shared insertion/replacement path.
+Drag anchors and pointer-to-frame deltas belong to editing commands.
+
+Startup and reset share the project's empty-project constructor. Frame-rate
+parsing and shared frame units live in `zerium_core::time`; conversion of
+authored placements lives with project settings. Timelines, media metadata, image
+sequences, and encoders use one rational `FrameRate` type. File import constructs
+a detached item with its source metadata before ordinary insertion chooses its
+placement.
+
+Media discovery follows the authored project revision. Rapid edit notifications
+are coalesced before resolving the actual sources in a background snapshot.
+Unchanged reader observations reuse their metadata; dependency discovery does
+not clear media caches. Undo restores the project revision, while fresh edits
+allocate new revisions across history branches. Metadata updates advance only
+the render revision, so they do not trigger another dependency discovery pass.
 
 Selection, playhead, and history are session state. Item and effect visibility
 belongs to each authored item or effect; hidden layers belong to the scene's
 document. Visibility is saved and undoable, and applies inside nested scenes to
 both preview and export.
-The playhead stores either an exact stopped frame or a continuous playback time;
+The playhead stores either a stopped `Frame` or a continuous `Time`;
 its displayed frame is derived from that state. Document navigation resets all
-scope-local preview state together. Project frame-rate changes are prepared by
+scope-local preview state together. Selecting a scene with `switch_scene`
+replaces the nesting path in one step. Entering a placed item with
+`enter_scene` extends the current path. Project frame-rate changes are prepared by
 the project and each scene, including the scene's expansion anchor.
-Rendering reads a `TimelineView`; background work receives immutable
-`TimelineSnapshot`s. Project roots, scene collections and individual scene
+
+Discrete positions, intervals and signed displacements use one `Frame` type.
+Items validate nonnegative starts, positive lengths and representable ends; the
+primitive itself permits negative relative positions and displacements. Integer
+lengths no longer use a separate duration type.
+All continuous positions and intervals use the shared `time::Time`, measured in
+seconds. Animation evaluation, timeline geometry, media mapping, signed beat-guide
+offsets and transport/audio clock handoffs pass the same type. Addition, subtraction,
+scaling, interpolation and repeat wrapping preserve the time type; dividing two
+times produces a dimensionless ratio. Frame conversion explicitly supplies the
+cadence. Editing and key selection retain integer comparisons. Continuous evaluation
+uses ordinary floating-point arithmetic for origin shifts and repeat wrapping,
+including times converted from integer frames. It neither reconstructs their
+original frame positions nor snaps values within a tolerance. Rounding error may
+place a sample just before or after a key, loop or clip boundary; evaluation uses
+that computed position, including for discontinuous values.
+Key insertion and movement use `Frame` within the authored track. Multi-track
+moves intersect integer frame offsets and apply them without converting to seconds;
+the edit range is expressed in the anchor track's frames. Timeline snapping uses
+physical distances internally and returns one rounded integer frame offset.
+Repeat occurrence lookup and preview handle priority also use integer frames.
+Motion paths convert their frame boundaries to `Time` when sampling the curve.
+`Time::new` accepts finite numeric seconds, and `Time::from_frame` converts discrete
+positions at their cadence. Audio samples use that same conversion; fractional
+frame inputs scale the `Time` occupied by one frame. Native `Duration` values
+convert through `From<Duration>` at the boundary.
+Audio sample positions also use `Frame` at the stream sample rate. Buffer lengths
+and array indices remain ordinary integers at buffer accesses.
+The `time::clock` OS monotonic-clock adapter exposes `Time`; transport anchors and history
+coalescing timestamps do not retain `Instant` values.
+
+The viewport stores physical time and pixels per second; an FPS change only
+changes conversion of integer frames and whole-frame guides. Playback anchors and
+source mappings no longer cache cadence or retime their continuous positions.
+Media metadata, decoded presentation intervals, decode requests and caches also
+use `Time`. Native timestamps convert at the reader API boundary; `Duration` is
+limited to OS and library calls rather than passed through media state.
+Numeric values occur only at UI,
+plugin-property, legacy-file, sample-clock and shader-parameter boundaries. Input
+constructors reject nonfinite values. Render caches use typed times as keys.
+Negative times are valid for offsets and animation origins; playback rejects them.
+
+Preview and export render immutable `TimelineSnapshot`s. Preview takes the active
+scene as its root. Saving and export use Main. Project roots, scene collections and individual scene
 documents share storage until mutation. Editing a scene or its metadata does not
 clone unrelated document indexes. Instance-wide argument updates locate matching
 items before acquiring mutable access, preserving storage for unrelated items.
 
-`TimelineItem` is authored data. `EvaluatedItem` and `EvaluatedEffect` contain
-sampled values and cannot be passed to editing or persistence APIs. Evaluated
-items retain their source identity separately from their placement-specific ID;
-their interval describes the visible placement. They retain only sampled values
-and display/render metadata; authored curves remain in the document and are
-looked up by source address. Reading or selecting items never materializes values
-back into authored items. Copying or detaching connected properties explicitly
-bakes just their resolved fallbacks into a detached authored copy.
-Single-item effect ordering and aspect-ratio mutations belong to `TimelineItem`;
-the internal `TimelineDocument` locates items and maintains document structure,
-while `TimelineEditor` coordinates project validation, bindings, IDs and Undo.
-Inspector editing metadata such as aspect locks is read from authored items;
-evaluated items carry only sampled values and consumer metadata.
+`TimelineItem` is authored data. Rendering and preview editing handles read
+`SampledProperties` for a specific item or effect at the requested time.
+Authored curves stay with the item and its effects. Disconnecting a property
+or registering creation defaults materializes resolved values; copying items
+or effects keeps their authored values. Property replacement follows the
+scalar's schema. Resizing and retiming edit the tracks held by the item and
+its effects.
+
+`TimelineDocument` validates and publishes detached edits for placement, values,
+and effects. It owns the item lookup and the placement index. Iterating the
+index visits layers in numeric order and items in start-frame order. Intervals
+on the same layer cannot overlap, so a lookup at one point in time needs only
+one binary search per layer. Batch edits check their proposed intervals against
+each other and against the remaining items before publication.
+
+`TimelineEditor` coordinates bindings, IDs and Undo. Project, scene, item, and
+effect identities are distinct newtypes around UUIDs. New and copied objects
+receive UUID v4 identities. Visual and audio evaluation derive the same UUID v5
+identities from parent instances and scene paths.
 
 An item declares playback once, using ordinary property references. All its
 visual, audio, and effect media inputs share the resolved clock. Sequence inputs
-inherit project FPS only when created, then preserve their authored source rate.
-Changing that rate leaves source start and duration in seconds unchanged, so the
-selected images can change.
+copy project FPS only when created, then preserve their authored source rate.
+Every item stores its start and positive duration in integer frames. Source FPS,
+source start, and playback speed edits preserve that interval and its animation
+timing; changing source FPS can select different images. Trimming explicitly
+changes duration and source start, while stretching changes duration and speed.
+Import initializes duration once from source metadata. A project FPS change
+converts every item's start and end to the new frame rate with the same rule.
+Project and scene files store these frame durations explicitly. Migration preserves
+legacy source-derived lengths and removes obsolete source-length overrides when
+their plugin no longer declares the property.
 
 ## Property contracts
 
-`PropertyAddress` identifies an item's value, optionally inside an effect, array
-element, or tuple. Editing, animation, bindings, and persistence share its
-`PropertyPath`. Array elements have stable IDs, so reordering preserves their
-animations and bindings. Property schemas define types, defaults, constraints,
-and editing metadata; see [Properties](../plugin/properties.md).
+`PropertyAddress` identifies a whole property by item ID, optional effect
+instance ID, and property ID. It also identifies an empty array. Calling
+`PropertyAddress::at` with a `PropertyCoord` produces a `ScalarAddress`.
+Coordinates contain zero-based element and component indices. A non-array
+property uses element zero. Single-component elements use component zero.
+`PropertyCoord::SINGLE` selects the component at `(0, 0)`.
 
-All authored item, effect, and scene-instance values use `PropertyOverrides`.
-A missing entry inherits the schema default. Setting a value explicitly preserves
-that override even when it equals the current default; resetting a whole property
-removes it. Evaluation materializes a separate `PropertyValues` read model,
-including defaults, bindings, and animation. Playback properties use the same
-Inspector and authored override storage as other properties.
+Each `TimelineItem` and `EffectInstance` owns its own map of property IDs to
+values. Each property is either one element or an ordered array of elements;
+each element owns its scalar components. There is no project-wide value map
+or flat scalar index. Undo shares unchanged items and property values.
+The effect clipboard holds the effect's authored values, including its tracks,
+binding targets, and stored fallback values.
+Serialization groups values by owner and property. Element and component
+indices are implicit in their positions, and an empty array is an empty list.
+
+Each scalar contains a constant, an animation track, or a scene-variable
+connection with a fallback. Array edits move or remove all components of an
+element together, carrying their tracks and connections. Turning animation off samples the current playhead and stores
+the result as a constant. Position-based editor focus is remapped on array
+edits and cleared when history restores an earlier layout.
+
+The property schema defines the components of one element. See
+[Properties](../plugin/properties.md). Each component pairs its scalar contract
+with its declared default. A non-array property creates one element from those
+defaults. An array adds length bounds and its own list of initial elements.
+An array can have zero elements only if its `min_items`
+is zero. Creation initializes each owner's values from the schema and any
+overrides. Loading uses initial values for properties
+not present in the file. A present property must otherwise be complete.
+Files through v10 can fill gaps through the last saved row using component
+defaults. v11 already rejected partial properties.
+Drawing receives `SampledProperties` with evaluated values only, using the
+same element shape as authored properties. The inspector instead builds
+controls for open sections, reading each scalar by schema and coordinate.
+It creates scalar addresses for edit targets, not for display reads. Timeline
+labels read the item's authored initial value directly, including the fallback
+for a bound property. Address-based evaluation uses `property_value_at` to
+sample animation and resolve scene bindings at an explicit scene time. The
+shader packer reads evaluated values in element order without constructing
+addresses.
+
+`PropertySchema::components` returns scalar schemas in declaration
+order. Each contract specifies the type, constraints, binding and animation
+permissions, and UI metadata. Components of a tuple can use different
+editors. `PropertyConstraints` checks numeric bounds using the representable
+range of each scalar type. A newly pushed element uses its component defaults.
+
+Creation overrides and stored properties share the same checks for element
+count and tuple width. Each scalar must satisfy its contract, including every
+key in an animation and the fallback of a binding. Loading also checks the
+timing of each track against the item's duration. Obsolete saved creation
+defaults can be skipped. Invalid explicit overrides fail.
+
+`edit_property`, `edit_array`, and `update_value_edit` return `Ok(true)` for
+a committed change and `Ok(false)` for a valid operation with no change.
+An error rejects the entire edit. Multi-target edits stage changes on
+detached items and publish them together. Only a committed change advances
+the edit session or updates Undo.
+
+`PropertyError` identifies the property and reports invalid values, coordinates,
+array operations, and writes to a bound or animated component. Schema errors
+carry a `SchemaError` cause. Persistence errors add the owner. Scene graph,
+variable, and binding validation returns `SceneValidationError`. Calculation and
+render failures preserve that cause. JSON conversion for property declarations
+lives in `property/schema/persistence.rs`, using the same adapter structure
+as plugin manifest, item, and effect schemas.
+Each `PropertySchema` has a scalar or fixed-width tuple element and optional
+array bounds and initial values. `ScalarSchema` stores the typed default,
+animation permission where supported, numeric constraints where applicable,
+and the shared UI and binding settings. Array defaults are decoded using
+the declared element type. `PropertySchema::scalar(coord)` resolves one
+component for editing, sampling, and binding.
+
+The shader layout records the original index, byte offset, and GPU type of
+each visible component. Packing and shader generation share these offsets and
+the element stride. Skipping a file or string preserves tuple member names.
+
+Changing a plugin or scene argument's default affects subsequent creation,
+not existing instances. Adding a scene argument initializes its
+value on all existing instances once. Loading fills newly declared properties
+once and stores those values in the reconstructed document.
+Default edits belong to scalar scene arguments. Persistence converts their file
+defaults directly; it does not reconstruct runtime values to rewrite schema defaults.
+
+A `SceneArgument` owns a scalar input schema and separate evaluation limits.
+The input schema validates defaults, instance values, and animation keys.
+`SceneArgumentNumericSettings` can set limits that exclude the authored default.
+The evaluator applies those limits after sampling. Files retain the separate
+`schema` and `limits` fields.
 
 User creation defaults are app preferences keyed by plugin and item/effect type.
 Inspector section menus capture evaluated properties at the playhead;
 curves, connections, effect stacks, placement, and IDs are not preferences.
-File references in preferences use absolute paths, independent of project location.
-New items and effects receive the saved properties as authored overrides before
-timing, aspect ratio, and placement are derived. Source FPS inherits project FPS
-only when no initial value was supplied. File imports subsequently initialize
-source-specific values from the selected asset. Duplication, paste, scene import,
-and project loading preserve their authored data.
-Property reset uses the saved value for that property when available, otherwise
-restores schema inheritance. Resetting a whole aspect-locked tuple adopts the
-reset value's ratio. Registering defaults changes only preferences; item creation
-and property reset remain ordinary undoable project edits. Invalid or obsolete
-saved property values are ignored when they no longer match a plugin schema.
+ Each property stores its values in element and component order. An empty list
+ is an explicit empty array; an omitted property uses its schema default.
+ File references in preferences use absolute paths, independent of project location.
+New items and effects receive saved properties as concrete initial values before
+initial placement length is initialized. Source FPS copies project FPS only when no
+initial value was supplied. File imports also initialize source-specific values
+from the selected asset before insertion. New plugin items, imported media, and
+scene instances use the same document insertion operation, which finds the first
+available space at or after the requested position using the initialized item's
+duration and publishes it only after validation. Collisions move the insertion
+forward; insertion never chooses an earlier gap.
+Creation is one undoable operation, without an intermediate placeholder item.
+Duplication, paste, scene import, and project loading preserve their authored data.
+Registering defaults changes only preferences; item creation remains an ordinary
+undoable project edit. Invalid or obsolete saved property values are ignored when
+they no longer match a plugin schema.
 
 The text placement panel opens from a layer header and directly projects that
 layer's text-bearing items. The chosen plugin type or reusable scene and scalar
@@ -102,11 +303,11 @@ Clear removes the listed timeline items as one undoable edit and returns to the
 import controls; other items are preserved.
 UTF-8 txt import creates one ordinary item per nonempty line, initially three
 seconds long, appended at or after the playhead. Plugin values use user creation
-defaults; scene arguments inherit their definitions. Import is one atomic Undo
-operation. String input uses the shared input store and ordinary property edit
+defaults; scene arguments copy their definitions' initial values. Import is one atomic Undo
+operation. String input uses shared text-input synchronization and ordinary property edit
 history, with changes applied as they are typed.
-Start Here updates a caption's start and an adjacent preceding caption's end in
-one transaction. If necessary, following captions move forward to make room.
+Start Here updates a caption's start, clamped to the preceding caption's end.
+If necessary, following captions move forward to make room in the same transaction.
 The next caption is selected without seeking, so playback can continue while
 stamping starts; the final stamp sets the last end. A marker above the target row
 or below the last row shows which boundary the timing shortcut will update.
@@ -133,14 +334,15 @@ target layer cancels it and releases its operation registration.
 The property inspector folds item properties and each effect independently.
 Fold state belongs to the view, survives selection changes within a scene, and
 resets when changing scenes or projects. Folded effects retain their header
-controls. Folding preserves input drafts and does not change authored properties
-or Undo history.
+controls. Folding discards unfinished input text, cursor positions, and focus;
+authored properties and Undo history are preserved. Switching inspector tabs has
+the same input-state lifetime.
 
-Item and effect access share a resolved property owner. Scene bindings use
-`PropertyAddress` internally, with a separate serialized representation preserving
-the project and clipboard format. Each immutable variable collection has an
-ordered reverse binding index; concrete target schemas are resolved lazily and
-reused within an evaluation scope.
+Connection commands and persisted-scene validation resolve the target
+`ScalarSchema` from the item or effect contract. They share checks for
+animation, bindability, and type compatibility. Bound scalars refer to a
+scene-local variable ID. The scene settings count connections from the
+destination rows.
 
 ### Scene variables and calculations
 
@@ -150,10 +352,14 @@ variables. Main cannot be deleted or placed as an instance.
 A scene owns arguments and calculations in one variable collection:
 
 - Arguments define instance inputs, defaults, and optional evaluation limits.
-  Authored defaults, overrides, and animation keys retain their raw values.
+  Initial defaults, stored instance values, and animation keys retain their raw values.
   Evaluation samples the curve, then applies the limits before consumers read it.
 - Calculations declare an output type, a Rhai script, and named inputs connected
   to other variable IDs. They have no instance input or default value.
+
+Scene settings show each variable in its own section, in the collection's stored
+order. Reordering can cross source kinds. Display order is independent of the
+dependency order used to evaluate calculations.
 
 Main has no parent instance, so its arguments always use their authored defaults
 and act as editable constants. Scene settings present them as values, without
@@ -168,13 +374,16 @@ before deletion.
 
 Evaluation requests only the outputs a consumer needs. Calculation results are
 cached by their connected input values within an immutable scene revision;
-script execution happens outside cache locks. `SceneRuntime` owns calculation
-execution and its caches; `SceneDefinition` owns authored variables and exposes
-scene-level evaluation. Each evaluation has a fresh scope. Scene settings can
+script execution happens outside cache locks. The evaluation domain owns script
+execution, diagnostics, snapshots, and result caches. `SceneDefinition` owns
+an immutable shared variable collection and its dependency plan. Editors and snapshots share a `SceneEvaluationCache`; weak
+references associate results with the exact variable definitions, including
+definitions retained by Undo or background work. Each evaluation has a fresh
+scope. Scene settings can
 request all default outputs, cached once per immutable scene revision. Instance
 evaluation shares the per-calculation cache without storing another full result
 cache for every set of instance arguments.
-The shared [script runtime](../../crates/zerium-core/src/script.rs) limits execution
+The shared [script runtime](../../crates/zerium-core/src/plugin/script.rs) limits execution
 and exposes no imports, dynamic evaluation, time, or randomness. Projects store
 script source. Supported outputs are numbers, integers, booleans, text, and
 colors; integer results require explicit conversion from floats, and colors use
@@ -195,19 +404,29 @@ times; see [Rendering](rendering.md#scene-evaluation-and-render-planning) and
 Grouping copies the variables and calculation dependencies required by the selected
 items, retaining the original definitions in the parent scene. Only arguments
 become public inputs of the new scene.
-Clipboard data retains authored fallbacks and resolved connection values:
-pasting within the source scene preserves connections; pasting elsewhere uses
-the values at copy time. Unconnected instance arguments keep inheriting defaults.
-Paste validates remapped connections before committing.
+Item and effect copies retain authored values and connection targets. Paste
+keeps each connection when the destination scene has a variable with the same ID
+and a compatible binding contract. Missing or incompatible variables leave that
+property disconnected, using its stored value. Connections
+are handled independently, including across scenes; clipboard data does not
+capture resolved connection values. Unconnected instance arguments retain their
+stored values. Paste validates remapped connections before committing.
 
 ### Inspector controls
 
-`ControlTree` describes resolved property controls, including aspect-ratio controls
-for tuples. The inspector and scene settings use keyed
-[`InputStore`](../../crates/zerium/src/ui/components/input/mod.rs) collections to
-own input entities, subscriptions, and unfinished drafts. Input identities
-survive unrelated row changes; model synchronization preserves invalid or
-uncommitted calculation text. Each field keeps its own commit timing.
+Open sections build controls from the current schema and their scalar values,
+including aspect-ratio controls for tuples. Inspector and scene-setting fields use GPUI's keyed element state
+through [`input_view`](../../crates/zerium/src/ui/components/input/view.rs).
+Each visible input owns its entities and subscriptions for consecutive rendered
+frames. Hiding a field discards its unfinished state; showing it again initializes
+it from the model. Model synchronization preserves unfinished text while the
+field stays visible, and replaces it after an actual model change, including Undo.
+The inspector and scene settings use the same string and enum controls.
+String arguments honor `ui.editor` for multiline input and font selection.
+Enum menus display localized labels or the numeric value when a label is absent.
+Each field keeps its own commit timing. Numeric input updates immediately.
+Scene numeric settings keep weak references to the visible fields so default,
+minimum, and maximum edits can read their related drafts without retaining them.
 Numeric controls display authored values and show the applied value when
 argument limits change the result.
 
@@ -230,32 +449,42 @@ and survive seeking outside the item's interval.
 
 Authored key times, repeat periods, and phase offsets use integer frames.
 `AnimationClock` maps these into timeline time and continuous sample positions.
-Ping-pong periods are even; normalized positions are derived for display.
+Ping-pong periods are even. Normalized positions are derived for display.
+The period and phase fields read whole frames directly. A period change preserves
+the original phase in frames, wrapping it into the new period when necessary.
+The increment and decrement buttons change a ping-pong period by two frames.
+Other curve controls step by one.
 
 An exact-key edit changes that key only. Between keys, editing an interval
-endpoint also changes equal neighboring values outward from it; the opposite
+endpoint also changes equal neighboring values outward from it. The opposite
 endpoint stays independent. `AnimationValuePlan` fixes those targets when an
 operation begins, so crossing another value does not recruit more keys.
 Coincident preview handles choose the key nearest the playhead for each axis.
+A variable binding excludes that axis from direct manipulation. The other
+axis can still be dragged independently.
 
-`ValueEdit` owns fixed targets; its shared `EditSession` owns revision validation
-and Undo policy. Animation and timeline gestures use an explicit gesture policy;
-timed text edits use a coalescing policy. Inspector text and step edits coalesce
-by property and authored key using the history timeout.
-Preview gestures and inspector numeric drags keep one operation and one explicit
-Undo group until they end. They read back committed values and stop accepting
-updates after an intervening edit. Pausing within an operation does not split its
-Undo entry. Paste is also one undoable edit.
+`ValueEdit` fixes its editable targets when the gesture starts. Its
+`EditSession` tracks the current edit revision and uses the starting revision
+to identify the Undo group. Each successful update advances the session.
+An unrelated edit, Undo, or scene change invalidates it. A pause during a drag
+keeps the same Undo entry. Inspector text and step edits use a 750 ms timeout
+per property or authored key. Paste creates a single Undo entry.
+
+The timeline retains one active edit for a move, resize, keyframe drag, or
+stretch-point drag. The GPUI drag payload identifies the source pane. Releasing
+the pointer outside the pane also ends the edit. `ItemResizeEdit` captures the
+original intervals, anchor, edge, and resize mode. For snapping, the UI reads
+the IDs to exclude and, during a move, the candidate edge frames.
 
 `ItemMoveEdit` keeps the original items, placements, and source-to-copy ID mapping
-for one drag. It constrains frame and layer deltas for both snapping and commits;
-the UI supplies pointer movement and axis choice. Holding Ctrl
-switches between moving originals and moving copies, including their scene
-bindings and effects; releasing it removes the copies and resumes the move.
-Mode changes commit atomically and share the gesture's Undo entry. While Shift is
-held, movement follows the dominant displacement axis from the drag origin,
-recomputed as the pointer moves. Layer-only moves preserve
-the original frame exactly, including when snapping is enabled.
+for one drag. It constrains frame and layer deltas for both snapping and commits.
+The UI supplies pointer movement and axis choice. Ctrl at the initial pointer
+press fixes whether the drag moves originals or copies, including their scene
+bindings and effects. Changing Ctrl during the drag does not change that choice.
+Copies are created at the first valid destination and subsequent moves share the
+gesture's Undo entry. While Shift is held, movement follows the dominant axis
+of displacement from the drag origin. Layer-only moves preserve the original
+frame exactly, including when snapping is enabled.
 
 The editor's edit revision advances on mutations, Undo/Redo, and document
 navigation. Edit contexts use it so returning to an earlier project state cannot
@@ -265,10 +494,16 @@ content and is restored by Undo, preserving dirty-state comparisons.
 ### Curve interactions
 
 The curve pane displays one segment while retaining the full track for navigation.
-`AnimationEdit` keeps explicit targets and movement limits. Creating an edit is
-read-only; its first mutation begins the Undo entry. Gestures keep their targets
-fixed until release and use `EditSession` to reject updates after unrelated edits.
-Curve interpolation and handle edits affect only the displayed scalar property.
+`AnimationTrackEdit` holds the original scalar track for the active control.
+Interpolation edits affect the selected interval. Each period or phase update
+rescales the original track, so keys that collide at an intermediate period
+can reappear when the period grows again. Text input keeps the same edit until
+Enter or blur, a drag until release, and a step button for one click.
+
+`AnimationStopEdit` groups selected keys by track and intersects their movement
+limits. Only the unselected neighbors of each run constrain its offset, so
+consecutive keys move together. The dope sheet and curve overview snap using
+the animation clock and playhead from the start of the drag.
 
 ### Dope sheet
 
@@ -346,22 +581,24 @@ IDs and inherit scene bindings and visibility. Right halves replace the
 split items in the selection. Other selected items stay selected. The batch is
 one atomic, undoable edit; interval boundaries are not split.
 
-Items with a `playback` declaration store source start, source span, speed, and
-EOF behavior only as ordinary property overrides. Their frame duration is derived
-from source span, speed, and the document FPS. The source interval retains its
-authored precision; only the occupied timeline duration rounds up to whole frames.
-Items without playback store an explicit fixed frame duration. Each item's start
-is always stored in frames. Placement reads receive the document FPS explicitly;
-there is no second authored clock or cached duration in source items.
+All items store their start and duration in integer frames. Playback declarations
+reference ordinary source-start, speed, and EOF properties. `TimeMapping` resolves
+the source start and speed; occupied timeline intervals are read directly from
+the item, without FPS or source-span reconstruction.
 
-`TimeMapping` is the resolved source interval. It performs source/frame conversion,
-trim/stretch calculations, and duration-limit calculations. Property edits update
-overrides and adjust animation intervals immediately, then validate placement as
-one detached edit. Trimming retains speed; stretching retains the source interval
-and changes speed. FPS changes retain playback properties and derive new frame
-durations, while fixed clips retime their stored duration. Scene expansion extends
-source span while preserving speed. Imports initialize timing only from the named
-primary source; later metadata refreshes leave authored ranges unchanged.
+Trimming retains speed and adjusts source start when the left edge moves.
+The available left extension is always rounded down to whole frames, without
+correcting for an authored `f32` source start. Rounding can leave one fewer frame
+available near the source origin. Applying a trim clamps a negative source start
+to zero without an `f32` equality exception.
+Stretching preserves the sampled source interval by changing speed in proportion
+to the old and new frame durations. These operations resize animation intervals
+as part of the same detached item edit. Ordinary speed and source-start property
+edits preserve clip length and animation timing. FPS changes retime every item's
+start and end with the same rational conversion; playback properties stay intact.
+Scene expansion increases the stored frame duration while preserving speed.
+Imports initialize duration once from the named primary source; later metadata
+refreshes leave authored timing unchanged.
 
 - Trimming keeps interior keys. A shrinking boundary adopts keys it crosses
   without interpolation. Extending moves the endpoint when it equals its
@@ -373,49 +610,87 @@ primary source; later metadata refreshes leave authored ranges unchanged.
 Scene expansion inserts time at the definition's stretch point by shifting keys.
 Expansion preserves media speed and repeat behavior. `RenderEvaluation` resolves
 visual placements on demand using the same scene expansion and binding rules as
-the `SceneWalker` used for editor read models, audio, and metadata discovery.
+`walk_scene`, which traverses scenes for audio and media discovery.
 See [Rendering](rendering.md#scene-evaluation-and-render-planning) for visual
 source intervals and [Media and export](media.md) for audio and discovery scopes.
 
 ## Project files and asynchronous operations
 
-Project files store explicit property overrides, frame placement, authored animation
+Project files store complete property values, frame placement, authored animation
 data, and scene variable definitions. Metadata observations and their revisions
 are runtime data and are excluded from project files, scene files, and clipboard data.
 Core validates project and clipboard data; pasted items receive fresh IDs.
+Project, scene, item, and effect IDs serialize as UUID strings.
+Scene references store the scene's UUID directly. Project files retain a separate
+project identity. Loading checks item and effect IDs across all scenes and
+rejects nil and duplicate identities.
+Layer IDs remain numeric row positions. Scene lists place the main scene first,
+then sort by name; selections enumerate items by layer and start frame.
+Clipboard data uses a format marker. Versions 8 and 9 migrate their scalar rows
+to grouped properties; versions 8–10 then migrate to the current version 11.
 Clipboard payloads include their source FPS so placement and animation keys can be
 retimed when pasted into a project with another frame rate. Playback properties
-retain their source interval and speed.
-Loading converts supported file versions to the current representation in memory
-before validating the project. Saving writes format version 10, which stores
-layer, item, and effect visibility. Older projects migrate with everything visible;
-visibility fields are required in the current format.
+retain their source start and speed.
+Saving writes format version 14. Legacy project versions 1–13 and scene
+versions 10–13 remain readable. Since v12, an item's `properties` is saved as an
+object with `item` and `effects` groups, with each property holding elements
+in order. Each element holds its scalar states in component order.
+ Projects through v9 migrate directly to grouped properties. Migration sets
+ missing visibility fields to visible, preserves explicit or source-derived
+ durations, and derives UUIDs from old IDs. It maps old array element IDs to
+ positions and combines values, tracks, and scene connections. Explicit empty
+ arrays remain empty if the schema permits them; required arrays use
+ schema defaults. Dangling element references are rejected.
+ The row migration handles project and scene v10–11 and clipboard v8–9. It
+ fills gaps for v10 documents and v8 clipboard data, and rejects gaps for
+ v11 documents and v9 clipboard data. Completely omitted properties use schema
+ defaults.
+Version 13 keeps the grouped layout and replaces animated render-result start
+and end offsets with their first key's value. Track length is derived from the
+final key, and each key owns its outgoing interpolation.
+Migration checks the old lengths and joins separate interpolation arrays with
+their keys.
+
+Version 14 uses `ui.editor` for scene arguments and omits it for single-line
+input. Migration converts `ui.multiline` to `"multi_line"` when enabled and
+preserves existing font pickers. This runs before earlier migrations decode
+argument schemas.
+
+ Configuration migration converts legacy creation defaults to lists of elements
+ on load. Malformed entries are ignored on load; applying a well-formed default
+ that no longer matches the current schema uses the schema default instead.
 Version-specific transformations live in
-[`project/migration`](../../crates/zerium-core/src/persistence/project/migration/).
+[`project/persistence/migration`](../../crates/zerium-core/src/project/persistence/migration/).
+Each migration owns its conversion helpers, defaults, and rounding rules.
+ The migration entry point reads the format marker and hands current-format
+ JSON to the loader. Project and scene reconstruction validate the same data
+ regardless of the source version.
+Timing migrations read historical scalar tags and adjust keys and their separate
+interpolation arrays directly. They preserve property paths and element IDs;
+later versions convert those representations. Validation against the current
+property and animation contracts runs after the complete migration pipeline.
 Unsupported versions are rejected. The current project representation identifies
 `main_scene` within one `scenes` collection; main and reusable scenes store items
 and variables in the same form. Media observations are rediscovered after loading.
-Scene files (`.scene.zero`) share the project format version and migration pipeline.
-They store a root scene and its reachable
-child scenes, source FPS, and the source project ID as their identity namespace.
+Scene files (`.scene.zero`) use the current project format version. They store
+a root scene, its reachable child scenes, and source FPS.
 Scene files carry a `type: "scene"` marker. Normal Open, scene import, and system file opening
 use the file contents to distinguish scene imports from project replacement;
 existing project formats without a marker remain supported. When opening a file,
 only project replacement asks to discard unsaved changes. The compound suffix is a naming
 convention, so renaming a scene file to `.zero` does not change its behavior.
 They share scene/item serialization and validation with project files, while
-excluding resolution, guides, and playhead state. Legacy scene versions 1 and 2
-correspond to document versions 9 and 10; version 1 migrates with everything visible.
+excluding resolution, guides, and playhead state.
 Media paths remain references,
 using the same relative-path rules as project files; assets and plugins are not
 embedded.
 Import adds independent scene definitions in one undoable edit without replacing
-the current project or placing an instance. Scene and effect IDs are reassigned,
-internal references and effect bindings are remapped, and conflicting scene names
-receive numeric suffixes. Item IDs remain local to each scene document. Frame
-placement, animation, and stretch points retime to the destination FPS, preserving
-seconds to the nearest available frame. Imported definitions can then be placed
-with the existing scene item picker.
+the current project or placing an instance. Imported scenes, items, and effects
+receive fresh IDs, and their property addresses are remapped. Conflicting scene
+names receive numeric suffixes. Frame placement, animation, and stretch points
+retime to the destination FPS, preserving seconds to the nearest available
+frame. Imported definitions can then be placed with the existing scene item
+picker.
 
 The scene library stores absolute file references in `config.json`, independently
 of projects. The Scene menu opens a dedicated library dialog for registration and

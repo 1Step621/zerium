@@ -1,20 +1,19 @@
 //! Real-time device output and the state shared with its mixer worker.
-use super::{AudioPlaybackError, AudioPlaybackEvent};
-use cpal::traits::DeviceTrait as _;
-use std::{
-    collections::VecDeque,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
-    },
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
+
+use cpal::traits::DeviceTrait as _;
+
+use crate::engine::output::audio::AudioPlaybackError;
 
 /// One shared allocation owns the device clock, metering, cancellation and events.
 /// Device failure stops the mixer even when no more output callbacks arrive.
 #[derive(Default)]
 pub(super) struct AudioOutputState {
     played_sample_frames: AtomicU64,
-    events: Mutex<VecDeque<AudioPlaybackEvent>>,
+    device_error: Mutex<Option<String>>,
     levels: [AtomicU32; 2],
     stopped: AtomicBool,
 }
@@ -44,20 +43,11 @@ impl AudioOutputState {
         }
     }
 
-    pub(super) fn push_event(&self, event: AudioPlaybackEvent) {
-        self.events
+    pub(super) fn take_device_error(&self) -> Option<String> {
+        self.device_error
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .push_back(event);
-    }
-
-    pub(super) fn poll_events(&self, out: &mut VecDeque<AudioPlaybackEvent>) {
-        out.extend(
-            self.events
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .drain(..),
-        );
+            .take()
     }
 
     fn handle_stream_error(&self, error: cpal::Error) {
@@ -74,12 +64,12 @@ impl AudioOutputState {
             _ => {
                 // A backend may keep reporting the same failure until the UI
                 // drops its stream. Stop the mixer and queue just the first error.
-                let mut events = self
-                    .events
+                let mut device_error = self
+                    .device_error
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
                 if !self.stopped.swap(true, Ordering::AcqRel) {
-                    events.push_back(AudioPlaybackEvent::DeviceFailed(error.to_string()));
+                    *device_error = Some(error.to_string());
                 }
             }
         }
@@ -110,7 +100,7 @@ pub(super) fn build_output_stream(
         cpal::SampleFormat::U64 => build_stream!(u64),
         cpal::SampleFormat::F32 => build_stream!(f32),
         cpal::SampleFormat::F64 => build_stream!(f64),
-        format => Err(AudioPlaybackError::Configuration(format!(
+        format => Err(AudioPlaybackError::Failed(format!(
             "Unsupported audio output sample format: {format:?}"
         ))),
     }
@@ -139,7 +129,7 @@ fn build_output_stream_for_format<T: cpal::SizedSample + cpal::FromSample<f32>>(
             None,
         )
         .map_err(|error| {
-            AudioPlaybackError::Stream(format!("Failed to create audio output: {error}"))
+            AudioPlaybackError::Failed(format!("Failed to create audio output: {error}"))
         })
 }
 

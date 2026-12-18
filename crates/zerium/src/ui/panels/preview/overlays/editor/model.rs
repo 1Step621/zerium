@@ -1,261 +1,297 @@
-use super::*;
-use zerium_core::plugin::EditorCapability;
-use zerium_core::property::ScalarPropertyType;
+use zerium_core::{
+    plugin::EditorCapability,
+    project::{RenderPropertyTarget, SampledProperties},
+    property::PropertyCoord,
+    time::Time,
+};
+
+use crate::{app::transport::TransportMode, ui::panels::preview::overlays::editor::*};
 
 impl Preview {
-    pub(in crate::ui::panels::preview) fn selected_editor_overlay(
+    pub(super) fn selected_editor_overlay(
         &self,
-        frame: Frame,
         cx: &Context<Self>,
     ) -> Option<PreviewEditorOverlay> {
-        if self.transport.read(cx).is_playing() {
+        if self.editor_overlay_hidden
+            || self.color_pick.is_some()
+            || matches!(self.transport.read(cx).mode(), TransportMode::Playing(_))
+        {
             return None;
         }
         let editor = self.editor.read(cx);
-        let selected = editor.active_selected_items();
-        let [selected] = selected.as_slice() else {
-            return None;
+        let frame = editor.playhead();
+        let focused_effect = self.inspector_selection.read(cx).effect(editor);
+        let (selected, effect_id) = match focused_effect {
+            Some((item_id, effect_id)) => (editor.item(item_id)?, Some(effect_id)),
+            None => {
+                let mut selected = editor
+                    .selected_item_ids()
+                    .into_iter()
+                    .filter_map(|id| editor.item(id))
+                    .filter(|item| item.contains(frame));
+                let item = selected.next()?;
+                if selected.next().is_some() {
+                    return None;
+                }
+                (item, None)
+            }
         };
-        let current = editor
-            .active_items_at(frame)
-            .into_iter()
-            .find_map(|(_, item)| (item.source_id == selected.id).then_some(item))?;
-        let effect_id = editor.active_edit_effect();
-        let (editors, properties) = match effect_id {
+        if selected.scene_id().is_some() || !selected.contains(frame) {
+            return None;
+        }
+        let time = Time::from_frame(frame, editor.frame_rate());
+        let target = effect_id.map_or(RenderPropertyTarget::Item, RenderPropertyTarget::Effect);
+        let current = editor.preview_snapshot().render_evaluation().properties(
+            &[selected.id()],
+            time,
+            target,
+        )?;
+        OverlaySource {
+            editor,
+            item: selected,
+            current: current.values(),
+            effect_id,
+            frame,
+        }
+        .build()
+    }
+}
+
+/// Authored values and the displayed frame used to construct overlay tools.
+struct OverlaySource<'a> {
+    editor: &'a TimelineEditor,
+    item: &'a TimelineItem,
+    current: &'a SampledProperties,
+    effect_id: Option<EffectInstanceId>,
+    frame: Frame,
+}
+
+impl OverlaySource<'_> {
+    fn build(&self) -> Option<PreviewEditorOverlay> {
+        let (editors, properties) = match self.effect_id {
             Some(effect_id) => {
-                let effect = selected
-                    .effects
-                    .iter()
-                    .find(|effect| effect.id == effect_id)?;
+                let effect = self.item.effect(effect_id)?;
                 (effect.schema().editor(), effect.schema().properties())
             }
             None => {
-                let schema = selected.schema()?;
+                let schema = self.item.schema()?;
                 (schema.editor(), schema.properties())
             }
         };
         let property = |id: &str| properties.iter().find(|property| property.id() == id);
-        let position_property = editors.iter().find_map(|editor| match editor {
-            EditorCapability::Position { property: id } => property(id),
-            _ => None,
-        });
-        let size_editor = editors.iter().find_map(|editor| match editor {
-            EditorCapability::Size {
-                property: id,
-                position,
-                origin,
-            } => Some((property(id)?, position.as_str(), origin.as_deref())),
-            _ => None,
-        });
-        let points_editor = editors.iter().find_map(|editor| match editor {
-            EditorCapability::Points {
-                property: id,
-                position,
-                size,
-                origin,
-            } => Some((
-                property(id)?,
-                position.as_str(),
-                size.as_str(),
-                origin.as_deref(),
-            )),
-            _ => None,
-        });
-        let spline_editor = editors.iter().find_map(|editor| match editor {
-            EditorCapability::Spline {
-                points,
-                position,
-                size,
-                tension,
-                closed,
-                origin,
-            } => Some((points, position, size, tension, closed, origin.as_deref())),
-            _ => None,
-        });
-        let current_properties = current.property_values(effect_id)?;
-
-        let spline_path = (|| {
-            let (points, position, size, tension, closed, origin) = spline_editor?;
-            let size = item_size(&current, effect_id, size)?;
-            let center = item_center(&current, effect_id, position, size, origin);
-            let PropertyValue::Array(elements) = current_properties.property(points)? else {
-                return None;
-            };
-            let points = elements
-                .iter()
-                .map(|element| {
-                    let point = f32_pair(element.value())?;
-                    point.iter().all(|value| value.is_finite()).then_some([
-                        center[0] + (point[0] / 100. - 0.5) * size[0],
-                        center[1] + (point[1] / 100. - 0.5) * size[1],
-                    ])
-                })
-                .collect::<Option<Vec<_>>>()?;
-            let tension = current_properties.property(tension)?.as_f32()?;
-            let closed = current_properties.property(closed)?.as_bool()?;
-            tension
-                .is_finite()
-                .then(|| sample(&points, tension, closed))
-        })()
-        .unwrap_or_default();
-
-        let mut controls = Vec::new();
-        let mut motion_paths = Vec::new();
-        if let Some(property) = position_property {
-            let position = item_position(&current, effect_id, property.id());
-            controls.extend(
-                scalar_values(
-                    selected,
-                    &current,
-                    effect_id,
-                    property,
-                    None,
-                    TimelineTime::from_frame(frame),
-                )
-                .into_iter()
-                .map(|scalar| {
-                    let mut anchor = position;
-                    anchor[scalar.axis()] = scalar.value;
-                    PreviewControl {
-                        position: anchor,
-                        kind: PreviewControlKind::Scalar {
-                            scalar,
-                            units_per_value: 1.,
-                        },
-                    }
-                }),
-            );
-            if (0..2).any(|axis| {
-                selected
-                    .animation_track(effect_id, property.id(), None, Some(axis))
-                    .is_some()
-            }) {
-                motion_paths = build_motion_paths(editor, selected, effect_id, property);
-            }
-        }
-
-        let mut bounds = None;
-        if let Some((property, position, origin)) = size_editor
-            && let Some(size) = item_size(&current, effect_id, property.id())
-        {
-            let position = item_position(&current, effect_id, position);
-            let origin = item_origin(&current, effect_id, origin);
-            let center = [0, 1].map(|axis| position[axis] + (0.5 - origin[axis]) * size[axis]);
-            bounds = Some(PreviewBounds { center, size });
-            let scalars = scalar_values(
-                selected,
-                &current,
-                effect_id,
-                property,
-                None,
-                TimelineTime::from_frame(frame),
-            );
-            for scalar in &scalars {
-                for side in [0., 1.] {
-                    if let Some(control) =
-                        size_control(scalar.clone(), position, center, origin, side)
-                    {
-                        controls.push(control);
+        let mut overlay = PreviewEditorOverlay::default();
+        let mut position_controls = Vec::new();
+        let mut size_controls = Vec::new();
+        let mut point_controls = Vec::new();
+        for tool in editors {
+            match tool {
+                EditorCapability::Position { property: id } => {
+                    if let Some(property) = property(id) {
+                        (position_controls, overlay.motion_paths) = self.position(property);
                     }
                 }
+                EditorCapability::Size {
+                    property: id,
+                    position,
+                    origin,
+                } => {
+                    if let Some((bounds, controls)) = property(id)
+                        .and_then(|property| self.size(property, position, origin.as_deref()))
+                    {
+                        overlay.bounds = Some(bounds);
+                        size_controls = controls;
+                    }
+                }
+                EditorCapability::Points {
+                    property: id,
+                    position,
+                    size,
+                    origin,
+                } => {
+                    if let Some((points, controls)) = property(id).and_then(|property| {
+                        self.points(property, position, size, origin.as_deref())
+                    }) {
+                        overlay.points = points;
+                        point_controls = controls;
+                    }
+                }
+                EditorCapability::Spline {
+                    points,
+                    position,
+                    size,
+                    origin,
+                    tension,
+                    closed,
+                } => {
+                    overlay.spline_path = self
+                        .spline_path(points, position, size, origin.as_deref(), tension, closed)
+                        .unwrap_or_default();
+                }
+                EditorCapability::Label { .. } => {}
             }
-            controls.extend(size_corner_controls(
-                selected, &scalars, position, origin, property,
-            ));
         }
-
-        let mut points = Vec::new();
-        if let Some((property, position, size, origin)) = points_editor
-            && let Some(size) = item_size(&current, effect_id, size)
-            && let Some(PropertyValue::Array(elements)) = current_properties.property(property.id())
-        {
-            let center = item_center(&current, effect_id, position, size, origin);
-            for element in elements {
-                let Some(point) = f32_pair(element.value())
-                    .filter(|value| value.iter().all(|value| value.is_finite()))
-                else {
-                    continue;
-                };
-                let anchor =
-                    [0, 1].map(|axis| center[axis] + (point[axis] / 100. - 0.5) * size[axis]);
-                points.push(anchor);
-                controls.extend(
-                    scalar_values(
-                        selected,
-                        &current,
-                        effect_id,
-                        property,
-                        Some(element.element_id()),
-                        TimelineTime::from_frame(frame),
-                    )
-                    .into_iter()
-                    .map(|scalar| point_control(scalar, anchor, center, size)),
-                );
-            }
-        }
-
-        (!controls.is_empty() || bounds.is_some() || !points.is_empty() || !spline_path.is_empty())
-            .then_some(PreviewEditorOverlay {
-                controls,
-                bounds,
-                points,
-                motion_paths,
-                spline_path,
-            })
+        // Keep hit-test tie breaking independent of the declaration order.
+        overlay.controls = position_controls
+            .into_iter()
+            .chain(size_controls)
+            .chain(point_controls)
+            .collect();
+        (!overlay.controls.is_empty()
+            || overlay.bounds.is_some()
+            || !overlay.points.is_empty()
+            || !overlay.spline_path.is_empty())
+        .then_some(overlay)
     }
-}
 
-fn scalar_values(
-    item: &TimelineItem,
-    current: &EvaluatedItem,
-    effect_id: Option<EffectInstanceId>,
-    property: &PropertySchema,
-    element_id: Option<PropertyElementId>,
-    time: TimelineTime,
-) -> Vec<PreviewScalarValue> {
-    let mut values = Vec::new();
-    for axis in 0..2 {
-        let address = PropertyAddress {
-            item_id: item.id,
-            effect_id,
-            property_id: property.id().to_owned(),
-            element_id,
-            scalar_index: Some(axis),
-        };
-        if let Some(track) = item.animation_track(effect_id, property.id(), element_id, Some(axis))
-        {
-            let frame = item.animation_clock(track).local_frame_at(time);
-            values.extend(
-                track
-                    .stops()
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, stop)| {
-                        let value = stop.value().numeric_scalar()? as f32;
-                        value.is_finite().then_some(PreviewScalarValue {
+    fn position(&self, property: &PropertySchema) -> (Vec<PreviewControl>, Vec<Vec<[f32; 2]>>) {
+        let position = item_position(self.current, property.id());
+        let controls = self
+            .scalars(property, 0)
+            .into_iter()
+            .flatten()
+            .map(|scalar| {
+                let mut anchor = position;
+                anchor[scalar.axis()] = scalar.value;
+                PreviewControl {
+                    position: anchor,
+                    kind: PreviewControlKind::Scalar {
+                        scalar,
+                        units_per_value: 1.,
+                    },
+                }
+            })
+            .collect();
+        (controls, self.motion_paths(property))
+    }
+
+    fn size(
+        &self,
+        property: &PropertySchema,
+        position: &str,
+        origin: Option<&str>,
+    ) -> Option<(PreviewBounds, Vec<PreviewControl>)> {
+        let size = item_size(self.current, property.id())?;
+        let position = item_position(self.current, position);
+        let origin = item_origin(self.current, origin);
+        let center = [0, 1].map(|axis| position[axis] + (0.5 - origin[axis]) * size[axis]);
+        let scalars = self.scalars(property, 0);
+        let mut controls = Vec::new();
+        for scalar in scalars.iter().flatten() {
+            for side in [0., 1.] {
+                if let Some(control) = size_control(scalar.clone(), position, center, origin, side)
+                {
+                    controls.push(control);
+                }
+            }
+        }
+        controls.extend(self.size_corner_controls(&scalars, position, origin, property));
+        Some((PreviewBounds { center, size }, controls))
+    }
+
+    fn points(
+        &self,
+        property: &PropertySchema,
+        position: &str,
+        size: &str,
+        origin: Option<&str>,
+    ) -> Option<(Vec<[f32; 2]>, Vec<PreviewControl>)> {
+        let size = item_size(self.current, size)?;
+        let center = item_center(self.current, position, size, origin);
+        let values = self.current;
+        let len = values.array_len(property.id())?;
+        let mut points = Vec::new();
+        let mut controls = Vec::new();
+        for index in 0..len {
+            let Some(point) = f32_pair(values, property.id(), index) else {
+                continue;
+            };
+            let anchor = point_position(point, center, size);
+            points.push(anchor);
+            controls.extend(
+                self.scalars(property, index)
+                    .into_iter()
+                    .flatten()
+                    .map(|scalar| point_control(scalar, anchor, center, size)),
+            );
+        }
+        Some((points, controls))
+    }
+
+    fn spline_path(
+        &self,
+        points: &str,
+        position: &str,
+        size: &str,
+        origin: Option<&str>,
+        tension: &str,
+        closed: &str,
+    ) -> Option<Vec<[f32; 2]>> {
+        let size = item_size(self.current, size)?;
+        let center = item_center(self.current, position, size, origin);
+        let properties = self.current;
+        let len = properties.array_len(points)?;
+        let points = (0..len)
+            .map(|index| {
+                Some(point_position(
+                    f32_pair(properties, points, index)?,
+                    center,
+                    size,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let tension = properties.get(tension)?.as_f32()?;
+        let closed = properties.get(closed)?.as_bool()?;
+        tension
+            .is_finite()
+            .then(|| sample(&points, tension, closed))
+    }
+
+    /// Keep the axes separate so corners can pair the keys of the same frame.
+    fn scalars(&self, property: &PropertySchema, element: usize) -> [Vec<PreviewScalarValue>; 2] {
+        [0, 1].map(|axis| {
+            let coord = PropertyCoord::new(element, axis);
+            let address = ScalarAddress::new(self.item.id(), self.effect_id, property.id(), coord);
+            let mut values = Vec::new();
+            if let Some(track) = self.editor.animation_track(&address) {
+                let frame = self
+                    .item
+                    .animation_clock(track, self.editor.frame_rate())
+                    .local_frame_at(self.frame);
+                for (index, stop) in track.stops().iter().enumerate() {
+                    if let Some(value) = finite_number(stop.value()) {
+                        values.push(PreviewScalarValue {
                             address: address.clone(),
                             value,
                             stop: Some(index),
-                            time_distance: (stop.frame().get() as f64 - frame).abs(),
-                        })
-                    }),
-            );
-        } else if let Some(value) = current
-            .property_values(effect_id)
-            .and_then(|values| address.path().value(values))
-            .and_then(|value| value.numeric_scalar())
-            .map(|value| value as f32)
-            .filter(|value| value.is_finite())
-        {
-            values.push(PreviewScalarValue {
-                address,
-                value,
-                stop: None,
-                time_distance: 0.,
-            });
-        }
+                            frame_distance: (stop.frame() - frame).abs(),
+                        });
+                    }
+                }
+            } else if self.editor.binding_for(&address).is_none()
+                && let Some(value) = self
+                    .current
+                    .get_at(property.id(), coord)
+                    .and_then(finite_number)
+            {
+                values.push(PreviewScalarValue {
+                    address,
+                    value,
+                    stop: None,
+                    frame_distance: Frame::ZERO,
+                });
+            }
+            values
+        })
     }
-    values
+}
+
+fn finite_number(value: &ScalarValue) -> Option<f32> {
+    let value = value.as_number()? as f32;
+    value.is_finite().then_some(value)
+}
+
+fn point_position(point: [f32; 2], center: [f32; 2], size: [f32; 2]) -> [f32; 2] {
+    [0, 1].map(|axis| center[axis] + (point[axis] / 100. - 0.5) * size[axis])
 }
 
 fn size_control(
@@ -281,88 +317,73 @@ fn size_control(
     })
 }
 
-fn size_corner_controls(
-    item: &TimelineItem,
-    scalars: &[PreviewScalarValue],
-    position: [f32; 2],
-    origin: [f32; 2],
-    property: &PropertySchema,
-) -> Vec<PreviewControl> {
-    let [Some(width_bounds), Some(height_bounds)] = [0, 1].map(|axis| {
-        property
-            .configuration_constraints(Some(axis))
-            .numeric_bounds(&ScalarPropertyType::F32)
-    }) else {
-        return Vec::new();
-    };
-    let key_time = |scalar: &PreviewScalarValue| {
-        let address = &scalar.address;
-        let track = item.animation_track(
-            address.effect_id,
-            &address.property_id,
-            address.element_id,
-            address.scalar_index,
-        )?;
-        let stop = track.stops().get(scalar.stop?)?;
-        Some(item.animation_clock(track).key_time_at(stop.frame()))
-    };
-    let [mut widths, mut heights] = [0, 1].map(|axis| {
-        scalars
-            .iter()
-            .filter(move |scalar| scalar.axis() == axis)
-            .peekable()
-    });
-    let mut controls = Vec::new();
-    while let (Some(&width), Some(&height)) = (widths.peek(), heights.peek()) {
-        if let (Some(width_time), Some(height_time)) = (key_time(width), key_time(height)) {
-            match width_time.frames().total_cmp(&height_time.frames()) {
-                std::cmp::Ordering::Less => {
-                    widths.next();
-                    continue;
+impl OverlaySource<'_> {
+    fn size_corner_controls(
+        &self,
+        scalars: &[Vec<PreviewScalarValue>; 2],
+        position: [f32; 2],
+        origin: [f32; 2],
+        property: &PropertySchema,
+    ) -> Vec<PreviewControl> {
+        let [Some(width_bounds), Some(height_bounds)] = [0, 1].map(|axis| {
+            let scalar = property.scalar(PropertyCoord::new(0, axis))?;
+            scalar.constraints().bounds(&scalar.ty())
+        }) else {
+            return Vec::new();
+        };
+        let key_frame = |scalar: &PreviewScalarValue| {
+            let index = scalar.stop?;
+            let track = self.editor.animation_track(&scalar.address)?;
+            let clock = self.item.animation_clock(track, self.editor.frame_rate());
+            Some(clock.key_frame_at(track.stops()[index].frame()))
+        };
+        let [mut widths, mut heights] = scalars.each_ref().map(Vec::as_slice);
+        let mut controls = Vec::new();
+        while let (Some(width), Some(height)) = (widths.first(), heights.first()) {
+            if let (Some(x), Some(y)) = (key_frame(width), key_frame(height)) {
+                match x.cmp(&y) {
+                    std::cmp::Ordering::Less => {
+                        widths = &widths[1..];
+                        continue;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        heights = &heights[1..];
+                        continue;
+                    }
+                    std::cmp::Ordering::Equal => {}
                 }
-                std::cmp::Ordering::Greater => {
-                    heights.next();
+            }
+            for corner in [[0, 0], [1, 0], [0, 1], [1, 1]] {
+                let Some(scale) = PreviewSizeScale::new(
+                    [width.value, height.value],
+                    corner,
+                    origin,
+                    [width_bounds, height_bounds],
+                ) else {
                     continue;
-                }
-                std::cmp::Ordering::Equal => {}
+                };
+                controls.push(PreviewControl {
+                    position: [0, 1].map(|axis| position[axis] + scale.direction[axis] as f32),
+                    kind: PreviewControlKind::SizeCorner {
+                        scalars: [width.clone(), height.clone()],
+                        corner,
+                        scale,
+                    },
+                });
+            }
+            // Fixed axes are reused for every key on the animated axis.
+            if width.stop.is_some() {
+                widths = &widths[1..];
+            }
+            if height.stop.is_some() {
+                heights = &heights[1..];
+            }
+            if width.stop.is_none() && height.stop.is_none() {
+                break;
             }
         }
-        let time_distance = match (width.stop, height.stop) {
-            (Some(_), None) => width.time_distance,
-            (None, _) => height.time_distance,
-            _ => width.time_distance.min(height.time_distance),
-        };
-        for corner in [[0, 0], [1, 0], [0, 1], [1, 1]] {
-            let Some(scale) = PreviewSizeScale::new(
-                [width.value, height.value],
-                corner,
-                origin,
-                [width_bounds, height_bounds],
-            ) else {
-                continue;
-            };
-            controls.push(PreviewControl {
-                position: [0, 1].map(|axis| position[axis] + scale.direction[axis] as f32),
-                kind: PreviewControlKind::SizeCorner {
-                    scalars: [width.clone(), height.clone()],
-                    corner,
-                    scale,
-                    time_distance,
-                },
-            });
-        }
-        // Fixed axes are reused for every key on the animated axis.
-        if width.stop.is_some() {
-            widths.next();
-        }
-        if height.stop.is_some() {
-            heights.next();
-        }
-        if width.stop.is_none() && height.stop.is_none() {
-            break;
-        }
+        controls
     }
-    controls
 }
 
 fn point_control(
@@ -386,65 +407,81 @@ fn point_control(
 const MAX_PATH_WINDOWS: usize = 64;
 const SAMPLES_PER_SEGMENT: usize = 32;
 
-fn build_motion_paths(
-    editor: &zerium_core::timeline::TimelineEditor,
-    item: &TimelineItem,
-    effect_id: Option<EffectInstanceId>,
-    property: &PropertySchema,
-) -> Vec<Vec<[f32; 2]>> {
-    let tracks = (0..2)
-        .filter_map(|axis| item.animation_track(effect_id, property.id(), None, Some(axis)))
-        .map(|track| (item.animation_clock(track), track))
-        .collect::<Vec<_>>();
-    let span = item.duration(editor.frame_rate()).get().saturating_sub(1) as f64;
-    let window_span = tracks.iter().map(|(clock, _)| clock.span_frames()).fold(
-        item.duration(editor.frame_rate()).animation_span().get() as f64,
-        f64::min,
-    );
-    let windows = (span / window_span).ceil() as usize;
-    let stride = windows.div_ceil(MAX_PATH_WINDOWS).max(1);
-    let mut indices = (0..windows).step_by(stride).collect::<Vec<_>>();
-    if indices.last().copied() != windows.checked_sub(1)
-        && let Some(last) = windows.checked_sub(1)
-    {
-        indices.push(last);
-    }
-    let mut paths = Vec::new();
-    for index in indices {
-        let start =
-            TimelineTime::from_frames(item.start().get() as f64 + index as f64 * window_span);
-        let end = TimelineTime::from_frames(
-            item.start().get() as f64 + ((index + 1) as f64 * window_span).min(span),
-        );
-        let mut boundaries = vec![start, end];
-        for (clock, track) in &tracks {
-            for stop in track.stops() {
-                boundaries.extend(clock.occurrences(stop.frame(), start, end));
+impl OverlaySource<'_> {
+    fn motion_paths(&self, property: &PropertySchema) -> Vec<Vec<[f32; 2]>> {
+        let Self {
+            editor,
+            item,
+            effect_id,
+            ..
+        } = *self;
+        let tracks = (0..2)
+            .filter_map(|axis| {
+                editor.animation_track(&ScalarAddress::new(
+                    item.id(),
+                    effect_id,
+                    property.id(),
+                    PropertyCoord::new(0, axis),
+                ))
+            })
+            .map(|track| (item.animation_clock(track, editor.frame_rate()), track))
+            .collect::<Vec<_>>();
+        if tracks.is_empty() {
+            return Vec::new();
+        }
+        let span = (item.duration() - Frame::ONE).max(Frame::ZERO);
+        let window_span = tracks
+            .iter()
+            .map(|(_, track)| track.span())
+            .fold(span.max(Frame::ONE), Frame::min);
+        let windows = ((span.get() + window_span.get() - 1) / window_span.get()) as usize;
+        let stride = windows.div_ceil(MAX_PATH_WINDOWS).max(1);
+        let mut indices = (0..windows).step_by(stride).collect::<Vec<_>>();
+        if let (previous, Some(last)) = (indices.last().copied(), windows.checked_sub(1))
+            && previous != Some(last)
+        {
+            indices.push(last);
+        }
+        let mut paths = Vec::new();
+        for index in indices {
+            let start = item.start() + window_span * index as i128;
+            let end = item.start() + (window_span * (index + 1) as i128).min(span);
+            let mut boundaries = vec![start, end];
+            for (clock, track) in &tracks {
+                for stop in track.stops() {
+                    boundaries.extend(clock.occurrences(stop.frame(), start, end));
+                }
+            }
+            boundaries.sort();
+            boundaries.dedup();
+            // Sample each interval without its right endpoint, then append the
+            // final endpoint once. Shared boundaries never need deduplication.
+            let mut path = Vec::new();
+            let mut sample_at = |time| {
+                let reader = editor.property_reader(item, time);
+                let component = |axis| {
+                    let value = reader.value(effect_id, property, PropertyCoord::new(0, axis))?;
+                    finite_number(&value)
+                };
+                if let (Some(x), Some(y)) = (component(0), component(1)) {
+                    path.push([x, y]);
+                }
+            };
+            let rate = editor.frame_rate();
+            for interval in boundaries.windows(2) {
+                let start = Time::from_frame(interval[0], rate);
+                let end = Time::from_frame(interval[1], rate);
+                for sample in 0..SAMPLES_PER_SEGMENT {
+                    sample_at(start.interpolate(end, sample as f64 / SAMPLES_PER_SEGMENT as f64));
+                }
+            }
+            sample_at(Time::from_frame(end, rate));
+            if !path.is_empty() {
+                paths.push(path);
             }
         }
-        boundaries.sort_by(|left, right| left.frames().total_cmp(&right.frames()));
-        boundaries.dedup();
-        // Sample each interval without its right endpoint, then append the
-        // final endpoint once. Shared boundaries never need deduplication.
-        let path = boundaries
-            .windows(2)
-            .flat_map(|interval| {
-                let [start, end] = [interval[0], interval[1]];
-                (0..SAMPLES_PER_SEGMENT).map(move |sample| {
-                    start.offset(
-                        (end.frames() - start.frames()) * sample as f64
-                            / SAMPLES_PER_SEGMENT as f64,
-                    )
-                })
-            })
-            .chain(boundaries.last().copied())
-            .filter_map(|time| position_at_time(editor, item, effect_id, property, time))
-            .collect::<Vec<_>>();
-        if !path.is_empty() {
-            paths.push(path);
-        }
+        paths
     }
-    paths
 }
 
 // Match the spline segment and chord sampling used by the built-in shaders.
@@ -516,81 +553,41 @@ fn length(a: [f32; 2]) -> f32 {
     a[0].hypot(a[1])
 }
 
-fn f32_pair(value: &PropertyValue) -> Option<[f32; 2]> {
-    Some([
-        value.scalar_at(Some(0))?.numeric_scalar()? as f32,
-        value.scalar_at(Some(1))?.numeric_scalar()? as f32,
-    ])
+fn f32_pair(values: &SampledProperties, id: &str, element_index: usize) -> Option<[f32; 2]> {
+    let component = |index| {
+        let coord = PropertyCoord::new(element_index, index);
+        finite_number(values.get_at(id, coord)?)
+    };
+    Some([component(0)?, component(1)?])
 }
 
-fn item_position(
-    item: &EvaluatedItem,
-    effect_id: Option<EffectInstanceId>,
-    property_id: &str,
-) -> [f32; 2] {
-    item.property_values(effect_id)
-        .and_then(|properties| properties.property(property_id))
-        .and_then(f32_pair)
-        .filter(|value| value.iter().all(|value| value.is_finite()))
-        .unwrap_or([0., 0.])
+fn item_position(properties: &SampledProperties, property_id: &str) -> [f32; 2] {
+    f32_pair(properties, property_id, 0).unwrap_or([0., 0.])
 }
 
-fn item_origin(
-    item: &EvaluatedItem,
-    effect_id: Option<EffectInstanceId>,
-    property_id: Option<&str>,
-) -> [f32; 2] {
-    property_id
-        .and_then(|id| item.property_values(effect_id)?.property(id))
-        .and_then(|value| {
-            let PropertyValue::Tuple(values) = value else {
-                return None;
-            };
-            let [PropertyValue::Enum(x), PropertyValue::Enum(y)] = values.as_slice() else {
-                return None;
-            };
-            Some([*x as f32 * 0.5, *y as f32 * 0.5])
-        })
-        .unwrap_or([0.5, 0.5])
+fn item_origin(properties: &SampledProperties, property_id: Option<&str>) -> [f32; 2] {
+    let component = |index| {
+        let coord = PropertyCoord::new(0, index);
+        let value = properties.get_at(property_id?, coord)?.as_enum()?;
+        Some(value as f32 * 0.5)
+    };
+    match (component(0), component(1)) {
+        (Some(x), Some(y)) => [x, y],
+        _ => [0.5, 0.5],
+    }
 }
 
 fn item_center(
-    item: &EvaluatedItem,
-    effect_id: Option<EffectInstanceId>,
+    properties: &SampledProperties,
     position: &str,
     size: [f32; 2],
     origin: Option<&str>,
 ) -> [f32; 2] {
-    let position = item_position(item, effect_id, position);
-    let origin = item_origin(item, effect_id, origin);
+    let position = item_position(properties, position);
+    let origin = item_origin(properties, origin);
     [0, 1].map(|axis| position[axis] + (0.5 - origin[axis]) * size[axis])
 }
 
-fn position_at_time(
-    editor: &zerium_core::timeline::TimelineEditor,
-    item: &TimelineItem,
-    effect_id: Option<EffectInstanceId>,
-    property: &PropertySchema,
-    time: TimelineTime,
-) -> Option<[f32; 2]> {
-    f32_pair(&editor.evaluated_property_value(
-        &PropertyAddress {
-            item_id: item.id,
-            effect_id,
-            property_id: property.id().to_owned(),
-            element_id: None,
-            scalar_index: None,
-        },
-        time,
-    )?)
-    .filter(|value| value.iter().all(|value| value.is_finite()))
-}
-
-fn item_size(
-    item: &EvaluatedItem,
-    effect_id: Option<EffectInstanceId>,
-    property_id: &str,
-) -> Option<[f32; 2]> {
-    f32_pair(item.property_values(effect_id)?.property(property_id)?)
-        .filter(|value| value.iter().all(|value| value.is_finite() && *value > 0.))
+fn item_size(properties: &SampledProperties, property_id: &str) -> Option<[f32; 2]> {
+    f32_pair(properties, property_id, 0).filter(|value| value.iter().all(|value| *value > 0.))
 }

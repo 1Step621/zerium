@@ -1,5 +1,4 @@
-use crate::timeline::TimeMapping;
-use std::time::Duration;
+use crate::{media::TimeMapping, time::Time};
 
 /// How a media input behaves after its source ends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -11,69 +10,85 @@ pub enum MediaEndBehavior {
 }
 
 /// Per-input time mapping and behavior at the reader's actual end of stream.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MediaPlayback {
     mapping: TimeMapping,
+    item_duration: Time,
     end_behavior: MediaEndBehavior,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MediaSample {
-    pub time: Duration,
+    pub time: Time,
     /// A held video frame; audio is silent here.
     pub held: bool,
 }
 
+/// Audio uses the same item timing as video and can preserve the original pitch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AudioPlayback {
+    timing: MediaPlayback,
+    preserve_pitch: bool,
+}
+
+impl AudioPlayback {
+    pub fn new(timing: MediaPlayback, preserve_pitch: bool) -> Self {
+        Self {
+            timing,
+            preserve_pitch,
+        }
+    }
+
+    pub fn timing(self) -> MediaPlayback {
+        self.timing
+    }
+
+    pub fn preserve_pitch(self) -> bool {
+        self.preserve_pitch
+    }
+}
+
 impl MediaPlayback {
-    pub(crate) fn new(mapping: TimeMapping, end_behavior: MediaEndBehavior) -> Self {
+    pub(crate) fn new(
+        mapping: TimeMapping,
+        end_behavior: MediaEndBehavior,
+        item_duration: Time,
+    ) -> Self {
         Self {
             mapping,
+            item_duration,
             end_behavior,
         }
     }
 
-    pub fn mapping(self) -> TimeMapping {
-        self.mapping
-    }
-
-    pub fn source_span(self) -> f64 {
-        self.mapping.source_span()
+    pub fn item_duration(self) -> Time {
+        self.item_duration
     }
 
     pub fn speed(self) -> f64 {
         self.mapping.speed()
     }
 
-    pub fn source_seconds(self, local_seconds: f64) -> f64 {
-        self.mapping.source_seconds(local_seconds)
-    }
-
-    pub fn end_behavior(self) -> MediaEndBehavior {
-        self.end_behavior
-    }
-
     /// The single mapping used by preview, export, and audio playback.
-    pub fn sample(self, local_seconds: f64, source_duration: Duration) -> Option<MediaSample> {
-        if local_seconds < 0. || local_seconds * self.speed() >= self.mapping.source_span() {
+    pub fn sample(self, local_time: Time, source_duration: Time) -> Option<MediaSample> {
+        if local_time < Time::ZERO || local_time >= self.item_duration {
             return None;
         }
-        let seconds = self.source_seconds(local_seconds);
-        let duration = source_duration.as_secs_f64();
-        if !seconds.is_finite() || seconds < 0. || duration <= 0. {
+        let time = self.mapping.source_time(local_time);
+        if time < Time::ZERO || source_duration <= Time::ZERO {
             return None;
         }
-        let (seconds, held) = match self.end_behavior {
-            MediaEndBehavior::Stop if seconds >= duration => return None,
-            MediaEndBehavior::Stop => (seconds, false),
-            MediaEndBehavior::Loop => (seconds.rem_euclid(duration), false),
+        let (time, held) = match self.end_behavior {
+            MediaEndBehavior::Stop if time >= source_duration => return None,
+            MediaEndBehavior::Stop => (time, false),
+            MediaEndBehavior::Loop => (time.rem_euclid(source_duration), false),
             MediaEndBehavior::Hold => (
-                seconds.min((duration - 0.000_000_001).max(0.)),
-                seconds >= duration,
+                time.min(
+                    (source_duration - Time::new(1e-9).expect("finite end offset")).max(Time::ZERO),
+                ),
+                time >= source_duration,
             ),
         };
-        Some(MediaSample {
-            time: Duration::try_from_secs_f64(seconds).ok()?,
-            held,
-        })
+        Some(MediaSample { time, held })
     }
 }

@@ -13,7 +13,7 @@ pub(crate) struct VideoColor {
 }
 
 impl VideoColor {
-    pub(super) fn from_info(info: &video::VideoInfo) -> Self {
+    pub(crate) fn from_info(info: &video::VideoInfo) -> Self {
         let color = info.colorimetry();
         let rgb = color.matrix() == video::VideoColorMatrix::Rgb;
         Self {
@@ -94,10 +94,10 @@ impl VideoColor {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct ColorConversion {
-    pub red: [f32; 4],
-    pub green: [f32; 4],
-    pub blue: [f32; 4],
-    pub luminance: [f32; 4],
+    pub(crate) red: [f32; 4],
+    pub(crate) green: [f32; 4],
+    pub(crate) blue: [f32; 4],
+    pub(crate) luminance: [f32; 4],
 }
 
 type Matrix = [[f64; 3]; 3];

@@ -2,9 +2,14 @@
 use ::ui::{Size, StyledExt as _, modal::Modal};
 use gpui::{Div, SharedString, Window, div, prelude::*, px};
 
-pub(crate) fn form_dialog(modal: Modal, title: impl Into<SharedString>, window: &Window) -> Modal {
+pub(crate) fn form_dialog(
+    modal: Modal,
+    title: impl Into<SharedString>,
+    font_family: impl Into<SharedString>,
+    window: &Window,
+) -> Modal {
     modal
-        .font_family(crate::ui::theme::FONT_FAMILY)
+        .font_family(font_family)
         .text_sm()
         .title(div().text_lg().font_semibold().child(title.into()))
         .width(px(480.))

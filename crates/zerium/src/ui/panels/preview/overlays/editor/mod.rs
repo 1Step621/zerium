@@ -1,30 +1,29 @@
-use zerium_core::{
-    property::{PropertyElementId, PropertySchema, PropertyValue},
-    timeline::{
-        EffectInstanceId, EvaluatedItem, Frame, ProjectResolution, PropertyAddress, TimelineItem,
-        TimelineTime, ValueEdit, ValueEditTarget,
-    },
-};
-
-use crate::ui::panels::preview::Preview;
 use gpui::{
     Bounds, Context, CursorStyle, Hsla, Pixels, Point, Size, div, point, prelude::*, px, relative,
     size,
 };
+use zerium_core::{
+    project::{
+        EffectInstanceId, ProjectResolution, ScalarAddress, TimelineEditor, TimelineItem,
+        ValueEdit, ValueEditTarget,
+    },
+    property::{PropertySchema, ScalarValue},
+    time::Frame,
+};
+
+use crate::ui::panels::preview::Preview;
 
 #[derive(Clone)]
 struct PreviewScalarValue {
-    address: PropertyAddress,
+    address: ScalarAddress,
     value: f32,
     stop: Option<usize>,
-    time_distance: f64,
+    frame_distance: Frame,
 }
 
 impl PreviewScalarValue {
     fn axis(&self) -> usize {
-        self.address
-            .scalar_index
-            .expect("preview scalar controls address one axis")
+        self.address.coord().component_index
     }
 }
 
@@ -44,7 +43,6 @@ enum PreviewControlKind {
         scalars: [PreviewScalarValue; 2],
         corner: [u8; 2],
         scale: PreviewSizeScale,
-        time_distance: f64,
     },
 }
 
@@ -109,21 +107,20 @@ impl PreviewControl {
         }
     }
 
-    fn values_at(&self, delta: [f32; 2]) -> impl Iterator<Item = f32> {
-        let (first, second) = match &self.kind {
+    fn values_at(&self, delta: [f32; 2]) -> Vec<f32> {
+        match &self.kind {
             PreviewControlKind::Scalar {
                 scalar,
                 units_per_value,
-            } => (scalar.value + delta[scalar.axis()] / units_per_value, None),
+            } => vec![scalar.value + delta[scalar.axis()] / units_per_value],
             PreviewControlKind::SizeCorner { scalars, scale, .. } => {
                 let factor = scale.factor(delta);
-                let [width, height] = scalars
-                    .each_ref()
-                    .map(|scalar| (f64::from(scalar.value) * factor) as f32);
-                (width, Some(height))
+                scalars
+                    .iter()
+                    .map(|scalar| (f64::from(scalar.value) * factor) as f32)
+                    .collect()
             }
-        };
-        std::iter::once(first).chain(second)
+        }
     }
 
     fn axis(&self) -> Option<usize> {
@@ -140,11 +137,13 @@ impl PreviewControl {
         }
     }
 
-    fn time_distance(&self) -> f64 {
-        match &self.kind {
-            PreviewControlKind::Scalar { scalar, .. } => scalar.time_distance,
-            PreviewControlKind::SizeCorner { time_distance, .. } => *time_distance,
-        }
+    fn frame_distance(&self) -> Frame {
+        self.scalars()
+            .iter()
+            .filter(|scalar| scalar.stop.is_some())
+            .map(|scalar| scalar.frame_distance)
+            .min()
+            .unwrap_or(Frame::ZERO)
     }
 
     fn same_target(&self, other: &Self) -> bool {
@@ -233,7 +232,7 @@ impl PreviewControl {
             .collect::<Vec<_>>();
         candidates.sort_by(|(left, a), (right, b)| {
             a.total_cmp(b)
-                .then(left.time_distance().total_cmp(&right.time_distance()))
+                .then(left.frame_distance().cmp(&right.frame_distance()))
         });
         let Some((first, _)) = candidates.first() else {
             return Vec::new();
@@ -265,7 +264,8 @@ struct PreviewBounds {
     size: [f32; 2],
 }
 
-pub(in crate::ui::panels::preview) struct PreviewEditorOverlay {
+#[derive(Default)]
+struct PreviewEditorOverlay {
     controls: Vec<PreviewControl>,
     bounds: Option<PreviewBounds>,
     points: Vec<[f32; 2]>,
@@ -277,7 +277,7 @@ pub(in crate::ui::panels::preview) struct PreviewEditorDrag {
     controls: Vec<PreviewControl>,
     pointer: Point<Pixels>,
     composition_units_per_pixel: f32,
-    pub(in crate::ui::panels::preview) edit: ValueEdit,
+    edit: ValueEdit,
 }
 
 mod editing;

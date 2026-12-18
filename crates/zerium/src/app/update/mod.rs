@@ -1,5 +1,4 @@
 use gpui::App;
-
 #[cfg(feature = "self-update")]
 use gpui::AppContext as _;
 #[cfg(feature = "self-update")]

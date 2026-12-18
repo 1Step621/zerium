@@ -3,8 +3,6 @@ mod directory;
 mod render;
 mod selection;
 
-pub(crate) use self::render::ExplorerFileDrag;
-
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -12,14 +10,14 @@ use std::{
 };
 
 use gpui::{Context, Entity, ScrollHandle, SharedString, Subscription, Task};
+use zerium_core::plugin::PluginRegistry;
 
+pub(crate) use self::render::ExplorerFileDrag;
+use self::{directory::ExplorerEntry, selection::ExplorerMarquee};
 use crate::{
     app::project::{ProjectSession, ProjectSessionId},
     ui::workspace::notifications::UiNotifications,
 };
-use zerium_core::plugin::PluginRegistry;
-
-use self::{directory::ExplorerEntry, selection::ExplorerMarquee};
 
 pub(crate) struct Explorer {
     plugins: Arc<PluginRegistry>,

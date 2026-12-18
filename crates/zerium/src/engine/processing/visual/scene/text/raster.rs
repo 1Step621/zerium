@@ -6,10 +6,12 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::engine::{
     color::{linear_to_srgb, srgb_to_linear},
-    input::VisualFrame,
+    input::{RASTER_CACHE_BYTES, VisualFrame},
+    processing::visual::{
+        RenderSize,
+        scene::text::{RenderError, TextSignature},
+    },
 };
-
-use super::{RenderError, TextSignature};
 
 struct ResolvedFont<'a> {
     id: Option<fontdb::ID>,
@@ -20,7 +22,6 @@ pub(super) fn rasterize(
     font_system: &mut FontSystem,
     swash_cache: &mut SwashCache,
     signature: &TextSignature,
-    byte_budget: usize,
 ) -> Result<VisualFrame, RenderError> {
     let scale_x = signature.target_size.width as f32 / signature.composition_size.width as f32;
     let scale_y = signature.target_size.height as f32 / signature.composition_size.height as f32;
@@ -37,14 +38,44 @@ pub(super) fn rasterize(
         .filter(|pixels| {
             pixels
                 .checked_mul(4)
-                .is_some_and(|bytes| bytes <= byte_budget)
+                .is_some_and(|bytes| bytes <= RASTER_CACHE_BYTES)
         })
         .ok_or_else(|| {
-            RenderError::resource_limit(format!(
+            RenderError::ResourceLimit(format!(
                 "text texture exceeds the {} byte cache working-set limit",
-                byte_budget
+                RASTER_CACHE_BYTES
             ))
         })?;
+    let mut coverage = vec![0_u8; pixel_count];
+    glyph_coverage(
+        font_system,
+        swash_cache,
+        signature,
+        RenderSize { width, height },
+        uniform_scale,
+        &mut coverage,
+    );
+    let outline_radius = (signature.outline_width.max(0.) * uniform_scale).min(64.);
+    let outline = outline_from_distance(&coverage, width as usize, height as usize, outline_radius);
+    let rgba = colorize(
+        &coverage,
+        &outline,
+        signature.color,
+        signature.outline_color,
+    );
+    Ok(VisualFrame::rgba(width, height, rgba))
+}
+
+/// Shape, align, and draw glyph coverage before applying fill and outline colors.
+fn glyph_coverage(
+    font_system: &mut FontSystem,
+    swash_cache: &mut SwashCache,
+    signature: &TextSignature,
+    size: RenderSize,
+    uniform_scale: f32,
+    coverage: &mut [u8],
+) {
+    let RenderSize { width, height } = size;
     let font_size = (signature.font_size * uniform_scale).max(1.);
     let line_height = (font_size * 1.2 + signature.line_spacing * uniform_scale).max(1.);
     let extra_line_height = line_height - font_size * 1.2;
@@ -76,7 +107,6 @@ pub(super) fn rasterize(
         2 => Align::Right,
         _ => Align::Left,
     };
-    let mut coverage = vec![0_u8; pixel_count];
     {
         let mut borrowed = buffer.borrow_with(font_system);
         // cosmic-text counts one trailing letter space in each line's width.
@@ -136,15 +166,6 @@ pub(super) fn rasterize(
             },
         );
     }
-    let outline_radius = (signature.outline_width.max(0.) * uniform_scale).min(64.);
-    let outline = outline_from_distance(&coverage, width as usize, height as usize, outline_radius);
-    let rgba = colorize(
-        &coverage,
-        &outline,
-        signature.color,
-        signature.outline_color,
-    );
-    Ok(VisualFrame::rgba(width, height, rgba))
 }
 
 fn font_family(name: &str) -> Family<'_> {
@@ -221,7 +242,9 @@ fn font_supports(font: &cosmic_text::Font, grapheme: &str) -> bool {
     let charmap = font.as_swash().charmap();
     grapheme.chars().all(|character| {
         character.is_control()
-            || matches!(character as u32, 0x200c..=0x200d | 0xfe00..=0xfe0f | 0xe0100..=0xe01ef)
+            || (0x200c..=0x200d).contains(&(character as u32))
+            || (0xfe00..=0xfe0f).contains(&(character as u32))
+            || (0xe0100..=0xe01ef).contains(&(character as u32))
             || charmap.map(character) != 0
     })
 }

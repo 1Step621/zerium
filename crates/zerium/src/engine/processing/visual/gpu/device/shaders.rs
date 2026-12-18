@@ -1,11 +1,13 @@
 //! Compile validated shader descriptions into device-specific GPU pipelines.
 
+use std::collections::BTreeMap;
+
+use zerium_shader::RasterShader;
+
 use crate::engine::{
     GpuContext,
     processing::visual::{RenderError, gpu::SCENE_FORMAT},
 };
-use std::collections::BTreeMap;
-use zerium_shader::{ComputeShaderDescriptor, EffectShaderDescriptor, ItemShaderDescriptor};
 
 fn pipeline_constants(overrides: &BTreeMap<String, f64>) -> Vec<(&str, f64)> {
     overrides
@@ -14,128 +16,92 @@ fn pipeline_constants(overrides: &BTreeMap<String, f64>) -> Vec<(&str, f64)> {
         .collect()
 }
 
-pub(super) fn compute_pipeline(
+pub(crate) fn compute_pipeline(
     gpu: &GpuContext,
     layout: &wgpu::PipelineLayout,
-    descriptor: &ComputeShaderDescriptor,
+    id: &str,
+    wgsl: &str,
+    entry: &str,
+    workgroup_size: [u32; 3],
+    overrides: &BTreeMap<String, f64>,
 ) -> Result<ComputePipeline, RenderError> {
     let error_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let module = gpu
         .device
         .create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(descriptor.id.as_str()),
-            source: wgpu::ShaderSource::Wgsl(descriptor.wgsl.as_ref().into()),
+            label: Some(id),
+            source: wgpu::ShaderSource::Wgsl(wgsl.into()),
         });
     let pipeline = gpu
         .device
         .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(descriptor.id.as_str()),
+            label: Some(id),
             layout: Some(layout),
             module: &module,
-            entry_point: Some(&descriptor.entry),
+            entry_point: Some(entry),
             compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &pipeline_constants(&descriptor.overrides),
+                constants: &pipeline_constants(overrides),
                 ..Default::default()
             },
             cache: None,
         });
     if let Some(error) = pollster::block_on(error_scope.pop()) {
-        return Err(RenderError::backend(format!(
-            "compute effect shader '{}' is incompatible with the render pipeline: {error}",
-            descriptor.id
+        return Err(RenderError::Backend(format!(
+            "compute shader '{id}' is incompatible with the render pipeline: {error}",
         )));
     }
     Ok(ComputePipeline {
         pipeline,
-        workgroup_size: descriptor.workgroup_size,
+        workgroup_size,
     })
 }
 
-pub(super) fn item_pipeline(
+pub(crate) fn plugin_raster_pipeline(
     gpu: &GpuContext,
     layout: &wgpu::PipelineLayout,
-    descriptor: &ItemShaderDescriptor,
-) -> Result<RasterPipeline, RenderError> {
+    id: &str,
+    shader: &RasterShader,
+    blend: Option<wgpu::BlendState>,
+) -> Result<wgpu::RenderPipeline, RenderError> {
     let error_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let module = gpu
         .device
         .create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(&descriptor.label),
-            source: wgpu::ShaderSource::Wgsl(descriptor.wgsl.as_ref().into()),
+            label: Some(id),
+            source: wgpu::ShaderSource::Wgsl(shader.wgsl().into()),
         });
     let pipeline = raster_pipeline(
         &gpu.device,
         layout,
         &module,
-        [&descriptor.vertex_entry, &descriptor.fragment_entry],
+        shader.entries(),
         wgpu::ColorTargetState {
             format: SCENE_FORMAT,
-            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            blend,
             write_mask: wgpu::ColorWrites::ALL,
         },
-        &descriptor.label,
-        &[],
+        id,
+        &pipeline_constants(shader.overrides()),
     );
     if let Some(error) = pollster::block_on(error_scope.pop()) {
-        return Err(RenderError::backend(format!(
-            "item shader '{}' is incompatible with the render pipeline: {error}",
-            descriptor.id
+        return Err(RenderError::Backend(format!(
+            "raster shader '{id}' is incompatible with the render pipeline: {error}",
         )));
     }
-    Ok(RasterPipeline {
-        pipeline,
-        vertex_count: descriptor.vertex_count,
-    })
+    Ok(pipeline)
 }
 
-pub(super) fn effect_pipeline(
-    gpu: &GpuContext,
-    layout: &wgpu::PipelineLayout,
-    descriptor: &EffectShaderDescriptor,
-) -> Result<RasterPipeline, RenderError> {
-    let error_scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let module = gpu
-        .device
-        .create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(&descriptor.label),
-            source: wgpu::ShaderSource::Wgsl(descriptor.wgsl.as_ref().into()),
-        });
-    let pipeline = raster_pipeline(
-        &gpu.device,
-        layout,
-        &module,
-        [&descriptor.vertex_entry, &descriptor.fragment_entry],
-        wgpu::ColorTargetState {
-            format: SCENE_FORMAT,
-            blend: None,
-            write_mask: wgpu::ColorWrites::ALL,
-        },
-        &descriptor.label,
-        &pipeline_constants(&descriptor.overrides),
-    );
-    if let Some(error) = pollster::block_on(error_scope.pop()) {
-        return Err(RenderError::backend(format!(
-            "effect shader '{}' is incompatible with the render pipeline: {error}",
-            descriptor.id
-        )));
-    }
-    Ok(RasterPipeline {
-        pipeline,
-        vertex_count: 3,
-    })
+pub(crate) struct ItemPipeline {
+    pub(crate) pipeline: wgpu::RenderPipeline,
+    pub(crate) vertex_count: u32,
 }
 
-pub(in crate::engine::processing::visual::gpu) struct RasterPipeline {
-    pub(in crate::engine::processing::visual::gpu) pipeline: wgpu::RenderPipeline,
-    pub(in crate::engine::processing::visual::gpu) vertex_count: u32,
+pub(crate) struct ComputePipeline {
+    pub(crate) pipeline: wgpu::ComputePipeline,
+    pub(crate) workgroup_size: [u32; 3],
 }
 
-pub(in crate::engine::processing::visual::gpu) struct ComputePipeline {
-    pub(in crate::engine::processing::visual::gpu) pipeline: wgpu::ComputePipeline,
-    pub(in crate::engine::processing::visual::gpu) workgroup_size: [u32; 3],
-}
-
-pub(in crate::engine::processing::visual::gpu) fn raster_pipeline<'a>(
+pub(crate) fn raster_pipeline<'a>(
     device: &wgpu::Device,
     layout: impl Into<Option<&'a wgpu::PipelineLayout>>,
     module: &wgpu::ShaderModule,

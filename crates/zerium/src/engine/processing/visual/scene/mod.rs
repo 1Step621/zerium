@@ -1,32 +1,53 @@
+mod error;
+pub(crate) use error::RenderError;
 mod composition;
 mod demand;
-mod evaluation;
 mod geometry;
 mod graph;
 mod text;
 
-pub(crate) use self::evaluation::SceneEvaluator;
-pub(super) use self::geometry::{BoundsContext, BoundsOperation, RasterGrid, SurfaceRect};
-use crate::engine::input::VisualFrame;
 use std::sync::Arc;
-use thiserror::Error;
+
 use zerium_core::{
     plugin::{ComputeDispatchDimension, RenderResultView},
-    property::PropertyValues,
-    timeline::{BlendMode, ProjectResolution},
+    project::{BlendMode, EffectInstanceId, ItemId, ProjectResolution, SampledProperties},
+    property::PropertyCoord,
+    time::{FrameRate, Time},
 };
 use zerium_shader::{EffectShaderId, ItemShaderId};
 
-pub(super) type SceneNodeId = usize;
+pub(crate) use self::{
+    demand::DecodeStreamKey,
+    geometry::{BoundsContext, BoundsOperation, RasterGrid, SurfaceRect},
+    graph::SceneEvaluator,
+};
+use crate::engine::input::VisualFrame;
+
+/// Identity of one texture input on a placed item or effect.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct TextureInputId {
+    item_id: ItemId,
+    effect_id: Option<EffectInstanceId>,
+    input_id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SceneNodeId(usize);
+
+impl SceneNodeId {
+    pub(crate) const fn index(self) -> usize {
+        self.0
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct RenderSize {
-    pub width: u32,
-    pub height: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
 impl RenderSize {
-    pub(super) fn checked_scale(self, scale: u32) -> Option<Self> {
+    pub(crate) fn checked_scale(self, scale: u32) -> Option<Self> {
         Some(Self {
             width: self.width.checked_mul(scale)?,
             height: self.height.checked_mul(scale)?,
@@ -45,38 +66,38 @@ impl From<ProjectResolution> for RenderSize {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RenderItem {
-    pub shader: ItemShaderId,
-    pub inputs: Vec<RenderInput>,
-    pub properties: Vec<u8>,
-    pub output_bounds: Box<BoundsOperation>,
+    pub(crate) shader: ItemShaderId,
+    pub(crate) inputs: Vec<RenderInput>,
+    pub(crate) properties: Vec<u8>,
+    pub(crate) output_bounds: Box<BoundsOperation>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RenderEffect {
-    pub passes: Vec<RenderEffectPass>,
-    pub inputs: Vec<RenderInput>,
+    pub(crate) passes: Vec<RenderEffectPass>,
+    pub(crate) inputs: Vec<RenderInput>,
 }
 
 /// A resolved texture input keeps its shader name and scene node together.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RenderInput {
-    pub id: String,
-    pub node: SceneNodeId,
+    pub(crate) id: String,
+    pub(crate) node: SceneNodeId,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RenderTemporalSample {
-    pub frame_offset: f32,
+    pub(crate) frame_offset: Time,
     /// A missing node is an intentionally transparent sample at a clip boundary.
-    pub input: Option<SceneNodeId>,
+    pub(crate) input: Option<SceneNodeId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RenderEffectPass {
-    pub shader: EffectShaderId,
-    pub properties: Vec<u8>,
-    pub kind: RenderEffectPassKind,
-    pub output_bounds: Box<BoundsOperation>,
+    pub(crate) shader: EffectShaderId,
+    pub(crate) properties: Vec<u8>,
+    pub(crate) kind: RenderEffectPassKind,
+    pub(crate) output_bounds: Box<BoundsOperation>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,9 +111,9 @@ pub(crate) enum RenderEffectPassKind {
 /// and angle is the camera's clockwise rotation in degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RenderView {
-    pub position: [f32; 2],
-    pub zoom: f32,
-    pub angle: f32,
+    pub(crate) position: [f32; 2],
+    pub(crate) zoom: f32,
+    pub(crate) angle: f32,
 }
 
 impl Default for RenderView {
@@ -106,21 +127,17 @@ impl Default for RenderView {
 }
 
 impl RenderView {
-    fn from_properties(view: &RenderResultView, properties: &PropertyValues) -> Self {
+    fn from_properties(view: &RenderResultView, properties: &SampledProperties) -> Self {
         let value = |id: &str, index| {
             properties
-                .property(id)
-                .and_then(|value| value.scalar_at(index))
+                .get_at(id, PropertyCoord::new(0, index))
                 .and_then(|value| value.as_f32())
                 .expect("validated capture view property")
         };
         Self {
-            position: [
-                value(&view.position, Some(0)),
-                value(&view.position, Some(1)),
-            ],
-            zoom: value(&view.zoom, None) / 100.,
-            angle: value(&view.angle, None),
+            position: [value(&view.position, 0), value(&view.position, 1)],
+            zoom: value(&view.zoom, 0) / 100.,
+            angle: value(&view.angle, 0),
         }
     }
 }
@@ -149,11 +166,11 @@ pub(crate) enum RenderNodeContent<F = Arc<VisualFrame>> {
 /// completed `Scene` image and run once after all children are blended.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RenderNode<F = Arc<VisualFrame>> {
-    pub content: RenderNodeContent<F>,
+    pub(crate) content: RenderNodeContent<F>,
     /// Resolved once from this node and all of its input requirements.
-    pub render_scale: u32,
+    pub(crate) render_scale: u32,
     /// Used only when this completed node is composited into its parent scene.
-    pub blend_mode: BlendMode,
+    pub(crate) blend_mode: BlendMode,
 }
 
 impl<F> RenderNode<F> {
@@ -177,21 +194,24 @@ impl<F> RenderNode<F> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RenderScene {
-    pub size: RenderSize,
-    pub composition_size: RenderSize,
-    pub background: [f64; 4],
-    pub nodes: Vec<RenderNode>,
-    pub roots: Vec<SceneNodeId>,
+    pub(crate) frame_rate: FrameRate,
+    pub(crate) size: RenderSize,
+    pub(crate) composition_size: RenderSize,
+    pub(crate) background: [f32; 4],
+    pub(crate) nodes: Vec<RenderNode>,
+    pub(crate) roots: Vec<SceneNodeId>,
 }
 
 impl RenderScene {
-    pub(super) fn from_graph(
+    pub(crate) fn from_graph(
         size: RenderSize,
         composition_size: RenderSize,
         nodes: Vec<RenderNode>,
         roots: Vec<SceneNodeId>,
+        frame_rate: FrameRate,
     ) -> Self {
         Self {
+            frame_rate,
             size,
             composition_size,
             background: [0.008, 0.006, 0.005, 1.],
@@ -201,33 +221,8 @@ impl RenderScene {
     }
 }
 
-#[derive(Debug, Clone, Error, PartialEq, Eq)]
-pub(crate) enum RenderError {
-    #[error("{0}")]
-    ResourceLimit(String),
-    #[error("{0}")]
-    Backend(String),
-    #[error("At frame {frame} (path {path:?}): {diagnostic}", frame = time.frames())]
-    Calculation {
-        time: zerium_core::timeline::TimelineTime,
-        path: Vec<zerium_core::timeline::ItemId>,
-        #[source]
-        diagnostic: Box<zerium_core::timeline::CalculationDiagnostic>,
-    },
-}
-
-impl RenderError {
-    pub(crate) fn backend(message: impl Into<String>) -> Self {
-        Self::Backend(message.into())
-    }
-
-    pub(super) fn resource_limit(message: impl Into<String>) -> Self {
-        Self::ResourceLimit(message.into())
-    }
-}
-
 impl From<zerium_shader::ShaderError> for RenderError {
     fn from(error: zerium_shader::ShaderError) -> Self {
-        Self::backend(error.to_string())
+        Self::Backend(error.to_string())
     }
 }

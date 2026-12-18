@@ -1,52 +1,60 @@
 //! One persistent media decode worker per consumer stream, driven by scene demand.
-use super::PreviewFrameEvent;
-use crate::engine::{
-    input::{MediaError, MediaFrameRequest, VisualDecodeSession},
-    processing::visual::VideoFrameUploader,
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
+
 use futures::channel::mpsc::UnboundedSender;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+
+use crate::{
+    app::preview::PreviewFrameEvent,
+    engine::{
+        input::{FrameRequest, MediaError, VisualDecodeSession},
+        processing::visual::{DecodeStreamKey, VideoFrameUploader},
+    },
 };
 
 #[derive(Clone)]
 struct DecodeRequest {
     generation: u64,
-    frame: MediaFrameRequest,
+    frame: FrameRequest,
     cancel: Arc<AtomicBool>,
 }
 
-pub(super) struct DecodeWorker {
+pub(crate) struct DecodeWorker {
     requests: std::sync::mpsc::SyncSender<DecodeRequest>,
     active: Option<DecodeRequest>,
-    handle: Option<std::thread::JoinHandle<()>>,
+    handle: std::thread::JoinHandle<()>,
 }
 
 impl DecodeWorker {
-    pub(super) fn spawn(
+    pub(crate) fn spawn(
+        stream: DecodeStreamKey,
         uploader: Option<Arc<VideoFrameUploader>>,
         events: UnboundedSender<PreviewFrameEvent>,
     ) -> Result<Self, MediaError> {
         let (requests, receiver) = std::sync::mpsc::sync_channel(1);
         let handle = std::thread::Builder::new()
             .name("zerium-media-worker".to_owned())
-            .spawn(move || run_decode_worker(uploader, receiver, events))
+            .spawn(move || run_decode_worker(stream, uploader, receiver, events))
             .map_err(|error| {
-                MediaError::external(format!("Failed to start media decoder: {error}"))
+                MediaError::External(format!("Failed to start media decoder: {error}"))
             })?;
         Ok(Self {
             requests,
             active: None,
-            handle: Some(handle),
+            handle,
         })
     }
 
-    pub(super) fn is_pending(&self) -> bool {
+    pub(crate) fn is_pending(&self) -> bool {
         self.active.is_some()
     }
 
-    pub(super) fn decode(&mut self, generation: u64, frame: MediaFrameRequest) -> bool {
+    pub(crate) fn decode(&mut self, generation: u64, frame: FrameRequest) -> bool {
         debug_assert!(self.active.is_none());
         let request = DecodeRequest {
             generation,
@@ -57,30 +65,24 @@ impl DecodeWorker {
         self.requests.try_send(request).is_ok()
     }
 
-    pub(super) fn is_finished(&self) -> bool {
-        self.handle
-            .as_ref()
-            .is_some_and(|handle| handle.is_finished())
+    pub(crate) fn is_finished(&self) -> bool {
+        self.handle.is_finished()
     }
 
-    pub(super) fn finish_failure(&mut self) -> Option<MediaFrameRequest> {
+    pub(crate) fn unfinished_request(&mut self) -> Option<FrameRequest> {
         debug_assert!(self.is_finished());
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join(); // Already finished; never wait on the UI thread.
-        }
         self.active.take().map(|active| active.frame)
     }
 
-    pub(super) fn complete(&mut self, generation: u64) -> bool {
+    pub(crate) fn complete(&mut self, generation: u64) -> Option<FrameRequest> {
         if self
             .active
             .as_ref()
             .is_some_and(|active| active.generation == generation)
         {
-            self.active = None;
-            true
+            self.active.take().map(|active| active.frame)
         } else {
-            false
+            None
         }
     }
 }
@@ -95,61 +97,42 @@ impl Drop for DecodeWorker {
     }
 }
 
-/// Publish exactly once, even when a decoder panics. The terminal event wakes
-/// an unchanged preview so it cannot remain permanently marked as pending.
-struct DecodeReply<'a> {
-    pending: Option<&'a DecodeRequest>,
-    events: &'a UnboundedSender<PreviewFrameEvent>,
-}
-
-impl DecodeReply<'_> {
-    fn publish(&mut self, result: Result<crate::engine::input::DecodedFrame, MediaError>) {
-        if let Some(request) = self.pending.take() {
-            let _ = self.events.unbounded_send(PreviewFrameEvent {
-                generation: request.generation,
-                request: request.frame.clone(),
-                result,
-            });
-        }
-    }
-}
-
-impl Drop for DecodeReply<'_> {
-    fn drop(&mut self) {
-        self.publish(Err(MediaError::WorkerStopped));
-    }
-}
-
 fn run_decode_worker(
+    stream: DecodeStreamKey,
     uploader: Option<Arc<VideoFrameUploader>>,
     requests: std::sync::mpsc::Receiver<DecodeRequest>,
     events: UnboundedSender<PreviewFrameEvent>,
 ) {
     let mut decoder = VisualDecodeSession::default();
     while let Ok(request) = requests.recv() {
-        let mut reply = DecodeReply {
-            pending: Some(&request),
-            events: &events,
-        };
-        let result = decoder
-            .decode(
-                &request.frame,
-                uploader.as_ref().map(|uploader| uploader.gpu()),
-                &request.cancel,
-            )
-            .and_then(|decoded| {
-                if request.cancel.load(Ordering::Acquire) {
-                    return Err(MediaError::Cancelled);
-                }
-                if let Some(uploader) = &uploader {
-                    uploader
-                        .prepare(&decoded.frame)
-                        .map_err(MediaError::external)?;
-                }
-                Ok(decoded)
-            });
-        reply.publish(result);
-        if events.is_closed() {
+        // Send a terminal event even on panic so an unchanged preview wakes.
+        // Never use a decoder again after an unwind.
+        let attempt = catch_unwind(AssertUnwindSafe(|| {
+            decoder
+                .decode(
+                    &request.frame,
+                    uploader.as_ref().map(|uploader| uploader.gpu()),
+                    &request.cancel,
+                )
+                .and_then(|decoded| {
+                    if request.cancel.load(Ordering::Acquire) {
+                        return Err(MediaError::Cancelled);
+                    }
+                    if let Some(uploader) = &uploader {
+                        uploader
+                            .prepare(&decoded.frame)
+                            .map_err(|error| MediaError::External(error.to_string()))?;
+                    }
+                    Ok(decoded)
+                })
+        }));
+        let panicked = attempt.is_err();
+        let sent = events.unbounded_send(PreviewFrameEvent {
+            stream: stream.clone(),
+            generation: request.generation,
+            result: attempt.unwrap_or(Err(MediaError::WorkerStopped)),
+        });
+        if panicked || sent.is_err() {
             break;
         }
     }

@@ -1,4 +1,12 @@
 //! Export adapters selected by the available encoding backend.
+use std::{
+    collections::VecDeque,
+    path::Path,
+    sync::{atomic::AtomicBool, mpsc},
+};
+
+use zerium_core::project::ExportContainer;
+
 use crate::engine::{
     output::{
         EncodingSettings, VideoDimensions, VideoEncoderInput, VideoPixelFormat,
@@ -9,19 +17,13 @@ use crate::engine::{
     },
     processing::visual::{RenderScene, RenderSession, RenderSize, texture_2d},
 };
-use std::{
-    collections::VecDeque,
-    path::Path,
-    sync::{atomic::AtomicBool, mpsc},
-};
-use zerium_core::timeline::ExportContainer;
 
 mod gif;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-pub(super) mod gpu_video;
-pub(super) mod gstreamer;
+pub(crate) mod gpu_video;
+mod gstreamer;
 #[cfg(target_os = "macos")]
-pub(super) mod video_toolbox;
+pub(crate) mod video_toolbox;
 
 pub(crate) enum MediaWriter<'a> {
     Gstreamer(gstreamer::MediaWriter<'a>),
@@ -35,13 +37,14 @@ impl<'a> MediaWriter<'a> {
         encoding: VideoEncoderInput,
         cancelled: &'a AtomicBool,
     ) -> Result<Self, EncodingError> {
-        if settings.container == ExportContainer::Gif {
-            if let VideoEncoderInput::Raw(VideoPixelFormat::Rgba) = encoding {
-                return gif::Writer::create(path, settings, cancelled).map(Self::Gif);
+        match (settings.container, encoding) {
+            (ExportContainer::Gif, VideoEncoderInput::Raw(VideoPixelFormat::Rgba)) => {
+                gif::Writer::create(path, settings, cancelled).map(Self::Gif)
             }
-            return Err(EncodingError::Invalid("GIF output requires RGBA frames"));
+            (ExportContainer::Gif, _) => Err(EncodingError::GifRequiresRgba),
+            _ => gstreamer::MediaWriter::create(path, settings, encoding, cancelled)
+                .map(Self::Gstreamer),
         }
-        gstreamer::MediaWriter::create(path, settings, encoding, cancelled).map(Self::Gstreamer)
     }
 
     pub(crate) fn write_video(&mut self, frame: VideoEncoderFrame) -> Result<(), EncodingError> {
@@ -54,7 +57,7 @@ impl<'a> MediaWriter<'a> {
     pub(crate) fn write_audio(&mut self, samples: &[f32]) -> Result<(), EncodingError> {
         match self {
             Self::Gstreamer(writer) => writer.write_audio(samples),
-            Self::Gif(_) => Err(EncodingError::Invalid("GIF output has no audio stream")),
+            Self::Gif(_) => Err(EncodingError::NoAudioStream),
         }
     }
 
@@ -66,7 +69,7 @@ impl<'a> MediaWriter<'a> {
     }
 }
 
-pub(super) enum Backend {
+pub(crate) enum Backend {
     Readback(Readback),
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     GpuVideo(gpu_video::Encoder),
@@ -74,7 +77,7 @@ pub(super) enum Backend {
     VideoToolbox(video_toolbox::Encoder),
 }
 
-pub(super) struct Readback {
+pub(crate) struct Readback {
     frame_stride: usize,
     row_bytes: usize,
     stride: u32,
@@ -89,7 +92,7 @@ struct PendingReadback {
 }
 
 impl Readback {
-    pub(super) fn new(
+    pub(crate) fn new(
         device: &wgpu::Device,
         dimensions: VideoDimensions,
         format: VideoPixelFormat,
@@ -124,9 +127,7 @@ impl Readback {
             .collect();
         let rows: u64 = planes.iter().map(|plane| u64::from(plane.height())).sum();
         if u64::from(stride) * rows > device.limits().max_buffer_size {
-            return Err(EncodingError::Invalid(
-                "Export readback exceeds the GPU buffer size limit",
-            ));
+            return Err(EncodingError::GpuReadbackLimit);
         }
         Ok(Self {
             stride,
@@ -138,7 +139,7 @@ impl Readback {
         })
     }
 
-    pub(super) fn submit(
+    pub(crate) fn submit(
         &mut self,
         index: u64,
         renderer: &RenderSession,
@@ -161,11 +162,11 @@ impl Readback {
         Ok(())
     }
 
-    pub(super) fn pending_frames(&self) -> usize {
+    pub(crate) fn pending_frames(&self) -> usize {
         self.pending.len()
     }
 
-    pub(super) fn finish_next(
+    pub(crate) fn finish_next(
         &mut self,
         device: &wgpu::Device,
         cancelled: Cancellation<'_>,
@@ -229,13 +230,13 @@ impl Readback {
         frame
             .mapped
             .recv()
-            .map_err(EncodingError::backend)?
-            .map_err(EncodingError::backend)?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         let mapped = frame
             .buffer
             .slice(..)
             .get_mapped_range()
-            .map_err(EncodingError::backend)?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         let mut data = vec![0; self.frame_stride * self.rows()];
         for row in 0..self.rows() {
             let source = row * self.stride as usize;

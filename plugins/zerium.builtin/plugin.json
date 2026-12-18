@@ -28,7 +28,7 @@
         ],
         "shader": { "module": "items::rectangle::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - (abs(p.size[0]) / 2) - (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - (abs(p.size[1]) / 2) - (p.outline_width * (2 - p.outline_position) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + (abs(p.size[0]) / 2) + (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + (abs(p.size[1]) / 2) + (p.outline_width * (2 - p.outline_position) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)] }"
         }
       },
       "editor": [
@@ -38,8 +38,7 @@
           "property": "size",
           "position": "position",
           "origin": "origin"
-        },
-        { "type": "aspect_lock", "property": "size" }
+        }
       ],
       "properties": [
         {
@@ -50,8 +49,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -92,8 +90,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -186,8 +183,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 320,
@@ -350,7 +346,7 @@
         ],
         "shader": { "module": "items::triangle::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - (abs(p.size[0]) / 2) - (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - (abs(p.size[1]) / 2) - (p.outline_width * (2 - p.outline_position) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + (abs(p.size[0]) / 2) + (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + (abs(p.size[1]) / 2) + (p.outline_width * (2 - p.outline_position) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)] }"
         }
       },
       "editor": [
@@ -360,8 +356,7 @@
           "property": "size",
           "position": "position",
           "origin": "origin"
-        },
-        { "type": "aspect_lock", "property": "size" }
+        }
       ],
       "properties": [
         {
@@ -372,8 +367,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -414,8 +408,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -508,8 +501,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 240,
@@ -671,7 +663,7 @@
         ],
         "shader": { "module": "items::ellipse::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.diameter[0], p.origin[0]) - (abs(p.diameter[0]) / 2) - (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.diameter[1], p.origin[1]) - (abs(p.diameter[1]) / 2) - (p.outline_width * (2 - p.outline_position) / 2)], max: [placement_center(p.position[0], p.diameter[0], p.origin[0]) + (abs(p.diameter[0]) / 2) + (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.diameter[1], p.origin[1]) + (abs(p.diameter[1]) / 2) + (p.outline_width * (2 - p.outline_position) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"diameter\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"diameter\", 0, 0)) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"diameter\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"diameter\", 0, 1)) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"diameter\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"diameter\", 0, 0)) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"diameter\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"diameter\", 0, 1)) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)] }"
         }
       },
       "editor": [
@@ -681,8 +673,7 @@
           "property": "diameter",
           "position": "position",
           "origin": "origin"
-        },
-        { "type": "aspect_lock", "property": "diameter" }
+        }
       ],
       "properties": [
         {
@@ -693,8 +684,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -735,8 +725,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -829,8 +818,7 @@
             "zh-CN": "直径",
             "ru-RU": "Диаметр"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 120,
@@ -981,7 +969,7 @@
         ],
         "shader": { "module": "items::sector::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - p.size[0] / 2 - (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - p.size[1] / 2 - (p.outline_width * (2 - p.outline_position) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + p.size[0] / 2 + (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + p.size[1] / 2 + (p.outline_width * (2 - p.outline_position) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - p.get(\"size\", 0, 0) / 2 - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - p.get(\"size\", 0, 1) / 2 - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + p.get(\"size\", 0, 0) / 2 + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + p.get(\"size\", 0, 1) / 2 + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)] }"
         }
       },
       "editor": [
@@ -991,8 +979,7 @@
           "property": "size",
           "position": "position",
           "origin": "origin"
-        },
-        { "type": "aspect_lock", "property": "size" }
+        }
       ],
       "properties": [
         {
@@ -1003,8 +990,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -1045,8 +1031,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -1139,8 +1124,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 400,
@@ -1331,7 +1315,7 @@
         ],
         "shader": { "module": "items::polygon::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - (abs(p.size[0]) / 2) - (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - (abs(p.size[1]) / 2) - (p.outline_width * (2 - p.outline_position) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + (abs(p.size[0]) / 2) + (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + (abs(p.size[1]) / 2) + (p.outline_width * (2 - p.outline_position) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)] }"
         }
       },
       "editor": [
@@ -1342,7 +1326,6 @@
           "position": "position",
           "origin": "origin"
         },
-        { "type": "aspect_lock", "property": "size" },
         {
           "type": "points",
           "property": "points",
@@ -1360,8 +1343,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -1402,8 +1384,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -1496,8 +1477,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 320,
@@ -1538,51 +1518,45 @@
             "zh-CN": "顶点",
             "ru-RU": "Вершина"
           },
-          "type": "array",
-          "element": {
-            "type": "tuple",
-            "elements": [
-              {
-                "type": "f32",
-                "default": 50,
-                "animatable": true,
-                "constraints": { "min": 0, "max": 100 },
-                "ui": {
-                  "label": {
-                    "ja-JP": "X",
-                    "en-US": "X",
-                    "zh-CN": "X",
-                    "ru-RU": "X"
-                  },
-                  "unit": "%",
-                  "step": 1
-                }
-              },
-              {
-                "type": "f32",
-                "default": 50,
-                "animatable": true,
-                "constraints": { "min": 0, "max": 100 },
-                "ui": {
-                  "label": {
-                    "ja-JP": "Y",
-                    "en-US": "Y",
-                    "zh-CN": "Y",
-                    "ru-RU": "Y"
-                  },
-                  "unit": "%",
-                  "step": 1
-                }
+          "tuple": [
+            {
+              "type": "f32",
+              "default": 50,
+              "animatable": true,
+              "constraints": { "min": 0, "max": 100 },
+              "ui": {
+                "label": {
+                  "ja-JP": "X",
+                  "en-US": "X",
+                  "zh-CN": "X",
+                  "ru-RU": "X"
+                },
+                "unit": "%",
+                "step": 1
               }
-            ]
-          },
-          "max_items": 1024,
-          "min_items": 3,
-          "default": [
-            [50, 0],
-            [100, 100],
-            [0, 100]
-          ]
+            },
+            {
+              "type": "f32",
+              "default": 50,
+              "animatable": true,
+              "constraints": { "min": 0, "max": 100 },
+              "ui": {
+                "label": {
+                  "ja-JP": "Y",
+                  "en-US": "Y",
+                  "zh-CN": "Y",
+                  "ru-RU": "Y"
+                },
+                "unit": "%",
+                "step": 1
+              }
+            }
+          ],
+          "array": {
+            "max_items": 1024,
+            "min_items": 3,
+            "default": [[50, 0], [100, 100], [0, 100]]
+          }
         },
         {
           "id": "fill_enabled",
@@ -1702,7 +1676,7 @@
         ],
         "shader": { "module": "items::regular_polygon::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - p.size[0] / 2 - (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - p.size[1] / 2 - (p.outline_width * (2 - p.outline_position) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + p.size[0] / 2 + (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + p.size[1] / 2 + (p.outline_width * (2 - p.outline_position) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - p.get(\"size\", 0, 0) / 2 - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - p.get(\"size\", 0, 1) / 2 - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + p.get(\"size\", 0, 0) / 2 + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + p.get(\"size\", 0, 1) / 2 + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)] }"
         }
       },
       "editor": [
@@ -1712,8 +1686,7 @@
           "property": "size",
           "position": "position",
           "origin": "origin"
-        },
-        { "type": "aspect_lock", "property": "size", "default": true }
+        }
       ],
       "properties": [
         {
@@ -1724,8 +1697,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -1766,8 +1738,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -1860,8 +1831,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 400,
@@ -2052,7 +2022,7 @@
         ],
         "shader": { "module": "items::line::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - ((abs(cos(p.angle * 3.141592653589793 / 180)) * abs(p.size[0]) + abs(sin(p.angle * 3.141592653589793 / 180)) * abs(p.size[1])) / 2) - (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - ((abs(sin(p.angle * 3.141592653589793 / 180)) * abs(p.size[0]) + abs(cos(p.angle * 3.141592653589793 / 180)) * abs(p.size[1])) / 2) - (p.outline_width * (2 - p.outline_position) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + ((abs(cos(p.angle * 3.141592653589793 / 180)) * abs(p.size[0]) + abs(sin(p.angle * 3.141592653589793 / 180)) * abs(p.size[1])) / 2) + (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + ((abs(sin(p.angle * 3.141592653589793 / 180)) * abs(p.size[0]) + abs(cos(p.angle * 3.141592653589793 / 180)) * abs(p.size[1])) / 2) + (p.outline_width * (2 - p.outline_position) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - ((abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * abs(p.get(\"size\", 0, 0)) + abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * abs(p.get(\"size\", 0, 1))) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - ((abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * abs(p.get(\"size\", 0, 0)) + abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * abs(p.get(\"size\", 0, 1))) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + ((abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * abs(p.get(\"size\", 0, 0)) + abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * abs(p.get(\"size\", 0, 1))) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + ((abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * abs(p.get(\"size\", 0, 0)) + abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * abs(p.get(\"size\", 0, 1))) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)] }"
         }
       },
       "editor": [
@@ -2062,8 +2032,7 @@
           "property": "size",
           "position": "position",
           "origin": "origin"
-        },
-        { "type": "aspect_lock", "property": "size" }
+        }
       ],
       "properties": [
         {
@@ -2074,8 +2043,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -2116,8 +2084,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -2210,8 +2177,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 400,
@@ -2387,7 +2353,7 @@
         ],
         "shader": { "module": "items::star::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - (abs(p.size[0]) / 2) - (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - (abs(p.size[1]) / 2) - (p.outline_width * (2 - p.outline_position) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + (abs(p.size[0]) / 2) + (p.outline_width * (2 - p.outline_position) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + (abs(p.size[1]) / 2) + (p.outline_width * (2 - p.outline_position) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) / 2) - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) / 2) + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)] }"
         }
       },
       "editor": [
@@ -2397,8 +2363,7 @@
           "property": "size",
           "position": "position",
           "origin": "origin"
-        },
-        { "type": "aspect_lock", "property": "size" }
+        }
       ],
       "properties": [
         {
@@ -2409,8 +2374,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -2451,8 +2415,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -2545,8 +2508,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 240,
@@ -2739,7 +2701,7 @@
         ],
         "shader": { "module": "items::spline_path::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - (abs(p.size[0]) * 1.504 / 2 + abs(p.width)), placement_center(p.position[1], p.size[1], p.origin[1]) - (abs(p.size[1]) * 1.504 / 2 + abs(p.width))], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + (abs(p.size[0]) * 1.504 / 2 + abs(p.width)), placement_center(p.position[1], p.size[1], p.origin[1]) + (abs(p.size[1]) * 1.504 / 2 + abs(p.width))] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) * 1.504 / 2 + abs(p.get(\"width\"))), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) * 1.504 / 2 + abs(p.get(\"width\")))], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) * 1.504 / 2 + abs(p.get(\"width\"))), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) * 1.504 / 2 + abs(p.get(\"width\")))] }"
         }
       },
       "editor": [
@@ -2750,7 +2712,6 @@
           "position": "position",
           "origin": "origin"
         },
-        { "type": "aspect_lock", "property": "size" },
         {
           "type": "spline",
           "points": "points",
@@ -2777,8 +2738,7 @@
             "zh-CN": "路径位置",
             "ru-RU": "Положение контура"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -2819,8 +2779,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -2913,8 +2872,7 @@
             "zh-CN": "路径尺寸",
             "ru-RU": "Размер контура"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 320,
@@ -2955,52 +2913,45 @@
             "zh-CN": "路径点",
             "ru-RU": "Точки контура"
           },
-          "type": "array",
-          "element": {
-            "type": "tuple",
-            "elements": [
-              {
-                "type": "f32",
-                "default": 50,
-                "animatable": true,
-                "constraints": { "min": 0, "max": 100 },
-                "ui": {
-                  "label": {
-                    "ja-JP": "X",
-                    "en-US": "X",
-                    "zh-CN": "X",
-                    "ru-RU": "X"
-                  },
-                  "unit": "%",
-                  "step": 1
-                }
-              },
-              {
-                "type": "f32",
-                "default": 50,
-                "animatable": true,
-                "constraints": { "min": 0, "max": 100 },
-                "ui": {
-                  "label": {
-                    "ja-JP": "Y",
-                    "en-US": "Y",
-                    "zh-CN": "Y",
-                    "ru-RU": "Y"
-                  },
-                  "unit": "%",
-                  "step": 1
-                }
+          "tuple": [
+            {
+              "type": "f32",
+              "default": 50,
+              "animatable": true,
+              "constraints": { "min": 0, "max": 100 },
+              "ui": {
+                "label": {
+                  "ja-JP": "X",
+                  "en-US": "X",
+                  "zh-CN": "X",
+                  "ru-RU": "X"
+                },
+                "unit": "%",
+                "step": 1
               }
-            ]
-          },
-          "max_items": 64,
-          "min_items": 2,
-          "default": [
-            [0, 70],
-            [30, 25],
-            [70, 75],
-            [100, 30]
-          ]
+            },
+            {
+              "type": "f32",
+              "default": 50,
+              "animatable": true,
+              "constraints": { "min": 0, "max": 100 },
+              "ui": {
+                "label": {
+                  "ja-JP": "Y",
+                  "en-US": "Y",
+                  "zh-CN": "Y",
+                  "ru-RU": "Y"
+                },
+                "unit": "%",
+                "step": 1
+              }
+            }
+          ],
+          "array": {
+            "max_items": 64,
+            "min_items": 2,
+            "default": [[0, 70], [30, 25], [70, 75], [100, 30]]
+          }
         },
         {
           "id": "tension",
@@ -3131,7 +3082,7 @@
         ],
         "shader": { "module": "items::concentration_lines::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - p.size[0] / 2, placement_center(p.position[1], p.size[1], p.origin[1]) - p.size[1] / 2], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + p.size[0] / 2, placement_center(p.position[1], p.size[1], p.origin[1]) + p.size[1] / 2] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - p.get(\"size\", 0, 0) / 2, placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - p.get(\"size\", 0, 1) / 2], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + p.get(\"size\", 0, 0) / 2, placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + p.get(\"size\", 0, 1) / 2] }"
         }
       },
       "editor": [
@@ -3141,8 +3092,7 @@
           "property": "size",
           "position": "position",
           "origin": "origin"
-        },
-        { "type": "aspect_lock", "property": "size" }
+        }
       ],
       "properties": [
         {
@@ -3153,8 +3103,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -3195,8 +3144,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -3289,8 +3237,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 1920,
@@ -3437,7 +3384,7 @@
         ],
         "shader": { "module": "items::text::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - (abs(p.size[1]) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + (abs(p.size[1]) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) / 2)] }"
         },
         "inputs": [
           {
@@ -3469,7 +3416,6 @@
           "position": "position",
           "origin": "origin"
         },
-        { "type": "aspect_lock", "property": "size" },
         { "type": "label", "property": "text" }
       ],
       "properties": [
@@ -3481,8 +3427,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -3523,8 +3468,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -3617,8 +3561,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 640,
@@ -3661,7 +3604,7 @@
           },
           "type": "string",
           "default": "Text",
-          "ui": { "multiline": true }
+          "ui": { "editor": "multi_line" }
         },
         {
           "id": "font_family",
@@ -3671,14 +3614,14 @@
             "zh-CN": "字体",
             "ru-RU": "Шрифт"
           },
-          "type": "array",
-          "element": {
-            "type": "string",
-            "default": "",
-            "ui": { "editor": "font_family" }
-          },
-          "max_items": 1024,
-          "default": []
+          "type": "string",
+          "default": "",
+          "ui": { "editor": "font_family" },
+          "array": {
+            "max_items": 1024,
+            "min_items": 0,
+            "default": []
+          }
         },
         {
           "id": "font_size",
@@ -3896,7 +3839,7 @@
         ],
         "shader": { "module": "items::number::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - (abs(p.size[1]) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + (abs(p.size[1]) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) / 2)] }"
         },
         "inputs": [
           {
@@ -3928,8 +3871,7 @@
           "property": "size",
           "position": "position",
           "origin": "origin"
-        },
-        { "type": "aspect_lock", "property": "size" }
+        }
       ],
       "properties": [
         {
@@ -3940,8 +3882,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -3982,8 +3923,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -4076,8 +4016,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 640,
@@ -4144,14 +4083,14 @@
             "zh-CN": "字体",
             "ru-RU": "Шрифт"
           },
-          "type": "array",
-          "element": {
-            "type": "string",
-            "default": "",
-            "ui": { "editor": "font_family" }
-          },
-          "max_items": 1024,
-          "default": []
+          "type": "string",
+          "default": "",
+          "ui": { "editor": "font_family" },
+          "array": {
+            "max_items": 1024,
+            "min_items": 0,
+            "default": []
+          }
         },
         {
           "id": "font_size",
@@ -4352,7 +4291,7 @@
         "properties": ["position", "origin", "size", "source"],
         "shader": { "module": "items::video::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - (abs(p.size[1]) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + (abs(p.size[1]) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) / 2)] }"
         },
         "inputs": [
           {
@@ -4385,7 +4324,7 @@
           "position": "position",
           "origin": "origin"
         },
-        { "type": "aspect_lock", "property": "size" }
+        { "type": "label", "property": "source" }
       ],
       "properties": [
         {
@@ -4396,8 +4335,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -4438,8 +4376,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -4532,8 +4469,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 960,
@@ -4590,20 +4526,6 @@
           },
           "type": "f32",
           "default": 0,
-          "scene_bindable": false,
-          "constraints": { "min": 0 },
-          "ui": { "unit": "s", "step": 0.1, "drag_step": 0.01 }
-        },
-        {
-          "id": "source_duration",
-          "label": {
-            "ja-JP": "ソース長",
-            "en-US": "Source duration",
-            "zh-CN": "素材时长",
-            "ru-RU": "Длительность исходника"
-          },
-          "type": "f32",
-          "default": 5,
           "scene_bindable": false,
           "constraints": { "min": 0 },
           "ui": { "unit": "s", "step": 0.1, "drag_step": 0.01 }
@@ -4696,7 +4618,6 @@
           "id": "source"
         },
         "source_start": "source_start",
-        "source_duration": "source_duration",
         "playback_speed": "playback_speed",
         "end_behavior": "end_behavior"
       }
@@ -4716,7 +4637,7 @@
         "properties": ["position", "origin", "size", "frame_rate", "source"],
         "shader": { "module": "items::image_sequence::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - (abs(p.size[1]) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + (abs(p.size[1]) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) / 2)] }"
         },
         "inputs": [
           {
@@ -4741,7 +4662,7 @@
           "position": "position",
           "origin": "origin"
         },
-        { "type": "aspect_lock", "property": "size" }
+        { "type": "label", "property": "source" }
       ],
       "properties": [
         {
@@ -4752,8 +4673,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -4794,8 +4714,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -4888,8 +4807,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 960,
@@ -4932,20 +4850,6 @@
           },
           "type": "f32",
           "default": 0,
-          "scene_bindable": false,
-          "constraints": { "min": 0 },
-          "ui": { "unit": "s", "step": 0.1, "drag_step": 0.01 }
-        },
-        {
-          "id": "source_duration",
-          "label": {
-            "ja-JP": "ソース長",
-            "en-US": "Source duration",
-            "zh-CN": "素材时长",
-            "ru-RU": "Длительность исходника"
-          },
-          "type": "f32",
-          "default": 5,
           "scene_bindable": false,
           "constraints": { "min": 0 },
           "ui": { "unit": "s", "step": 0.1, "drag_step": 0.01 }
@@ -5040,7 +4944,6 @@
           "id": "source"
         },
         "source_start": "source_start",
-        "source_duration": "source_duration",
         "playback_speed": "playback_speed",
         "end_behavior": "end_behavior"
       }
@@ -5060,7 +4963,7 @@
         "properties": ["position", "origin", "size", "source"],
         "shader": { "module": "items::image::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - (abs(p.size[1]) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + (abs(p.size[1]) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) / 2)] }"
         },
         "inputs": [
           {
@@ -5084,7 +4987,7 @@
           "position": "position",
           "origin": "origin"
         },
-        { "type": "aspect_lock", "property": "size" }
+        { "type": "label", "property": "source" }
       ],
       "properties": [
         {
@@ -5095,8 +4998,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -5137,8 +5039,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -5231,8 +5132,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 960,
@@ -5296,7 +5196,7 @@
         "properties": ["position", "origin", "size", "source"],
         "shader": { "module": "items::svg::render" },
         "bounds": {
-          "script": "#{ min: [placement_center(p.position[0], p.size[0], p.origin[0]) - (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) - (abs(p.size[1]) / 2)], max: [placement_center(p.position[0], p.size[0], p.origin[0]) + (abs(p.size[0]) / 2), placement_center(p.position[1], p.size[1], p.origin[1]) + (abs(p.size[1]) / 2)] }"
+          "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) / 2)] }"
         },
         "inputs": [
           {
@@ -5320,7 +5220,7 @@
           "position": "position",
           "origin": "origin"
         },
-        { "type": "aspect_lock", "property": "size" }
+        { "type": "label", "property": "source" }
       ],
       "properties": [
         {
@@ -5331,8 +5231,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -5373,8 +5272,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -5467,8 +5365,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 960,
@@ -5535,6 +5432,7 @@
           "preserve_pitch": "preserve_pitch"
         }
       ],
+      "editor": [{ "type": "label", "property": "source" }],
       "properties": [
         {
           "id": "volume",
@@ -5560,20 +5458,6 @@
           },
           "type": "f32",
           "default": 0,
-          "scene_bindable": false,
-          "constraints": { "min": 0 },
-          "ui": { "unit": "s", "step": 0.1, "drag_step": 0.01 }
-        },
-        {
-          "id": "source_duration",
-          "label": {
-            "ja-JP": "ソース長",
-            "en-US": "Source duration",
-            "zh-CN": "素材时长",
-            "ru-RU": "Длительность исходника"
-          },
-          "type": "f32",
-          "default": 5,
           "scene_bindable": false,
           "constraints": { "min": 0 },
           "ui": { "unit": "s", "step": 0.1, "drag_step": 0.01 }
@@ -5666,7 +5550,6 @@
           "id": "source"
         },
         "source_start": "source_start",
-        "source_duration": "source_duration",
         "playback_speed": "playback_speed",
         "end_behavior": "end_behavior"
       }
@@ -5819,8 +5702,7 @@
             "zh-CN": "摄像机位置",
             "ru-RU": "Положение камеры"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -5909,7 +5791,7 @@
         ],
         "shader": { "module": "items::pattern::render" },
         "bounds": {
-          "script": "let cx=placement_center(p.position[0],p.size[0],p.origin[0]); let cy=placement_center(p.position[1],p.size[1],p.origin[1]); #{ min:[cx-p.size[0]/2,cy-p.size[1]/2],max:[cx+p.size[0]/2,cy+p.size[1]/2] }"
+          "script": "let cx=placement_center(p.get(\"position\", 0, 0),p.get(\"size\", 0, 0),p.get(\"origin\", 0, 0)); let cy=placement_center(p.get(\"position\", 0, 1),p.get(\"size\", 0, 1),p.get(\"origin\", 0, 1)); #{ min:[cx-p.get(\"size\", 0, 0)/2,cy-p.get(\"size\", 0, 1)/2],max:[cx+p.get(\"size\", 0, 0)/2,cy+p.get(\"size\", 0, 1)/2] }"
         }
       },
       "properties": [
@@ -5921,8 +5803,7 @@
             "zh-CN": "位置",
             "ru-RU": "Положение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -5963,8 +5844,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -6057,8 +5937,7 @@
             "zh-CN": "尺寸",
             "ru-RU": "Размер"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 320,
@@ -6190,8 +6069,7 @@
             "zh-CN": "图案偏移",
             "ru-RU": "Смещение узора"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -6256,8 +6134,7 @@
           "property": "size",
           "position": "position",
           "origin": "origin"
-        },
-        { "type": "aspect_lock", "property": "size" }
+        }
       ]
     }
   ],
@@ -6279,7 +6156,7 @@
             "type": "render",
             "shader": { "module": "effects::translate::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x + p.offset[0], input.min.y + p.offset[1]], max: [input.max.x + p.offset[0], input.max.y + p.offset[1]] }"
+              "script": "#{ min: [input.min.x + p.get(\"offset\", 0, 0), input.min.y + p.get(\"offset\", 0, 1)], max: [input.max.x + p.get(\"offset\", 0, 0), input.max.y + p.get(\"offset\", 0, 1)] }"
             }
           }
         ]
@@ -6293,8 +6170,7 @@
             "zh-CN": "平移量",
             "ru-RU": "Смещение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -6346,13 +6222,12 @@
             "type": "render",
             "shader": { "module": "effects::scale::render" },
             "bounds": {
-              "script": "#{ min: [input.center.x + (input.min.x - input.center.x) * p.amount[0] / 100, input.center.y + (input.min.y - input.center.y) * p.amount[1] / 100], max: [input.center.x + (input.max.x - input.center.x) * p.amount[0] / 100, input.center.y + (input.max.y - input.center.y) * p.amount[1] / 100] }"
+              "script": "#{ min: [input.center.x + (input.min.x - input.center.x) * p.get(\"amount\", 0, 0) / 100, input.center.y + (input.min.y - input.center.y) * p.get(\"amount\", 0, 1) / 100], max: [input.center.x + (input.max.x - input.center.x) * p.get(\"amount\", 0, 0) / 100, input.center.y + (input.max.y - input.center.y) * p.get(\"amount\", 0, 1) / 100] }"
             }
           }
         ]
       },
       "editor": [
-        { "type": "aspect_lock", "property": "amount", "default": true }
       ],
       "properties": [
         {
@@ -6363,8 +6238,7 @@
             "zh-CN": "缩放",
             "ru-RU": "Масштабирование"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 100,
@@ -6418,7 +6292,7 @@
             "type": "render",
             "shader": { "module": "effects::rotate_2d::render" },
             "bounds": {
-              "script": "#{ min: [p.center[0] + (input.center.x - p.center[0]) * cos(p.angle * 3.141592653589793 / 180) - (input.center.y - p.center[1]) * sin(p.angle * 3.141592653589793 / 180) - (abs(cos(p.angle * 3.141592653589793 / 180)) * input.size.x + abs(sin(p.angle * 3.141592653589793 / 180)) * input.size.y) / 2, p.center[1] + (input.center.x - p.center[0]) * sin(p.angle * 3.141592653589793 / 180) + (input.center.y - p.center[1]) * cos(p.angle * 3.141592653589793 / 180) - (abs(sin(p.angle * 3.141592653589793 / 180)) * input.size.x + abs(cos(p.angle * 3.141592653589793 / 180)) * input.size.y) / 2], max: [p.center[0] + (input.center.x - p.center[0]) * cos(p.angle * 3.141592653589793 / 180) - (input.center.y - p.center[1]) * sin(p.angle * 3.141592653589793 / 180) + (abs(cos(p.angle * 3.141592653589793 / 180)) * input.size.x + abs(sin(p.angle * 3.141592653589793 / 180)) * input.size.y) / 2, p.center[1] + (input.center.x - p.center[0]) * sin(p.angle * 3.141592653589793 / 180) + (input.center.y - p.center[1]) * cos(p.angle * 3.141592653589793 / 180) + (abs(sin(p.angle * 3.141592653589793 / 180)) * input.size.x + abs(cos(p.angle * 3.141592653589793 / 180)) * input.size.y) / 2] }"
+              "script": "#{ min: [p.get(\"center\", 0, 0) + (input.center.x - p.get(\"center\", 0, 0)) * cos(p.get(\"angle\") * 3.141592653589793 / 180) - (input.center.y - p.get(\"center\", 0, 1)) * sin(p.get(\"angle\") * 3.141592653589793 / 180) - (abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.x + abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.y) / 2, p.get(\"center\", 0, 1) + (input.center.x - p.get(\"center\", 0, 0)) * sin(p.get(\"angle\") * 3.141592653589793 / 180) + (input.center.y - p.get(\"center\", 0, 1)) * cos(p.get(\"angle\") * 3.141592653589793 / 180) - (abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.x + abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.y) / 2], max: [p.get(\"center\", 0, 0) + (input.center.x - p.get(\"center\", 0, 0)) * cos(p.get(\"angle\") * 3.141592653589793 / 180) - (input.center.y - p.get(\"center\", 0, 1)) * sin(p.get(\"angle\") * 3.141592653589793 / 180) + (abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.x + abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.y) / 2, p.get(\"center\", 0, 1) + (input.center.x - p.get(\"center\", 0, 0)) * sin(p.get(\"angle\") * 3.141592653589793 / 180) + (input.center.y - p.get(\"center\", 0, 1)) * cos(p.get(\"angle\") * 3.141592653589793 / 180) + (abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.x + abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.y) / 2] }"
             }
           }
         ]
@@ -6446,8 +6320,7 @@
             "zh-CN": "居中",
             "ru-RU": "По центру"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -6500,7 +6373,7 @@
             "shader": { "module": "effects::rotate_3d::render" },
             "overrides": { "near_clip_ratio": 0.1 },
             "bounds": {
-              "script": "projected_rect([input.min.x, input.min.y], [input.max.x, input.max.y], p.rotation, p.center, max(p.perspective, 1.0), 0.1)"
+              "script": "projected_rect([input.min.x, input.min.y], [input.max.x, input.max.y], [p.get(\"rotation\", 0, 0), p.get(\"rotation\", 0, 1), p.get(\"rotation\", 0, 2)], [p.get(\"center\", 0, 0), p.get(\"center\", 0, 1)], max(p.get(\"perspective\"), 1.0), 0.1)"
             }
           }
         ]
@@ -6514,8 +6387,7 @@
             "zh-CN": "旋转",
             "ru-RU": "Поворот"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -6588,8 +6460,7 @@
             "zh-CN": "居中",
             "ru-RU": "По центру"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -6641,7 +6512,7 @@
             "type": "render",
             "shader": { "module": "effects::shear::render" },
             "bounds": {
-              "script": "let sx = p.amount[0] / 100; let sy = p.amount[1] / 100; let cx = input.center.x + sx * (input.center.y - p.center[1]); let cy = input.center.y + sy * (cx - p.center[0]); #{ min: [cx - (input.size.x / 2 + abs(sx) * input.size.y / 2), cy - (abs(sy) * input.size.x / 2 + abs(1 + sx * sy) * input.size.y / 2)], max: [cx + (input.size.x / 2 + abs(sx) * input.size.y / 2), cy + (abs(sy) * input.size.x / 2 + abs(1 + sx * sy) * input.size.y / 2)] }"
+              "script": "let sx = p.get(\"amount\", 0, 0) / 100; let sy = p.get(\"amount\", 0, 1) / 100; let cx = input.center.x + sx * (input.center.y - p.get(\"center\", 0, 1)); let cy = input.center.y + sy * (cx - p.get(\"center\", 0, 0)); #{ min: [cx - (input.size.x / 2 + abs(sx) * input.size.y / 2), cy - (abs(sy) * input.size.x / 2 + abs(1 + sx * sy) * input.size.y / 2)], max: [cx + (input.size.x / 2 + abs(sx) * input.size.y / 2), cy + (abs(sy) * input.size.x / 2 + abs(1 + sx * sy) * input.size.y / 2)] }"
             }
           }
         ]
@@ -6656,8 +6527,7 @@
             "zh-CN": "倾斜量",
             "ru-RU": "Сдвиг"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 20,
@@ -6698,8 +6568,7 @@
             "zh-CN": "居中",
             "ru-RU": "По центру"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -6882,7 +6751,7 @@
             "type": "render",
             "shader": { "module": "effects::follow_spline::render" },
             "bounds": {
-              "script": "#{ min: [p.position[0] - (abs(p.size[0]) * 1.504 + input.size.x) / 2 - 4, p.position[1] - (abs(p.size[1]) * 1.504 + input.size.y) / 2 - 4], max: [p.position[0] + (abs(p.size[0]) * 1.504 + input.size.x) / 2 + 4, p.position[1] + (abs(p.size[1]) * 1.504 + input.size.y) / 2 + 4] }"
+              "script": "#{ min: [p.get(\"position\", 0, 0) - (abs(p.get(\"size\", 0, 0)) * 1.504 + input.size.x) / 2 - 4, p.get(\"position\", 0, 1) - (abs(p.get(\"size\", 0, 1)) * 1.504 + input.size.y) / 2 - 4], max: [p.get(\"position\", 0, 0) + (abs(p.get(\"size\", 0, 0)) * 1.504 + input.size.x) / 2 + 4, p.get(\"position\", 0, 1) + (abs(p.get(\"size\", 0, 1)) * 1.504 + input.size.y) / 2 + 4] }"
             }
           }
         ]
@@ -6890,7 +6759,6 @@
       "editor": [
         { "type": "position", "property": "position" },
         { "type": "size", "property": "size", "position": "position" },
-        { "type": "aspect_lock", "property": "size" },
         {
           "type": "spline",
           "points": "points",
@@ -6915,8 +6783,7 @@
             "zh-CN": "路径位置",
             "ru-RU": "Положение контура"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -6957,8 +6824,7 @@
             "zh-CN": "路径尺寸",
             "ru-RU": "Размер контура"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 320,
@@ -6999,52 +6865,45 @@
             "zh-CN": "路径点",
             "ru-RU": "Точки контура"
           },
-          "type": "array",
-          "element": {
-            "type": "tuple",
-            "elements": [
-              {
-                "type": "f32",
-                "default": 50,
-                "animatable": true,
-                "constraints": { "min": 0, "max": 100 },
-                "ui": {
-                  "label": {
-                    "ja-JP": "X",
-                    "en-US": "X",
-                    "zh-CN": "X",
-                    "ru-RU": "X"
-                  },
-                  "unit": "%",
-                  "step": 1
-                }
-              },
-              {
-                "type": "f32",
-                "default": 50,
-                "animatable": true,
-                "constraints": { "min": 0, "max": 100 },
-                "ui": {
-                  "label": {
-                    "ja-JP": "Y",
-                    "en-US": "Y",
-                    "zh-CN": "Y",
-                    "ru-RU": "Y"
-                  },
-                  "unit": "%",
-                  "step": 1
-                }
+          "tuple": [
+            {
+              "type": "f32",
+              "default": 50,
+              "animatable": true,
+              "constraints": { "min": 0, "max": 100 },
+              "ui": {
+                "label": {
+                  "ja-JP": "X",
+                  "en-US": "X",
+                  "zh-CN": "X",
+                  "ru-RU": "X"
+                },
+                "unit": "%",
+                "step": 1
               }
-            ]
-          },
-          "max_items": 64,
-          "min_items": 2,
-          "default": [
-            [0, 70],
-            [30, 25],
-            [70, 75],
-            [100, 30]
-          ]
+            },
+            {
+              "type": "f32",
+              "default": 50,
+              "animatable": true,
+              "constraints": { "min": 0, "max": 100 },
+              "ui": {
+                "label": {
+                  "ja-JP": "Y",
+                  "en-US": "Y",
+                  "zh-CN": "Y",
+                  "ru-RU": "Y"
+                },
+                "unit": "%",
+                "step": 1
+              }
+            }
+          ],
+          "array": {
+            "max_items": 64,
+            "min_items": 2,
+            "default": [[0, 70], [30, 25], [70, 75], [100, 30]]
+          }
         },
         {
           "id": "tension",
@@ -7111,7 +6970,7 @@
             "type": "render",
             "shader": { "module": "effects::turbulent::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - p.amount, input.min.y - p.amount], max: [input.max.x + p.amount, input.max.y + p.amount] }"
+              "script": "#{ min: [input.min.x - p.get(\"amount\"), input.min.y - p.get(\"amount\")], max: [input.max.x + p.get(\"amount\"), input.max.y + p.get(\"amount\")] }"
             }
           }
         ]
@@ -7204,7 +7063,7 @@
             "type": "render",
             "shader": { "module": "effects::fisheye::render" },
             "bounds": {
-              "script": "let radius = min(input.size.x, input.size.y) * p.radius / 200; let exponent = exp2(abs(p.strength) / 100 * 1.5); let distance_x = max(max(input.min.x - p.center[0], p.center[0] - input.max.x), 0.0); let distance_y = max(max(input.min.y - p.center[1], p.center[1] - input.max.y), 0.0); let padding = if distance_x ** 2 + distance_y ** 2 < radius ** 2 { radius * pow(exponent, -1 / max(exponent - 1, 0.000001)) * (1 - 1 / exponent) } else { 0.0 }; #{ min: [min(input.min.x, max(input.min.x - padding, p.center[0] - radius)), min(input.min.y, max(input.min.y - padding, p.center[1] - radius))], max: [max(input.max.x, min(input.max.x + padding, p.center[0] + radius)), max(input.max.y, min(input.max.y + padding, p.center[1] + radius))] }"
+              "script": "let radius = min(input.size.x, input.size.y) * p.get(\"radius\") / 200; let exponent = exp2(abs(p.get(\"strength\")) / 100 * 1.5); let distance_x = max(max(input.min.x - p.get(\"center\", 0, 0), p.get(\"center\", 0, 0) - input.max.x), 0.0); let distance_y = max(max(input.min.y - p.get(\"center\", 0, 1), p.get(\"center\", 0, 1) - input.max.y), 0.0); let padding = if distance_x ** 2 + distance_y ** 2 < radius ** 2 { radius * pow(exponent, -1 / max(exponent - 1, 0.000001)) * (1 - 1 / exponent) } else { 0.0 }; #{ min: [min(input.min.x, max(input.min.x - padding, p.get(\"center\", 0, 0) - radius)), min(input.min.y, max(input.min.y - padding, p.get(\"center\", 0, 1) - radius))], max: [max(input.max.x, min(input.max.x + padding, p.get(\"center\", 0, 0) + radius)), max(input.max.y, min(input.max.y + padding, p.get(\"center\", 0, 1) + radius))] }"
             }
           }
         ]
@@ -7219,8 +7078,7 @@
             "zh-CN": "居中",
             "ru-RU": "По центру"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -7300,7 +7158,7 @@
             "type": "render",
             "shader": { "module": "effects::wave_warp::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - abs(p.amplitude[0]), input.min.y - abs(p.amplitude[1])], max: [input.max.x + abs(p.amplitude[0]), input.max.y + abs(p.amplitude[1])] }"
+              "script": "#{ min: [input.min.x - abs(p.get(\"amplitude\", 0, 0)), input.min.y - abs(p.get(\"amplitude\", 0, 1))], max: [input.max.x + abs(p.get(\"amplitude\", 0, 0)), input.max.y + abs(p.get(\"amplitude\", 0, 1))] }"
             }
           }
         ]
@@ -7314,8 +7172,7 @@
             "zh-CN": "振幅",
             "ru-RU": "Амплитуда"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 20,
@@ -7356,8 +7213,7 @@
             "zh-CN": "波长",
             "ru-RU": "Длина волны"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 120,
@@ -7786,47 +7642,45 @@
             "zh-CN": "色标",
             "ru-RU": "Цветовые точки"
           },
-          "type": "array",
-          "element": {
-            "type": "tuple",
-            "elements": [
-              {
-                "type": "f32",
-                "default": 50,
-                "animatable": true,
-                "constraints": { "min": 0, "max": 100 },
-                "ui": {
-                  "label": {
-                    "ja-JP": "位置",
-                    "en-US": "Position",
-                    "zh-CN": "位置",
-                    "ru-RU": "Положение"
-                  },
-                  "unit": "%",
-                  "step": 1
-                }
-              },
-              {
-                "type": "color",
-                "default": [1, 1, 1, 1],
-                "animatable": true,
-                "ui": {
-                  "label": {
-                    "ja-JP": "色",
-                    "en-US": "Color",
-                    "zh-CN": "颜色",
-                    "ru-RU": "Цвет"
-                  }
+          "tuple": [
+            {
+              "type": "f32",
+              "default": 50,
+              "animatable": true,
+              "constraints": { "min": 0, "max": 100 },
+              "ui": {
+                "label": {
+                  "ja-JP": "位置",
+                  "en-US": "Position",
+                  "zh-CN": "位置",
+                  "ru-RU": "Положение"
+                },
+                "unit": "%",
+                "step": 1
+              }
+            },
+            {
+              "type": "color",
+              "default": [1, 1, 1, 1],
+              "animatable": true,
+              "ui": {
+                "label": {
+                  "ja-JP": "色",
+                  "en-US": "Color",
+                  "zh-CN": "颜色",
+                  "ru-RU": "Цвет"
                 }
               }
+            }
+          ],
+          "array": {
+            "min_items": 2,
+            "max_items": 64,
+            "default": [
+              [0, [0, 0, 0, 1]],
+              [100, [1, 1, 1, 1]]
             ]
-          },
-          "min_items": 2,
-          "max_items": 64,
-          "default": [
-            [0, [0, 0, 0, 1]],
-            [100, [1, 1, 1, 1]]
-          ]
+          }
         },
         {
           "id": "amount",
@@ -8217,47 +8071,45 @@
             "zh-CN": "色标",
             "ru-RU": "Цветовые точки"
           },
-          "type": "array",
-          "element": {
-            "type": "tuple",
-            "elements": [
-              {
-                "type": "f32",
-                "default": 50,
-                "animatable": true,
-                "constraints": { "min": 0, "max": 100 },
-                "ui": {
-                  "label": {
-                    "ja-JP": "位置",
-                    "en-US": "Position",
-                    "zh-CN": "位置",
-                    "ru-RU": "Положение"
-                  },
-                  "unit": "%",
-                  "step": 1
-                }
-              },
-              {
-                "type": "color",
-                "default": [1, 1, 1, 1],
-                "animatable": true,
-                "ui": {
-                  "label": {
-                    "ja-JP": "色",
-                    "en-US": "Color",
-                    "zh-CN": "颜色",
-                    "ru-RU": "Цвет"
-                  }
+          "tuple": [
+            {
+              "type": "f32",
+              "default": 50,
+              "animatable": true,
+              "constraints": { "min": 0, "max": 100 },
+              "ui": {
+                "label": {
+                  "ja-JP": "位置",
+                  "en-US": "Position",
+                  "zh-CN": "位置",
+                  "ru-RU": "Положение"
+                },
+                "unit": "%",
+                "step": 1
+              }
+            },
+            {
+              "type": "color",
+              "default": [1, 1, 1, 1],
+              "animatable": true,
+              "ui": {
+                "label": {
+                  "ja-JP": "色",
+                  "en-US": "Color",
+                  "zh-CN": "颜色",
+                  "ru-RU": "Цвет"
                 }
               }
+            }
+          ],
+          "array": {
+            "min_items": 2,
+            "max_items": 64,
+            "default": [
+              [0, [0.08, 0.12, 0.28, 1]],
+              [100, [0.92, 0.18, 0.32, 1]]
             ]
-          },
-          "min_items": 2,
-          "max_items": 64,
-          "default": [
-            [0, [0.08, 0.12, 0.28, 1]],
-            [100, [0.92, 0.18, 0.32, 1]]
-          ]
+          }
         },
         {
           "id": "angle",
@@ -8314,47 +8166,45 @@
             "zh-CN": "色标",
             "ru-RU": "Цветовые точки"
           },
-          "type": "array",
-          "element": {
-            "type": "tuple",
-            "elements": [
-              {
-                "type": "f32",
-                "default": 50,
-                "animatable": true,
-                "constraints": { "min": 0, "max": 100 },
-                "ui": {
-                  "label": {
-                    "ja-JP": "位置",
-                    "en-US": "Position",
-                    "zh-CN": "位置",
-                    "ru-RU": "Положение"
-                  },
-                  "unit": "%",
-                  "step": 1
-                }
-              },
-              {
-                "type": "color",
-                "default": [1, 1, 1, 1],
-                "animatable": true,
-                "ui": {
-                  "label": {
-                    "ja-JP": "色",
-                    "en-US": "Color",
-                    "zh-CN": "颜色",
-                    "ru-RU": "Цвет"
-                  }
+          "tuple": [
+            {
+              "type": "f32",
+              "default": 50,
+              "animatable": true,
+              "constraints": { "min": 0, "max": 100 },
+              "ui": {
+                "label": {
+                  "ja-JP": "位置",
+                  "en-US": "Position",
+                  "zh-CN": "位置",
+                  "ru-RU": "Положение"
+                },
+                "unit": "%",
+                "step": 1
+              }
+            },
+            {
+              "type": "color",
+              "default": [1, 1, 1, 1],
+              "animatable": true,
+              "ui": {
+                "label": {
+                  "ja-JP": "色",
+                  "en-US": "Color",
+                  "zh-CN": "颜色",
+                  "ru-RU": "Цвет"
                 }
               }
+            }
+          ],
+          "array": {
+            "min_items": 2,
+            "max_items": 64,
+            "default": [
+              [0, [0.02, 0.05, 0.2, 1]],
+              [100, [0.1, 0.75, 1, 1]]
             ]
-          },
-          "min_items": 2,
-          "max_items": 64,
-          "default": [
-            [0, [0.02, 0.05, 0.2, 1]],
-            [100, [0.1, 0.75, 1, 1]]
-          ]
+          }
         },
         {
           "id": "angle",
@@ -8477,7 +8327,7 @@
               "radius_scale": 0.57735027
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.width * o.radius_scale)), input.min.y - (abs(o.direction_y * p.width * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.width * o.radius_scale)), input.max.y + (abs(o.direction_y * p.width * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"width\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"width\") * o.radius_scale))] }"
             }
           },
           {
@@ -8489,7 +8339,7 @@
               "radius_scale": 0.57735027
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.width * o.radius_scale)), input.min.y - (abs(o.direction_y * p.width * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.width * o.radius_scale)), input.max.y + (abs(o.direction_y * p.width * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"width\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"width\") * o.radius_scale))] }"
             }
           },
           {
@@ -8501,7 +8351,7 @@
               "radius_scale": 0.81649658
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.width * o.radius_scale)), input.min.y - (abs(o.direction_y * p.width * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.width * o.radius_scale)), input.max.y + (abs(o.direction_y * p.width * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"width\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"width\") * o.radius_scale))] }"
             }
           },
           {
@@ -8513,7 +8363,7 @@
               "radius_scale": 0.81649658
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.width * o.radius_scale)), input.min.y - (abs(o.direction_y * p.width * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.width * o.radius_scale)), input.max.y + (abs(o.direction_y * p.width * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"width\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"width\") * o.radius_scale))] }"
             }
           },
           {
@@ -8612,7 +8462,7 @@
               "radius_scale": 0.57735027
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           },
           {
@@ -8624,7 +8474,7 @@
               "radius_scale": 0.57735027
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           },
           {
@@ -8636,7 +8486,7 @@
               "radius_scale": 0.81649658
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           },
           {
@@ -8648,7 +8498,7 @@
               "radius_scale": 0.81649658
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           },
           {
@@ -8723,7 +8573,7 @@
             "shader": { "module": "effects::outline::distance_field" },
             "overrides": { "phase": 0 },
             "bounds": {
-              "script": "#{ min: [source.min.x - abs(p.width) * 1, source.min.y - abs(p.width) * 1], max: [source.max.x + abs(p.width) * 1, source.max.y + abs(p.width) * 1] }"
+              "script": "#{ min: [source.min.x - abs(p.get(\"width\")) * 1, source.min.y - abs(p.get(\"width\")) * 1], max: [source.max.x + abs(p.get(\"width\")) * 1, source.max.y + abs(p.get(\"width\")) * 1] }"
             }
           },
           {
@@ -8731,7 +8581,7 @@
             "shader": { "module": "effects::outline::distance_field" },
             "overrides": { "phase": 1 },
             "bounds": {
-              "script": "#{ min: [source.min.x - abs(p.width) * 1, source.min.y - abs(p.width) * 1], max: [source.max.x + abs(p.width) * 1, source.max.y + abs(p.width) * 1] }"
+              "script": "#{ min: [source.min.x - abs(p.get(\"width\")) * 1, source.min.y - abs(p.get(\"width\")) * 1], max: [source.max.x + abs(p.get(\"width\")) * 1, source.max.y + abs(p.get(\"width\")) * 1] }"
             }
           },
           {
@@ -8739,14 +8589,14 @@
             "shader": { "module": "effects::outline::distance_field" },
             "overrides": { "phase": 2 },
             "bounds": {
-              "script": "#{ min: [source.min.x - abs(p.width) * 1, source.min.y - abs(p.width) * 1], max: [source.max.x + abs(p.width) * 1, source.max.y + abs(p.width) * 1] }"
+              "script": "#{ min: [source.min.x - abs(p.get(\"width\")) * 1, source.min.y - abs(p.get(\"width\")) * 1], max: [source.max.x + abs(p.get(\"width\")) * 1, source.max.y + abs(p.get(\"width\")) * 1] }"
             }
           },
           {
             "type": "render",
             "shader": { "module": "effects::outline::render" },
             "bounds": {
-              "script": "#{ min: [source.min.x - abs(p.width) * 1, source.min.y - abs(p.width) * 1], max: [source.max.x + abs(p.width) * 1, source.max.y + abs(p.width) * 1] }"
+              "script": "#{ min: [source.min.x - abs(p.get(\"width\")) * 1, source.min.y - abs(p.get(\"width\")) * 1], max: [source.max.x + abs(p.get(\"width\")) * 1, source.max.y + abs(p.get(\"width\")) * 1] }"
             }
           }
         ],
@@ -8910,7 +8760,7 @@
               "radius_scale": 0.57735027
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           },
           {
@@ -8922,7 +8772,7 @@
               "radius_scale": 0.57735027
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           },
           {
@@ -8934,7 +8784,7 @@
               "radius_scale": 0.81649658
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           },
           {
@@ -8946,14 +8796,14 @@
               "radius_scale": 0.81649658
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           },
           {
             "type": "render",
             "shader": { "module": "effects::drop_shadow::render" },
             "bounds": {
-              "script": "#{ min: [min(input.min.x + p.offset[0], source.min.x), min(input.min.y + p.offset[1], source.min.y)], max: [max(input.max.x + p.offset[0], source.max.x), max(input.max.y + p.offset[1], source.max.y)] }"
+              "script": "#{ min: [min(input.min.x + p.get(\"offset\", 0, 0), source.min.x), min(input.min.y + p.get(\"offset\", 0, 1), source.min.y)], max: [max(input.max.x + p.get(\"offset\", 0, 0), source.max.x), max(input.max.y + p.get(\"offset\", 0, 1), source.max.y)] }"
             }
           }
         ]
@@ -8967,8 +8817,7 @@
             "zh-CN": "偏移",
             "ru-RU": "Смещение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 16,
@@ -9046,7 +8895,7 @@
             "type": "render",
             "shader": { "module": "effects::long_shadow::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x + min(0.0, p.length * cos(p.angle * 0.017453292519943295)), input.min.y + min(0.0, p.length * sin(p.angle * 0.017453292519943295))], max: [input.max.x + max(0.0, p.length * cos(p.angle * 0.017453292519943295)), input.max.y + max(0.0, p.length * sin(p.angle * 0.017453292519943295))] }"
+              "script": "#{ min: [input.min.x + min(0.0, p.get(\"length\") * cos(p.get(\"angle\") * 0.017453292519943295)), input.min.y + min(0.0, p.get(\"length\") * sin(p.get(\"angle\") * 0.017453292519943295))], max: [input.max.x + max(0.0, p.get(\"length\") * cos(p.get(\"angle\") * 0.017453292519943295)), input.max.y + max(0.0, p.get(\"length\") * sin(p.get(\"angle\") * 0.017453292519943295))] }"
             }
           }
         ]
@@ -9140,7 +8989,7 @@
               "radius_scale": 0.70710678
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           },
           {
@@ -9152,7 +9001,7 @@
               "radius_scale": 0.70710678
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           },
           {
@@ -9164,7 +9013,7 @@
               "radius_scale": 0.70710678
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           },
           {
@@ -9176,7 +9025,7 @@
               "radius_scale": 0.70710678
             },
             "bounds": {
-              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.radius * o.radius_scale)), input.min.y - (abs(o.direction_y * p.radius * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.radius * o.radius_scale)), input.max.y + (abs(o.direction_y * p.radius * o.radius_scale))] }"
+              "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
             }
           }
         ]
@@ -9370,7 +9219,7 @@
             "type": "render",
             "shader": { "module": "effects::chromatic_aberration::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - abs(p.amount) * 1, input.min.y - abs(p.amount) * 1], max: [input.max.x + abs(p.amount) * 1, input.max.y + abs(p.amount) * 1] }"
+              "script": "#{ min: [input.min.x - abs(p.get(\"amount\")) * 1, input.min.y - abs(p.get(\"amount\")) * 1], max: [input.max.x + abs(p.get(\"amount\")) * 1, input.max.y + abs(p.get(\"amount\")) * 1] }"
             }
           }
         ]
@@ -9593,7 +9442,7 @@
             "type": "render",
             "shader": { "module": "effects::ntsc_noise::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - p.tracking / 2, input.min.y], max: [input.max.x + p.tracking / 2, input.max.y] }"
+              "script": "#{ min: [input.min.x - p.get(\"tracking\") / 2, input.min.y], max: [input.max.x + p.get(\"tracking\") / 2, input.max.y] }"
             }
           }
         ]
@@ -9871,7 +9720,7 @@
             "type": "render",
             "shader": { "module": "effects::tile_layers::render" },
             "bounds": {
-              "script": "#{ min: [placement_center(input.center.x + p.offset[0], abs(input.size.x * p.scale[0] / 100 + p.padding[0]) * (p.count[0] - 1), p.origin[0]) - (input.size.x * p.scale[0] / 100 + abs(input.size.x * p.scale[0] / 100 + p.padding[0]) * (p.count[0] - 1)) / 2, placement_center(input.center.y + p.offset[1], abs(input.size.y * p.scale[1] / 100 + p.padding[1]) * (p.count[1] - 1), p.origin[1]) - (input.size.y * p.scale[1] / 100 + abs(input.size.y * p.scale[1] / 100 + p.padding[1]) * (p.count[1] - 1)) / 2], max: [placement_center(input.center.x + p.offset[0], abs(input.size.x * p.scale[0] / 100 + p.padding[0]) * (p.count[0] - 1), p.origin[0]) + (input.size.x * p.scale[0] / 100 + abs(input.size.x * p.scale[0] / 100 + p.padding[0]) * (p.count[0] - 1)) / 2, placement_center(input.center.y + p.offset[1], abs(input.size.y * p.scale[1] / 100 + p.padding[1]) * (p.count[1] - 1), p.origin[1]) + (input.size.y * p.scale[1] / 100 + abs(input.size.y * p.scale[1] / 100 + p.padding[1]) * (p.count[1] - 1)) / 2] }"
+              "script": "#{ min: [placement_center(input.center.x + p.get(\"offset\", 0, 0), abs(input.size.x * p.get(\"scale\", 0, 0) / 100 + p.get(\"padding\", 0, 0)) * (p.get(\"count\", 0, 0) - 1), p.get(\"origin\", 0, 0)) - (input.size.x * p.get(\"scale\", 0, 0) / 100 + abs(input.size.x * p.get(\"scale\", 0, 0) / 100 + p.get(\"padding\", 0, 0)) * (p.get(\"count\", 0, 0) - 1)) / 2, placement_center(input.center.y + p.get(\"offset\", 0, 1), abs(input.size.y * p.get(\"scale\", 0, 1) / 100 + p.get(\"padding\", 0, 1)) * (p.get(\"count\", 0, 1) - 1), p.get(\"origin\", 0, 1)) - (input.size.y * p.get(\"scale\", 0, 1) / 100 + abs(input.size.y * p.get(\"scale\", 0, 1) / 100 + p.get(\"padding\", 0, 1)) * (p.get(\"count\", 0, 1) - 1)) / 2], max: [placement_center(input.center.x + p.get(\"offset\", 0, 0), abs(input.size.x * p.get(\"scale\", 0, 0) / 100 + p.get(\"padding\", 0, 0)) * (p.get(\"count\", 0, 0) - 1), p.get(\"origin\", 0, 0)) + (input.size.x * p.get(\"scale\", 0, 0) / 100 + abs(input.size.x * p.get(\"scale\", 0, 0) / 100 + p.get(\"padding\", 0, 0)) * (p.get(\"count\", 0, 0) - 1)) / 2, placement_center(input.center.y + p.get(\"offset\", 0, 1), abs(input.size.y * p.get(\"scale\", 0, 1) / 100 + p.get(\"padding\", 0, 1)) * (p.get(\"count\", 0, 1) - 1), p.get(\"origin\", 0, 1)) + (input.size.y * p.get(\"scale\", 0, 1) / 100 + abs(input.size.y * p.get(\"scale\", 0, 1) / 100 + p.get(\"padding\", 0, 1)) * (p.get(\"count\", 0, 1) - 1)) / 2] }"
             }
           }
         ]
@@ -9885,8 +9734,7 @@
             "zh-CN": "数量",
             "ru-RU": "Количество"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "u32",
               "default": 3,
@@ -9927,8 +9775,7 @@
             "zh-CN": "偏移",
             "ru-RU": "Смещение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -9969,8 +9816,7 @@
             "zh-CN": "原点",
             "ru-RU": "Начало координат"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "enum",
               "variants": [
@@ -10063,8 +9909,7 @@
             "zh-CN": "缩放",
             "ru-RU": "Масштабирование"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 100,
@@ -10107,8 +9952,7 @@
             "zh-CN": "间距",
             "ru-RU": "Отступ"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -10176,8 +10020,7 @@
             "zh-CN": "光源位置",
             "ru-RU": "Положение света"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -10304,7 +10147,7 @@
             "type": "render",
             "shader": { "module": "effects::starburst::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - (p.length), input.min.y - (p.length)], max: [input.max.x + (p.length), input.max.y + (p.length)] }"
+              "script": "#{ min: [input.min.x - (p.get(\"length\")), input.min.y - (p.get(\"length\"))], max: [input.max.x + (p.get(\"length\")), input.max.y + (p.get(\"length\"))] }"
             }
           }
         ]
@@ -10425,7 +10268,7 @@
             "type": "render",
             "shader": { "module": "effects::light_rays::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - (p.length), input.min.y - (p.length)], max: [input.max.x + (p.length), input.max.y + (p.length)] }"
+              "script": "#{ min: [input.min.x - (p.get(\"length\")), input.min.y - (p.get(\"length\"))], max: [input.max.x + (p.get(\"length\")), input.max.y + (p.get(\"length\"))] }"
             }
           }
         ]
@@ -10439,8 +10282,7 @@
             "zh-CN": "居中",
             "ru-RU": "По центру"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -10535,7 +10377,7 @@
             "type": "render",
             "shader": { "module": "effects::lens_blur::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - (p.radius), input.min.y - (p.radius)], max: [input.max.x + (p.radius), input.max.y + (p.radius)] }"
+              "script": "#{ min: [input.min.x - (p.get(\"radius\")), input.min.y - (p.get(\"radius\"))], max: [input.max.x + (p.get(\"radius\")), input.max.y + (p.get(\"radius\"))] }"
             }
           }
         ]
@@ -10696,7 +10538,7 @@
             "type": "render",
             "shader": { "module": "effects::halation::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - (p.radius), input.min.y - (p.radius)], max: [input.max.x + (p.radius), input.max.y + (p.radius)] }"
+              "script": "#{ min: [input.min.x - (p.get(\"radius\")), input.min.y - (p.get(\"radius\"))], max: [input.max.x + (p.get(\"radius\")), input.max.y + (p.get(\"radius\"))] }"
             }
           }
         ]
@@ -10780,7 +10622,7 @@
             "type": "render",
             "shader": { "module": "effects::crop::render" },
             "bounds": {
-              "script": "let x = min(input.min.x + max(p.left, 0.0), input.max.x); let y = min(input.min.y + max(p.top, 0.0), input.max.y); #{ min: [x, y], max: [max(x, input.max.x - max(p.right, 0.0)), max(y, input.max.y - max(p.bottom, 0.0))] }"
+              "script": "let x = min(input.min.x + max(p.get(\"left\"), 0.0), input.max.x); let y = min(input.min.y + max(p.get(\"top\"), 0.0), input.max.y); #{ min: [x, y], max: [max(x, input.max.x - max(p.get(\"right\"), 0.0)), max(y, input.max.y - max(p.get(\"bottom\"), 0.0))] }"
             }
           }
         ]
@@ -11126,7 +10968,7 @@
             "type": "render",
             "shader": { "module": "effects::corner_pin::render" },
             "bounds": {
-              "script": "let x = [input.min.x+p.top_left[0], input.max.x+p.top_right[0], input.max.x+p.bottom_right[0], input.min.x+p.bottom_left[0]]; let y = [input.min.y+p.top_left[1], input.min.y+p.top_right[1], input.max.y+p.bottom_right[1], input.max.y+p.bottom_left[1]]; #{ min: [min(min(x[0],x[1]),min(x[2],x[3])), min(min(y[0],y[1]),min(y[2],y[3]))], max: [max(max(x[0],x[1]),max(x[2],x[3])), max(max(y[0],y[1]),max(y[2],y[3]))] }"
+              "script": "let x = [input.min.x+p.get(\"top_left\", 0, 0), input.max.x+p.get(\"top_right\", 0, 0), input.max.x+p.get(\"bottom_right\", 0, 0), input.min.x+p.get(\"bottom_left\", 0, 0)]; let y = [input.min.y+p.get(\"top_left\", 0, 1), input.min.y+p.get(\"top_right\", 0, 1), input.max.y+p.get(\"bottom_right\", 0, 1), input.max.y+p.get(\"bottom_left\", 0, 1)]; #{ min: [min(min(x[0],x[1]),min(x[2],x[3])), min(min(y[0],y[1]),min(y[2],y[3]))], max: [max(max(x[0],x[1]),max(x[2],x[3])), max(max(y[0],y[1]),max(y[2],y[3]))] }"
             }
           }
         ]
@@ -11140,8 +10982,7 @@
             "zh-CN": "左上角偏移",
             "ru-RU": "Смещение верхнего левого угла"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -11182,8 +11023,7 @@
             "zh-CN": "右上角偏移",
             "ru-RU": "Смещение верхнего правого угла"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -11224,8 +11064,7 @@
             "zh-CN": "右下角偏移",
             "ru-RU": "Смещение нижнего правого угла"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -11266,8 +11105,7 @@
             "zh-CN": "左下角偏移",
             "ru-RU": "Смещение нижнего левого угла"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 0,
@@ -11319,7 +11157,7 @@
             "type": "render",
             "shader": { "module": "effects::bend::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - (max(input.size.x,input.size.y)*abs(p.angle)*3.141592653589793/1440), input.min.y - (max(input.size.x,input.size.y)*abs(p.angle)*3.141592653589793/1440)], max: [input.max.x + (max(input.size.x,input.size.y)*abs(p.angle)*3.141592653589793/1440), input.max.y + (max(input.size.x,input.size.y)*abs(p.angle)*3.141592653589793/1440)] }"
+              "script": "#{ min: [input.min.x - (max(input.size.x,input.size.y)*abs(p.get(\"angle\"))*3.141592653589793/1440), input.min.y - (max(input.size.x,input.size.y)*abs(p.get(\"angle\"))*3.141592653589793/1440)], max: [input.max.x + (max(input.size.x,input.size.y)*abs(p.get(\"angle\"))*3.141592653589793/1440), input.max.y + (max(input.size.x,input.size.y)*abs(p.get(\"angle\"))*3.141592653589793/1440)] }"
             }
           }
         ]
@@ -11389,7 +11227,7 @@
             "type": "render",
             "shader": { "module": "effects::displacement_map::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - (max(abs(p.displacement[0]),abs(p.displacement[1]))), input.min.y - (max(abs(p.displacement[0]),abs(p.displacement[1])))], max: [input.max.x + (max(abs(p.displacement[0]),abs(p.displacement[1]))), input.max.y + (max(abs(p.displacement[0]),abs(p.displacement[1])))] }"
+              "script": "#{ min: [input.min.x - (max(abs(p.get(\"displacement\", 0, 0)),abs(p.get(\"displacement\", 0, 1)))), input.min.y - (max(abs(p.get(\"displacement\", 0, 0)),abs(p.get(\"displacement\", 0, 1))))], max: [input.max.x + (max(abs(p.get(\"displacement\", 0, 0)),abs(p.get(\"displacement\", 0, 1)))), input.max.y + (max(abs(p.get(\"displacement\", 0, 0)),abs(p.get(\"displacement\", 0, 1))))] }"
             }
           }
         ],
@@ -11414,7 +11252,6 @@
           },
           "type": "u32",
           "default": 1,
-          "animatable": true,
           "constraints": { "min": 1, "max": 30 },
           "ui": { "step": 1 }
         },
@@ -11428,7 +11265,6 @@
           },
           "type": "u32",
           "default": 1,
-          "animatable": true,
           "constraints": { "min": 1, "max": 30 },
           "ui": { "step": 1 }
         },
@@ -11451,8 +11287,7 @@
             "zh-CN": "位移",
             "ru-RU": "Смещение"
           },
-          "type": "tuple",
-          "elements": [
+          "tuple": [
             {
               "type": "f32",
               "default": 24,
@@ -11711,7 +11546,7 @@
             "shader": { "module": "effects::alpha_morphology::render" },
             "overrides": { "direction_x": 1, "direction_y": 0 },
             "bounds": {
-              "script": "#{ min: [input.min.x-max(p.radius,0)*1,input.min.y-max(p.radius,0)*0], max: [input.max.x+max(p.radius,0)*1,input.max.y+max(p.radius,0)*0] }"
+              "script": "#{ min: [input.min.x-max(p.get(\"radius\"),0)*1,input.min.y-max(p.get(\"radius\"),0)*0], max: [input.max.x+max(p.get(\"radius\"),0)*1,input.max.y+max(p.get(\"radius\"),0)*0] }"
             }
           },
           {
@@ -11719,7 +11554,7 @@
             "shader": { "module": "effects::alpha_morphology::render" },
             "overrides": { "direction_x": 0, "direction_y": 1 },
             "bounds": {
-              "script": "#{ min: [input.min.x-max(p.radius,0)*0,input.min.y-max(p.radius,0)*1], max: [input.max.x+max(p.radius,0)*0,input.max.y+max(p.radius,0)*1] }"
+              "script": "#{ min: [input.min.x-max(p.get(\"radius\"),0)*0,input.min.y-max(p.get(\"radius\"),0)*1], max: [input.max.x+max(p.get(\"radius\"),0)*0,input.max.y+max(p.get(\"radius\"),0)*1] }"
             }
           }
         ]
@@ -11758,7 +11593,7 @@
             "type": "render",
             "shader": { "module": "effects::edge_detect::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - (p.width), input.min.y - (p.width)], max: [input.max.x + (p.width), input.max.y + (p.width)] }"
+              "script": "#{ min: [input.min.x - (p.get(\"width\")), input.min.y - (p.get(\"width\"))], max: [input.max.x + (p.get(\"width\")), input.max.y + (p.get(\"width\"))] }"
             }
           }
         ]
@@ -11957,7 +11792,7 @@
             "type": "render",
             "shader": { "module": "effects::glitch::render" },
             "bounds": {
-              "script": "#{ min: [input.min.x - (p.displacement+p.separation), input.min.y - (p.displacement+p.separation)], max: [input.max.x + (p.displacement+p.separation), input.max.y + (p.displacement+p.separation)] }"
+              "script": "#{ min: [input.min.x - (p.get(\"displacement\")+p.get(\"separation\")), input.min.y - (p.get(\"displacement\")+p.get(\"separation\"))], max: [input.max.x + (p.get(\"displacement\")+p.get(\"separation\")), input.max.y + (p.get(\"displacement\")+p.get(\"separation\"))] }"
             }
           }
         ]

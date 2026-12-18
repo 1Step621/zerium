@@ -42,6 +42,8 @@
         pkgs.freetype
         pkgs.libx11
         pkgs.libxcb
+        pkgs.libxcursor
+        pkgs.libxi
         pkgs.libxkbcommon
         pkgs.vulkan-loader
         pkgs.wayland

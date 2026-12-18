@@ -1,16 +1,16 @@
-use std::rc::Rc;
+use gpui::{App, Global};
 
-use zerium_core::{
-    animation::{AnimationTiming, SegmentInterpolation},
-    timeline::EffectInstance,
-};
+/// Each copied type has its own application-wide slot. Copying a curve leaves
+/// the timing and effect selections available for their respective menus.
+struct CopyBuffer<T>(T);
 
-/// Copies shared within this application, independently of the system clipboard.
-#[derive(Default)]
-pub(crate) struct CopyBuffer {
-    pub(crate) effects: Option<Rc<Vec<EffectInstance>>>,
-    pub(crate) curve: Option<SegmentInterpolation>,
-    pub(crate) animation_timing: Option<Rc<AnimationTiming>>,
+impl<T: 'static> Global for CopyBuffer<T> {}
+
+pub(crate) fn store<T: 'static>(cx: &mut App, value: T) {
+    cx.set_global(CopyBuffer(value));
 }
 
-impl gpui::Global for CopyBuffer {}
+pub(crate) fn load<T: Clone + 'static>(cx: &App) -> Option<T> {
+    cx.try_global::<CopyBuffer<T>>()
+        .map(|buffer| buffer.0.clone())
+}

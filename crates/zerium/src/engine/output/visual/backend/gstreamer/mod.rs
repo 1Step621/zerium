@@ -1,24 +1,24 @@
 //! Encoded media streams and container output for rendered exports.
+use zerium_core::time::FrameRate;
 mod codecs;
 mod mp4;
 
-use crate::engine::{
-    GstreamerPipeline, initialize_gstreamer,
-    input::AudioFormat,
-    output::{EncodingError, EncodingSettings, VideoEncoderFrame, VideoEncoderInput},
-};
-use gst::prelude::*;
-use gstreamer as gst;
-use gstreamer_app::{AppSrc, AppSrcCallbacks};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
-use zerium_core::{
-    media::VideoFrameRate,
-    timeline::{AudioCodec, ExportContainer},
+
+use gst::prelude::*;
+use gstreamer as gst;
+use gstreamer_app::{AppSrc, AppSrcCallbacks};
+use zerium_core::project::{AudioCodec, ExportContainer};
+
+use crate::engine::{
+    GstreamerPipeline, initialize_gstreamer,
+    input::AudioFormat,
+    output::{EncodingError, EncodingSettings, VideoEncoderFrame, VideoEncoderInput},
 };
 
 const INPUT_QUEUE_BUFFERS: u64 = 3;
@@ -30,12 +30,54 @@ struct AudioInput {
     next_sample: u64,
 }
 
+impl AudioInput {
+    fn attach(
+        pipeline: &GstreamerPipeline,
+        mux: &gst::Element,
+        format: AudioFormat,
+        settings: EncodingSettings,
+    ) -> Result<Self, EncodingError> {
+        if format.sample_rate == 0 || format.channels == 0 || format.channels > 16 {
+            return Err(EncodingError::InvalidAudioFormat);
+        }
+        let caps = gstreamer_audio::AudioInfo::builder(
+            gstreamer_audio::AudioFormat::F32le,
+            format.sample_rate,
+            u32::from(format.channels),
+        )
+        .build()
+        .and_then(|info| info.to_caps())
+        .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        let source = app_source(&caps);
+        let convert = gst::ElementFactory::make("audioconvert")
+            .build()
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        let encoder = codecs::audio_encoder(settings)?;
+        let parse = codecs::audio_parser(settings.audio_codec)?;
+        let queue = encoded_queue()?;
+        let elements = [source.upcast_ref(), &convert, &encoder, &parse, &queue];
+        pipeline
+            .add_many(elements)
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        gst::Element::link_many(elements)
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        queue
+            .link(mux)
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        Ok(Self {
+            source,
+            format,
+            next_sample: 0,
+        })
+    }
+}
+
 pub(crate) struct MediaWriter<'a> {
     pipeline: GstreamerPipeline,
     bus: gst::Bus,
     video: AppSrc,
     audio: Option<AudioInput>,
-    frame_rate: VideoFrameRate,
+    frame_rate: FrameRate,
     encoding: VideoEncoderInput,
     finalize_aac: bool,
     cancelled: &'a AtomicBool,
@@ -49,7 +91,7 @@ impl<'a> MediaWriter<'a> {
         encoding: VideoEncoderInput,
         cancelled: &'a AtomicBool,
     ) -> Result<Self, EncodingError> {
-        initialize_gstreamer().map_err(EncodingError::backend)?;
+        initialize_gstreamer().map_err(|error| EncodingError::Backend(error.to_string()))?;
         settings.output.validate()?;
         let (caps, video_chain) = codecs::video_chain(settings, encoding)?;
         let pipeline = GstreamerPipeline::new(gst::Pipeline::new());
@@ -58,11 +100,11 @@ impl<'a> MediaWriter<'a> {
             ExportContainer::Matroska => "matroskamux",
             ExportContainer::Webm => "webmmux",
             ExportContainer::Gif => {
-                return Err(EncodingError::Invalid("Unsupported video container"));
+                return Err(EncodingError::UnsupportedContainer);
             }
         })
         .build()
-        .map_err(EncodingError::backend)?;
+        .map_err(|error| EncodingError::Backend(error.to_string()))?;
         let finalize_aac =
             settings.container == ExportContainer::Mp4 && settings.audio_codec == AudioCodec::Aac;
         if settings.container == ExportContainer::Mp4 {
@@ -73,18 +115,15 @@ impl<'a> MediaWriter<'a> {
             }
         }
         let sink = gst::ElementFactory::make("filesink")
-            .property(
-                "location",
-                path.to_str()
-                    .ok_or(EncodingError::Invalid("Invalid output path"))?,
-            )
+            .property("location", path.to_str().ok_or(EncodingError::InvalidPath)?)
             .property("sync", false)
             .build()
-            .map_err(EncodingError::backend)?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         pipeline
             .add_many([&mux, &sink])
-            .map_err(EncodingError::backend)?;
-        mux.link(&sink).map_err(EncodingError::backend)?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        mux.link(&sink)
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
 
         let video = app_source(&caps);
         let queue = encoded_queue()?;
@@ -93,43 +132,16 @@ impl<'a> MediaWriter<'a> {
         elements.push(queue.clone());
         pipeline
             .add_many(&elements)
-            .map_err(EncodingError::backend)?;
-        gst::Element::link_many(&elements).map_err(EncodingError::backend)?;
-        queue.link(&mux).map_err(EncodingError::backend)?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        gst::Element::link_many(&elements)
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
+        queue
+            .link(&mux)
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
 
         let audio = settings
             .audio
-            .map(|format| {
-                if format.sample_rate == 0 || format.channels == 0 || format.channels > 16 {
-                    return Err(EncodingError::Invalid("Invalid audio format"));
-                }
-                let caps = gstreamer_audio::AudioInfo::builder(
-                    gstreamer_audio::AudioFormat::F32le,
-                    format.sample_rate,
-                    u32::from(format.channels),
-                )
-                .build()
-                .and_then(|info| info.to_caps())
-                .map_err(EncodingError::backend)?;
-                let source = app_source(&caps);
-                let convert = gst::ElementFactory::make("audioconvert")
-                    .build()
-                    .map_err(EncodingError::backend)?;
-                let encoder = codecs::audio_encoder(settings)?;
-                let parse = codecs::audio_parser(settings.audio_codec)?;
-                let queue = encoded_queue()?;
-                let elements = [source.upcast_ref(), &convert, &encoder, &parse, &queue];
-                pipeline
-                    .add_many(elements)
-                    .map_err(EncodingError::backend)?;
-                gst::Element::link_many(elements).map_err(EncodingError::backend)?;
-                queue.link(&mux).map_err(EncodingError::backend)?;
-                Ok(AudioInput {
-                    source,
-                    format,
-                    next_sample: 0,
-                })
-            })
+            .map(|format| AudioInput::attach(&pipeline, &mux, format, settings))
             .transpose()?;
         let bus = pipeline.bus().expect("a pipeline always has a bus");
         let result = Self {
@@ -147,7 +159,7 @@ impl<'a> MediaWriter<'a> {
         result
             .pipeline
             .set_state(gst::State::Playing)
-            .map_err(EncodingError::backend)?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         Ok(result)
     }
 
@@ -162,13 +174,11 @@ impl<'a> MediaWriter<'a> {
             frame
                 .index
                 .checked_add(1)
-                .ok_or(EncodingError::Invalid("Video PTS is too large"))?,
+                .ok_or(EncodingError::TimestampOverflow { stream: "video" })?,
             self.frame_rate.denominator(),
             self.frame_rate.numerator(),
         )?;
-        let buffer_ref = buffer
-            .get_mut()
-            .ok_or(EncodingError::Invalid("New video buffer is not writable"))?;
+        let buffer_ref = buffer.get_mut().ok_or(EncodingError::BufferNotWritable)?;
         buffer_ref.set_pts(start);
         if let VideoEncoderInput::Encoded = self.encoding {
             buffer_ref.set_dts(start);
@@ -184,23 +194,18 @@ impl<'a> MediaWriter<'a> {
         if samples.is_empty() {
             return Ok(());
         }
-        let audio = self
-            .audio
-            .as_ref()
-            .ok_or(EncodingError::Invalid("Output has no audio stream"))?;
+        let audio = self.audio.as_ref().ok_or(EncodingError::NoAudioStream)?;
         if !samples
             .len()
             .is_multiple_of(usize::from(audio.format.channels))
         {
-            return Err(EncodingError::Invalid(
-                "Audio samples must contain complete sample frames",
-            ));
+            return Err(EncodingError::IncompleteAudioFrame);
         }
         let frames = samples.len() / usize::from(audio.format.channels);
         let current_sample = audio.next_sample;
         let next_sample = current_sample
             .checked_add(frames as u64)
-            .ok_or(EncodingError::Invalid("Audio PTS is too large"))?;
+            .ok_or(EncodingError::TimestampOverflow { stream: "audio" })?;
         let start = timestamp(current_sample, 1, audio.format.sample_rate)?;
         let end = timestamp(next_sample, 1, audio.format.sample_rate)?;
         let mut buffer =
@@ -226,7 +231,9 @@ impl<'a> MediaWriter<'a> {
             // Wake on need-data; keep a timeout for cancellation and pipeline errors.
             thread::park_timeout(Duration::from_millis(10));
         }
-        source.push_buffer(buffer).map_err(EncodingError::backend)?;
+        source
+            .push_buffer(buffer)
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         self.check_status()
     }
 
@@ -236,7 +243,7 @@ impl<'a> MediaWriter<'a> {
         }
         while let Some(message) = self.bus.pop() {
             if let gst::MessageView::Error(error) = message.view() {
-                return Err(EncodingError::backend(error.error()));
+                return Err(EncodingError::Backend(error.error().to_string()));
             }
         }
         Ok(())
@@ -244,12 +251,14 @@ impl<'a> MediaWriter<'a> {
 
     pub(crate) fn finish(self) -> Result<(), EncodingError> {
         self.check_status()?;
-        self.video.end_of_stream().map_err(EncodingError::backend)?;
+        self.video
+            .end_of_stream()
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         if let Some(audio) = &self.audio {
             audio
                 .source
                 .end_of_stream()
-                .map_err(EncodingError::backend)?;
+                .map_err(|error| EncodingError::Backend(error.to_string()))?;
         }
         let deadline = Instant::now() + WAIT_TIMEOUT;
         loop {
@@ -260,7 +269,7 @@ impl<'a> MediaWriter<'a> {
                 match message.view() {
                     gst::MessageView::Eos(..) => break,
                     gst::MessageView::Error(error) => {
-                        return Err(EncodingError::backend(error.error()));
+                        return Err(EncodingError::Backend(error.error().to_string()));
                     }
                     _ => {}
                 }
@@ -272,7 +281,7 @@ impl<'a> MediaWriter<'a> {
         // Close filesink before editing the completed, unpublished file.
         self.pipeline
             .set_state(gst::State::Null)
-            .map_err(EncodingError::backend)?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         if let Some(audio) = &self.audio
             && self.finalize_aac
         {
@@ -309,7 +318,7 @@ fn encoded_queue() -> Result<gst::Element, EncodingError> {
         .property("max-size-bytes", 8 * 1024 * 1024u32)
         .property("max-size-buffers", 0u32)
         .build()
-        .map_err(EncodingError::backend)
+        .map_err(|error| EncodingError::Backend(error.to_string()))
 }
 
 fn timestamp(
@@ -321,6 +330,6 @@ fn timestamp(
     let nanos = u64::try_from(nanos)
         .ok()
         .filter(|nanos| *nanos < u64::MAX)
-        .ok_or(EncodingError::Invalid("Presentation time is too large"))?;
+        .ok_or(EncodingError::TimestampOverflow { stream: "output" })?;
     Ok(gst::ClockTime::from_nseconds(nanos))
 }

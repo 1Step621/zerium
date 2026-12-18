@@ -11,10 +11,12 @@ license = "GPL-3.0-or-later"
 [workspace.dependencies]
 rhai = { version = "1.25", features = ["sync", "no_module", "no_time"] }
 naga = { version = "30", features = ["wgsl-in"] }
+num-rational = { version = "0.4.2", default-features = false, features = ["std"] }
 rust-i18n = "4.2.2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 thiserror = "2"
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
 zerium-core = { path = "crates/zerium-core" }
 zerium-shader = { path = "crates/zerium-shader" }
 

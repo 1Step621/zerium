@@ -1,17 +1,21 @@
 use rust_i18n::t;
 
-use super::*;
+use crate::ui::{components::input::choice::choice_menu, panels::property_inspector::*};
 
 impl PropertyInspector {
-    pub(super) fn target_selector(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(crate) fn target_selector(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let editor = self.editor.read(cx);
         let options = editor
-            .active_selected_item_ids()
+            .selected_item_ids()
+            .into_iter()
             .filter_map(|id| {
-                let item = editor.item(id)?;
+                let item = editor
+                    .item(id)
+                    .filter(|item| item.contains(editor.playhead()))?;
                 let label = t!(
                     "inspector.item_option",
-                    name = editor.item_label(id).unwrap_or_default(),
+                    name = crate::ui::panels::timeline::item_label::item_label(editor, item)
+                        .unwrap_or_default(),
                     layer = editor.item_layer(id)?.get() + 1,
                     frame = item.start().get(),
                 )
@@ -25,53 +29,44 @@ impl PropertyInspector {
             .find(|(id, _)| Some(*id) == current)
             .map(|(_, label)| label.clone())
             .unwrap_or_default();
-        let inspector = cx.entity();
         let colors = cx.theme().colors;
-        let focused = editor.active_edit_effect().is_none();
-        Button::new("inspector-item-selector")
-            .small()
-            .text()
-            .h_6()
-            .cursor_pointer()
-            .child(
-                div()
-                    .truncate()
-                    .text_color(if focused {
-                        colors.accent_foreground
-                    } else {
-                        colors.foreground
-                    })
-                    .child(label),
-            )
-            .tooltip(t!("inspector.item_target").to_string())
-            .popup_menu(move |menu, _, _| {
-                options.iter().fold(menu, |menu, (item_id, label)| {
-                    let item_id = *item_id;
-                    let inspector = inspector.clone();
-                    menu.item(
-                        PopupMenuItem::new(label.clone())
-                            .checked(Some(item_id) == current)
-                            .on_click(move |_, window, cx| {
-                                inspector.update(cx, |this, cx| this.set_item(item_id, window, cx));
-                            }),
-                    )
-                })
-            })
-            .into_any_element()
+        let focused = self.inspector_selection.read(cx).effect(editor).is_none();
+        choice_menu(
+            Button::new("inspector-item-selector")
+                .text()
+                .h_6()
+                .cursor_pointer()
+                .child(
+                    div()
+                        .truncate()
+                        .text_color(if focused {
+                            colors.accent_foreground
+                        } else {
+                            colors.foreground
+                        })
+                        .child(label),
+                )
+                .tooltip(t!("inspector.item_target").to_string()),
+            current,
+            options,
+            cx.listener(|this, item_id: &ItemId, window, cx| this.set_item(*item_id, window, cx)),
+        )
+        .into_any_element()
     }
 
-    fn set_item(&mut self, item_id: ItemId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.item_id == Some(item_id) || !self.editor.read(cx).is_item_active_selected(item_id) {
+    fn set_item(&mut self, item_id: ItemId, _window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let selectable = editor.is_item_selected(item_id)
+            && editor
+                .item(item_id)
+                .is_some_and(|item| item.contains(editor.playhead()));
+        if self.item_id == Some(item_id) || !selectable {
             return;
         }
         self.finish_number_drag(cx);
         self.item_id = Some(item_id);
-        self.effect_picker = None;
-        self.reset_input_state();
-        // Follow the same property without changing timeline selection.
-        self.animation_selection.update(cx, |selection, cx| {
-            selection.select_item(item_id, &self.editor, cx)
-        });
-        self.sync_from_editor(window, cx);
+        self.animation_selection
+            .update(cx, |selection, cx| selection.clear(cx));
+        self.sync_from_editor(cx);
     }
 }

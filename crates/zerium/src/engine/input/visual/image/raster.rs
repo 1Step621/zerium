@@ -5,57 +5,35 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 use image::{
     DynamicImage, ImageDecoder as RasterImageDecoder, ImageReader as RasterReader,
     metadata::Orientation,
 };
-use zerium_core::media::{MediaAsset, MediaKind, MediaMetadata, MediaTarget};
-
-use crate::engine::input::{
-    FrameCache, FrameData, ImageDecoder, MediaError, MediaReader, RASTER_CACHE_BYTES, RasterSize,
-    VisualFrame,
+use zerium_core::{
+    media::{MediaKind, MediaMetadata},
+    time::Time,
 };
 
-pub(in crate::engine::input) const READER_ID: &str = "zerium.image";
+use crate::engine::input::{
+    FrameCache, FrameData, MediaError, RasterSize, VisualFrame, visual::image::resize::resize,
+};
 
-pub(in crate::engine::input) struct ImageReader;
-
-impl MediaReader for ImageReader {
-    fn probe(&self, path: &Path, target: MediaTarget) -> Result<Option<MediaMetadata>, MediaError> {
-        if target != MediaTarget::Visual {
-            return Ok(None);
-        }
-        let (width, height) = image_dimensions(path)?;
-        Ok(Some(MediaMetadata {
-            duration: Duration::ZERO,
-            kind: MediaKind::Image { width, height },
-        }))
-    }
-
-    fn open_image_decoder(&self, asset: &MediaAsset) -> Result<Box<dyn ImageDecoder>, MediaError> {
-        let MediaKind::Image { width, height } = asset.kind else {
-            return Err(MediaError::invalid_input(
-                "Image reader requires image media",
-            ));
-        };
-        Ok(Box::new(RasterDecodeSession {
-            path: asset.path.clone(),
-            source_size: (width, height),
-            source: None,
-            cached: FrameCache::new(RASTER_CACHE_BYTES),
-        }))
-    }
+pub(in crate::engine::input) fn probe(path: &Path) -> Result<MediaMetadata, MediaError> {
+    let (width, height) = image_dimensions(path)?;
+    Ok(MediaMetadata {
+        duration: Time::ZERO,
+        kind: MediaKind::Image { width, height },
+    })
 }
 
 fn open_decoder(path: &Path) -> Result<impl RasterImageDecoder, MediaError> {
     RasterReader::open(path)
         .and_then(RasterReader::with_guessed_format)
-        .map_err(MediaError::external)?
+        .map_err(|error| MediaError::External(error.to_string()))?
         .into_decoder()
-        .map_err(MediaError::external)
+        .map_err(|error| MediaError::External(error.to_string()))
 }
 
 /// Header inspection shared by standalone images and directory sequences.
@@ -65,7 +43,9 @@ pub(super) fn image_dimensions(path: &Path) -> Result<(u32, u32), MediaError> {
     if let Orientation::Rotate90
     | Orientation::Rotate270
     | Orientation::Rotate90FlipH
-    | Orientation::Rotate270FlipH = decoder.orientation().map_err(MediaError::external)?
+    | Orientation::Rotate270FlipH = decoder
+        .orientation()
+        .map_err(|error| MediaError::External(error.to_string()))?
     {
         std::mem::swap(&mut width, &mut height);
     }
@@ -81,8 +61,11 @@ pub(super) fn decode_image(
         return Err(MediaError::Cancelled);
     }
     let mut decoder = open_decoder(path)?;
-    let orientation = decoder.orientation().map_err(MediaError::external)?;
-    let mut image = DynamicImage::from_decoder(decoder).map_err(MediaError::external)?;
+    let orientation = decoder
+        .orientation()
+        .map_err(|error| MediaError::External(error.to_string()))?;
+    let mut image = DynamicImage::from_decoder(decoder)
+        .map_err(|error| MediaError::External(error.to_string()))?;
     if cancelled.load(Ordering::Relaxed) {
         return Err(MediaError::Cancelled);
     }
@@ -104,15 +87,24 @@ pub(super) fn rgba_frame(
     )))
 }
 
-struct RasterDecodeSession {
+pub(in crate::engine::input::visual) struct RasterDecodeSession {
     path: PathBuf,
     source_size: (u32, u32),
     source: Option<Arc<VisualFrame>>,
     cached: FrameCache<(u32, u32)>,
 }
 
-impl ImageDecoder for RasterDecodeSession {
-    fn render(
+impl RasterDecodeSession {
+    pub(in crate::engine::input::visual) fn new(path: PathBuf, source_size: (u32, u32)) -> Self {
+        Self {
+            path,
+            source_size,
+            source: None,
+            cached: FrameCache::new(),
+        }
+    }
+
+    pub(in crate::engine::input::visual) fn render(
         &mut self,
         size: RasterSize,
         cancelled: &AtomicBool,
@@ -122,37 +114,28 @@ impl ImageDecoder for RasterDecodeSession {
         }
         let (width, height) = size
             .fit(self.source_size)
-            .ok_or_else(|| MediaError::invalid_input("Invalid image dimensions"))?;
-        if let Some(frame) = self.cached.get(&(width, height)) {
-            return Ok(frame);
-        }
-        if self.source.is_none() {
-            self.source = Some(rgba_frame(
+            .ok_or_else(|| MediaError::InvalidInput("Invalid image dimensions".into()))?;
+        let source = match &self.source {
+            Some(source) => source,
+            None => self.source.insert(rgba_frame(
                 decode_image(&self.path, cancelled)?.into_rgba8(),
                 cancelled,
-            )?);
-        }
-        let source = self
-            .source
-            .as_ref()
-            .expect("image source was decoded above");
+            )?),
+        };
         if (source.width, source.height) == (width, height) {
             return Ok(source.clone());
         }
-        let FrameData::Rgba(bytes) = &source.data else {
-            unreachable!("raster source contains RGBA pixels");
-        };
-        let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
-            source.width,
-            source.height,
-            bytes.as_ref(),
-        )
-        .expect("decoded RGBA image dimensions");
-        let frame = rgba_frame(
-            super::resize::resize(&image, width, height, cancelled)?,
-            cancelled,
-        )?;
-        self.cached.insert((width, height), frame.clone());
-        Ok(frame)
+        self.cached.get_or_render((width, height), |_| {
+            let FrameData::Rgba(bytes) = &source.data else {
+                unreachable!("raster source contains RGBA pixels");
+            };
+            let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+                source.width,
+                source.height,
+                bytes.as_ref(),
+            )
+            .expect("decoded RGBA image dimensions");
+            rgba_frame(resize(&image, width, height, cancelled)?, cancelled)
+        })
     }
 }

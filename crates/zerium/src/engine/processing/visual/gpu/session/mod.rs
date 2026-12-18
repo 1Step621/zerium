@@ -1,54 +1,64 @@
 //! Mutable resources and submission for one rendering consumer.
 
-use self::{
-    passes::{PassBindings, render_pass},
-    resources::{
-        FrameResources, NodeResources, RenderTarget,
-        cache::{RESOURCE_CACHE_BYTES, ResourceCache},
-        textures::{FrameImage, TextureResources},
-    },
-};
-use super::{
-    device::{
-        RenderDevice,
-        interface::{GpuComposite, GpuImage},
-    },
-    plan::{
-        NodeIdentityCache, build_render_graph,
-        execution::{
-            ExecutionCommand, ExecutionPlan, PlannedSurface, RasterOperation, SurfaceId,
-            SurfaceTask,
-        },
-        surfaces::{RenderedSurface, SurfaceCache, SurfaceRaster},
-    },
-};
-use crate::engine::{
-    GpuContext,
-    processing::visual::scene::{RenderError, RenderScene, RenderSize, RenderView, SurfaceRect},
-};
 use std::sync::{Arc, Mutex};
+
 use wgpu::util::DeviceExt;
-use zerium_core::timeline::BlendMode;
+use zerium_core::project::BlendMode;
 use zerium_shader::{IMAGE_SAMPLER_BINDING, ImageBinding};
 
-mod passes;
+use self::cache::{RESOURCE_CACHE_BYTES, ResourceCache, RetainedSurfaces};
+use self::resources::{FrameResources, NodeResources, textures::TextureResources};
+use crate::engine::{
+    GpuContext,
+    color::srgb_to_linear,
+    processing::visual::{
+        gpu::{
+            OUTPUT_FORMAT, SCENE_FORMAT,
+            device::{
+                FrameTexture, PassBindings, RenderDevice,
+                interface::{GpuComposite, GpuImage},
+                render_pass,
+            },
+            plan::{
+                NodeIdentityCache,
+                execution::{
+                    ExecutionCommand, ExecutionPlan, PlannedSurface, RasterOperation, SurfaceId,
+                    SurfaceTask,
+                },
+                surfaces::SurfaceRaster,
+            },
+        },
+        scene::{RenderError, RenderScene, RenderSize, RenderView, SurfaceRect},
+    },
+};
+
+mod cache;
 mod readback;
-pub(super) mod resources;
+mod resources;
 pub(crate) use self::resources::textures::VideoFrameUploader;
 /// Mutable rendering session. Resource pools and uploaded-frame reuse are never
 /// shared between concurrent consumers.
 pub(crate) struct RenderSession {
-    pub(super) shared: Arc<RenderDevice>,
-    pub(super) state: Mutex<RenderState>,
+    shared: Arc<RenderDevice>,
+    state: Mutex<RenderState>,
 }
 
 /// Planning and submission share one ordering, including identities and pools.
 #[derive(Default)]
-pub(super) struct RenderState {
+struct RenderState {
     frame: Option<FrameResources>,
     node_identities: NodeIdentityCache,
     cache: ResourceCache,
     textures: TextureResources,
+}
+
+impl RenderDevice {
+    pub(crate) fn create_session(self: &Arc<Self>) -> RenderSession {
+        RenderSession {
+            shared: self.clone(),
+            state: Mutex::new(RenderState::default()),
+        }
+    }
 }
 
 impl RenderSession {
@@ -61,18 +71,55 @@ impl RenderSession {
     }
 }
 
-/// A physical task's image and allocation have one owner until the plan's final
-/// consumer transfers them to either the scratch pool or the next frame's cache.
-struct LiveSurface {
-    surface: RenderedSurface,
-    resources: Option<NodeResources>,
+/// Only allocated rasters can enter the next frame's cache.
+struct RenderedSurface {
+    bounds: SurfaceRect,
+    rect: SurfaceRect,
+    resources: NodeResources,
+}
+
+enum LiveSurface {
+    Transparent {
+        bounds: SurfaceRect,
+        view: wgpu::TextureView,
+    },
+    Rendered(RenderedSurface),
+}
+
+impl LiveSurface {
+    fn view(&self) -> &wgpu::TextureView {
+        match self {
+            Self::Transparent { view, .. } => view,
+            Self::Rendered(surface) => &surface.resources.target,
+        }
+    }
+
+    fn size(&self) -> RenderSize {
+        self.view().into()
+    }
+
+    fn bounds(&self) -> SurfaceRect {
+        match self {
+            Self::Transparent { bounds, .. } => *bounds,
+            Self::Rendered(surface) => surface.bounds,
+        }
+    }
+
+    fn rect(&self) -> SurfaceRect {
+        match self {
+            Self::Transparent { .. } => SurfaceRect {
+                min: [0.; 2],
+                max: [1.; 2],
+            },
+            Self::Rendered(surface) => surface.rect,
+        }
+    }
 }
 
 struct SurfaceContext<'a> {
     frame: &'a FrameResources,
-    previous: &'a mut SurfaceCache,
     cache: &'a mut ResourceCache,
-    frame_images: &'a [FrameImage],
+    frame_images: &'a [Arc<FrameTexture>],
 }
 
 impl RenderSession {
@@ -84,7 +131,7 @@ impl RenderSession {
     ) -> NodeResources {
         cache
             .take(size, uniform_size)
-            .unwrap_or_else(|| self.create_node_resources(size, uniform_size))
+            .unwrap_or_else(|| NodeResources::new(&self.shared.gpu.device, size, uniform_size))
     }
 
     fn local_resources(
@@ -98,14 +145,7 @@ impl RenderSession {
         let uniform = operation.uniform_bytes();
         let resources = self.take_node_resources(context.cache, size, uniform.len() as u64);
         if !uniform.is_empty() {
-            self.write_node_uniform(
-                encoder,
-                resources
-                    .uniform
-                    .as_ref()
-                    .expect("shader allocations have a uniform buffer"),
-                uniform,
-            );
+            self.write_node_uniform(encoder, resources.uniform(), uniform);
         }
         resources
     }
@@ -136,26 +176,27 @@ impl RenderSession {
         target: &wgpu::TextureView,
         target_rect: SurfaceRect,
         target_size: RenderSize,
-        source: &RenderedSurface,
+        source: &LiveSurface,
         view: RenderView,
     ) {
         let info = GpuComposite::new(
             source.size(),
-            source.rect,
+            source.rect(),
             target_size,
             target_rect,
             view,
             BlendMode::Normal,
         );
-        self.encode_composite_pass(encoder, target, &source.view, info, None);
+        self.shared
+            .encode_composite_pass(encoder, target, source.view(), info, None);
     }
 
     fn composite_layer(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        target: &RenderTarget,
+        target: &wgpu::TextureView,
         cache: &mut ResourceCache,
-        source: &RenderedSurface,
+        source: &LiveSurface,
         info: GpuComposite,
     ) {
         let backdrop = (info.blend_mode[0] != BlendMode::Normal as u32).then(|| {
@@ -168,8 +209,8 @@ impl RenderSession {
                 0,
             );
             encoder.copy_texture_to_texture(
-                target.texture.as_image_copy(),
-                backdrop.target.texture.as_image_copy(),
+                target.texture().as_image_copy(),
+                backdrop.target.texture().as_image_copy(),
                 wgpu::Extent3d {
                     width: info.output_size[0],
                     height: info.output_size[1],
@@ -178,12 +219,12 @@ impl RenderSession {
             );
             backdrop
         });
-        self.encode_composite_pass(
+        self.shared.encode_composite_pass(
             encoder,
-            &target.view,
-            &source.view,
+            target,
+            source.view(),
             info,
-            backdrop.as_ref().map(|resource| &resource.target.view),
+            backdrop.as_ref().map(|resource| &resource.target),
         );
         // All uses are encoded before this allocation can be taken again.
         if let Some(backdrop) = backdrop {
@@ -199,27 +240,15 @@ impl RenderSession {
         live: &[Option<LiveSurface>],
     ) -> Result<LiveSurface, RenderError> {
         match &planned.task {
-            SurfaceTask::Transparent { bounds } => Ok(LiveSurface {
-                surface: RenderedSurface {
-                    bounds: *bounds,
-                    view: context.frame.transparent.view.clone(),
-                    rect: SurfaceRect {
-                        min: [0.; 2],
-                        max: [1.; 2],
-                    },
-                },
-                resources: None,
+            SurfaceTask::Transparent { bounds } => Ok(LiveSurface::Transparent {
+                bounds: *bounds,
+                view: context.frame.transparent.clone(),
             }),
-            SurfaceTask::Cached { key, .. } => {
-                let (surface, resources) = context
-                    .previous
-                    .take(*key)
-                    .ok_or_else(|| RenderError::backend("planned surface cache hit is missing"))?;
-                Ok(LiveSurface {
-                    surface,
-                    resources: Some(resources),
-                })
-            }
+            SurfaceTask::Cached { key, .. } => context
+                .cache
+                .take_rendered(*key)
+                .map(LiveSurface::Rendered)
+                .ok_or_else(|| RenderError::Backend("planned surface cache hit is missing".into())),
             SurfaceTask::NativeFrame { index, bounds } => {
                 self.render_native_frame(encoder, context, *index, *bounds)
             }
@@ -242,22 +271,20 @@ impl RenderSession {
         let texture = context
             .frame_images
             .get(index)
-            .ok_or_else(|| RenderError::backend("image frame is missing"))?;
-        let frame = &texture.uploaded.frame;
+            .ok_or_else(|| RenderError::Backend("image frame is missing".into()))?;
+        let frame = texture.frame();
         let size = RenderSize {
             width: frame.width,
             height: frame.height,
         };
         let resources = self.take_node_resources(context.cache, size, 0);
-        self.encode_frame_pass(encoder, &resources.target.view, &texture.binding);
-        Ok(LiveSurface {
-            surface: RenderedSurface {
-                bounds,
-                rect: bounds,
-                view: resources.target.view.clone(),
-            },
-            resources: Some(resources),
-        })
+        self.shared
+            .encode_frame_pass(encoder, &resources.target, texture.binding());
+        Ok(LiveSurface::Rendered(RenderedSurface {
+            bounds,
+            rect: bounds,
+            resources,
+        }))
     }
 
     fn encode_raster(
@@ -272,25 +299,18 @@ impl RenderSession {
         let rect = raster.rect();
         let resources = self.local_resources(encoder, context, raster, operation);
         match operation {
-            RasterOperation::Clear => clear_target(encoder, &resources.target.view),
+            RasterOperation::Clear => clear_target(encoder, &resources.target),
             RasterOperation::Item {
                 shader,
                 instance,
                 images,
                 ..
             } => {
-                let bindings = self.image_bind_group(images, live, &context.frame.transparent.view);
-                let item_bindings = self.item_bind_group(
-                    &context.frame.buffers.item_buffer,
-                    &context.frame.buffers.properties,
-                    resources
-                        .uniform
-                        .as_ref()
-                        .expect("shader allocations have a uniform buffer"),
-                );
-                self.encode_item_pass(
+                let bindings = self.image_bind_group(images, live, &context.frame.transparent);
+                let item_bindings = self.item_bind_group(context.frame, &resources);
+                self.shared.encode_item_pass(
                     encoder,
-                    &resources.target.view,
+                    &resources.target,
                     PassBindings {
                         input: &item_bindings,
                         capabilities: &bindings,
@@ -305,12 +325,11 @@ impl RenderSession {
                 images,
                 ..
             } => {
-                let bindings = self.image_bind_group(images, live, &context.frame.transparent.view);
-                let pass_bindings =
-                    self.pass_bind_group(&context.frame.buffers.properties, &resources, *kind);
-                self.encode_pass_node(
+                let bindings = self.image_bind_group(images, live, &context.frame.transparent);
+                let pass_bindings = self.pass_bind_group(context.frame, &resources, *kind);
+                self.shared.encode_effect_pass(
                     encoder,
-                    &resources,
+                    &resources.target,
                     PassBindings {
                         input: &pass_bindings,
                         capabilities: &bindings,
@@ -320,12 +339,11 @@ impl RenderSession {
                 );
             }
             RasterOperation::Composite { children } => {
-                clear_target(encoder, &resources.target.view);
+                clear_target(encoder, &resources.target);
                 for (blend_mode, child) in children {
-                    let surface = &live[*child]
+                    let surface = live[child.index()]
                         .as_ref()
-                        .expect("composite input is live")
-                        .surface;
+                        .expect("composite input is live");
                     self.composite_layer(
                         encoder,
                         &resources.target,
@@ -333,8 +351,8 @@ impl RenderSession {
                         surface,
                         GpuComposite::new(
                             surface.size(),
-                            surface.rect,
-                            resources.target.size(),
+                            surface.rect(),
+                            RenderSize::from(&resources.target),
                             rect,
                             RenderView::default(),
                             *blend_mode,
@@ -343,26 +361,23 @@ impl RenderSession {
                 }
             }
             RasterOperation::View { input, view } => {
-                let source = &live[*input].as_ref().expect("view input is live").surface;
-                clear_target(encoder, &resources.target.view);
+                let source = live[input.index()].as_ref().expect("view input is live");
+                clear_target(encoder, &resources.target);
                 self.spatial_composite(
                     encoder,
-                    &resources.target.view,
+                    &resources.target,
                     rect,
-                    resources.target.size(),
+                    RenderSize::from(&resources.target),
                     source,
                     *view,
                 );
             }
         }
-        LiveSurface {
-            surface: RenderedSurface {
-                bounds,
-                rect,
-                view: resources.target.view.clone(),
-            },
-            resources: Some(resources),
-        }
+        LiveSurface::Rendered(RenderedSurface {
+            bounds,
+            rect,
+            resources,
+        })
     }
 
     fn image_bind_group(
@@ -375,51 +390,39 @@ impl RenderSession {
         let image_size = size_of::<GpuImage>();
         let stride = image_size
             .next_multiple_of(device.limits().min_uniform_buffer_offset_alignment as usize);
-        let input_image = |binding| {
-            images
-                .iter()
-                .find(|(image_binding, _)| *image_binding == binding)
-                .map(|(_, id)| &live[*id].as_ref().expect("shader input is live").surface)
-        };
-        let mut metadata = vec![0_u8; stride * ImageBinding::all().len()];
-        for (index, binding) in ImageBinding::all().enumerate() {
-            if let Some(image) = input_image(binding) {
-                let info = GpuImage::new(image.bounds, image.rect, image.size());
-                metadata[index * stride..index * stride + image_size]
-                    .copy_from_slice(bytemuck::bytes_of(&info));
-            }
-        }
-
+        let bindings = ImageBinding::all();
+        let mut metadata = vec![0_u8; stride * bindings.len()];
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("zerium-image-metadata"),
             size: metadata.len() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let mut entries = Vec::new();
+        for (index, binding) in bindings.into_iter().enumerate() {
+            let offset = index * stride;
+            let view = if let Some((_, id)) = images.iter().find(|(slot, _)| *slot == binding) {
+                let image = live[id.index()].as_ref().expect("shader input is live");
+                let info = GpuImage::new(image.bounds(), image.rect(), image.size());
+                metadata[offset..offset + image_size].copy_from_slice(bytemuck::bytes_of(&info));
+                image.view()
+            } else {
+                fallback
+            };
+            entries.push(wgpu::BindGroupEntry {
+                binding: binding.texture(),
+                resource: wgpu::BindingResource::TextureView(view),
+            });
+            entries.push(wgpu::BindGroupEntry {
+                binding: binding.metadata(),
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &buffer,
+                    offset: offset as u64,
+                    size: std::num::NonZeroU64::new(image_size as u64),
+                }),
+            });
+        }
         self.shared.gpu.queue.write_buffer(&buffer, 0, &metadata);
-
-        let mut entries = ImageBinding::all()
-            .enumerate()
-            .flat_map(|(index, binding)| {
-                [
-                    wgpu::BindGroupEntry {
-                        binding: binding.texture(),
-                        resource: wgpu::BindingResource::TextureView(
-                            input_image(binding).map_or(fallback, |image| &image.view),
-                        ),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: binding.metadata(),
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: &buffer,
-                            offset: (index * stride) as u64,
-                            size: std::num::NonZeroU64::new(image_size as u64),
-                        }),
-                    },
-                ]
-            })
-            .collect::<Vec<_>>();
-
         entries.push(wgpu::BindGroupEntry {
             binding: IMAGE_SAMPLER_BINDING,
             resource: wgpu::BindingResource::Sampler(&self.shared.sampler),
@@ -429,7 +432,7 @@ impl RenderSession {
             .device
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("zerium-image-inputs"),
-                layout: &self.shared.capability_bind_group_layout,
+                layout: &self.shared.layouts.capability,
                 entries: &entries,
             })
     }
@@ -438,28 +441,22 @@ impl RenderSession {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         resources: &FrameResources,
-        frame_images: &[FrameImage],
+        frame_images: &[Arc<FrameTexture>],
         execution: &ExecutionPlan,
         cache: &mut ResourceCache,
-    ) -> Result<SurfaceCache, RenderError> {
-        let mut previous = cache.begin_frame(execution);
-        let mut surfaces = SurfaceCache::default();
+    ) -> Result<RetainedSurfaces, RenderError> {
+        cache.begin_frame(execution);
+        let mut surfaces = RetainedSurfaces::new();
         let mut live = (0..execution.surfaces.len())
             .map(|_| None)
             .collect::<Vec<_>>();
-        let target_view = &resources.scene.view;
-        let decode = |value: f64| {
-            if value <= 0.04045 {
-                value / 12.92
-            } else {
-                ((value + 0.055) / 1.055).powf(2.4)
-            }
-        };
+        let target_view = &resources.scene;
+        let [r, g, b, a] = execution.background;
         let background = wgpu::Color {
-            r: decode(execution.data.background[0]),
-            g: decode(execution.data.background[1]),
-            b: decode(execution.data.background[2]),
-            a: execution.data.background[3],
+            r: srgb_to_linear(r).into(),
+            g: srgb_to_linear(g).into(),
+            b: srgb_to_linear(b).into(),
+            a: a.into(),
         };
         render_pass(
             encoder,
@@ -468,36 +465,32 @@ impl RenderSession {
             "zerium-frame-clear-pass",
         );
 
+        let mut context = SurfaceContext {
+            frame: resources,
+            cache,
+            frame_images,
+        };
         for command in &execution.commands {
             match command {
                 ExecutionCommand::Render(id) => {
-                    let mut context = SurfaceContext {
-                        frame: resources,
-                        previous: &mut previous,
-                        cache,
-                        frame_images,
-                    };
-                    live[*id] = Some(self.render_planned_surface(
+                    live[id.index()] = Some(self.render_planned_surface(
                         encoder,
                         &mut context,
-                        &execution.surfaces[*id],
+                        &execution.surfaces[id.index()],
                         &live,
                     )?);
                 }
                 ExecutionCommand::Composite { source, blend_mode } => {
-                    let surface = &live[*source]
-                        .as_ref()
-                        .expect("root surface is live")
-                        .surface;
+                    let surface = live[source.index()].as_ref().expect("root surface is live");
                     self.composite_layer(
                         encoder,
                         &resources.scene,
-                        cache,
+                        context.cache,
                         surface,
                         GpuComposite::new(
                             surface.size(),
-                            surface.rect,
-                            resources.scene.size(),
+                            surface.rect(),
+                            RenderSize::from(&resources.scene),
                             SurfaceRect::viewport(resources.composition_size),
                             RenderView::default(),
                             *blend_mode,
@@ -505,20 +498,17 @@ impl RenderSession {
                     );
                 }
                 ExecutionCommand::Release(id) => {
-                    let surface = live[*id].take().expect("released surface is live");
-                    if let Some(resource) = surface.resources {
-                        cache.recycle(resource);
+                    let surface = live[id.index()].take().expect("released surface is live");
+                    if let LiveSurface::Rendered(surface) = surface {
+                        context.cache.recycle(surface.resources);
                     }
                 }
                 ExecutionCommand::Retain { surface: id, key } => {
-                    let surface = live[*id].take().expect("retained surface is live");
-                    surfaces.insert(
-                        *key,
-                        surface.surface,
-                        surface
-                            .resources
-                            .expect("only allocated rasters can be retained"),
-                    );
+                    let surface = live[id.index()].take().expect("retained surface is live");
+                    let LiveSurface::Rendered(surface) = surface else {
+                        unreachable!("only allocated rasters can be retained");
+                    };
+                    surfaces.insert(*key, surface);
                 }
             }
         }
@@ -537,56 +527,48 @@ impl RenderSession {
 
     /// Append output work and submit it with the scene before releasing session
     /// resources or publishing cached results for the next frame.
-    pub(in crate::engine) fn submit_scene_with<T>(
+    pub(crate) fn submit_scene_with<T>(
         &self,
         scene: &RenderScene,
         target_view: &wgpu::TextureView,
         encode_output: impl FnOnce(&mut wgpu::CommandEncoder) -> T,
     ) -> Result<(wgpu::SubmissionIndex, T), RenderError> {
         if self.gpu().is_lost() {
-            return Err(RenderError::backend("GPU device was lost"));
+            return Err(RenderError::Backend("GPU device was lost".into()));
         }
-        if ![super::OUTPUT_FORMAT, super::SCENE_FORMAT].contains(&target_view.texture().format()) {
-            return Err(RenderError::backend("Unsupported output surface format"));
+        if ![OUTPUT_FORMAT, SCENE_FORMAT].contains(&target_view.texture().format()) {
+            return Err(RenderError::Backend(
+                "Unsupported output surface format".into(),
+            ));
         }
-        self.validate_scene(scene)?;
+        self.shared.validate_scene(scene)?;
         let mut state = self
             .state
             .lock()
-            .map_err(|_| RenderError::backend("render state lock poisoned"))?;
-        let graph = build_render_graph(scene, &mut state.node_identities)?;
+            .map_err(|_| RenderError::Backend("render state lock poisoned".into()))?;
         let RenderState {
             frame,
+            node_identities,
             cache,
             textures,
-            ..
         } = &mut *state;
-        cache.prepare_scene(frame.as_ref(), scene);
+        if frame.take_if(|frame| !frame.matches_scene(scene)).is_some() {
+            cache.invalidate_surfaces();
+        }
         let execution = ExecutionPlan::build(
-            graph,
             scene,
+            node_identities,
             self.shared.gpu.device.limits().max_texture_dimension_2d,
             |key| cache.cached_size(key),
             RESOURCE_CACHE_BYTES,
         )?;
-        let frame = self.prepare_frame_resources(frame, scene, &execution.data)?;
+        let frame = match frame {
+            Some(frame) => frame,
+            None => frame.insert(FrameResources::new(&self.shared, scene, &execution.data)?),
+        };
         let frame_images = textures.prepare(&self.shared, &execution.data.frames)?;
 
-        if !execution.data.items.is_empty() {
-            self.shared.gpu.queue.write_buffer(
-                &frame.buffers.item_buffer,
-                0,
-                bytemuck::cast_slice(&execution.data.items),
-            );
-        }
-
-        if !execution.data.properties.is_empty() {
-            self.shared.gpu.queue.write_buffer(
-                &frame.buffers.properties,
-                0,
-                &execution.data.properties,
-            );
-        }
+        frame.upload(&self.shared, &execution.data)?;
 
         let mut encoder =
             self.shared
@@ -596,7 +578,8 @@ impl RenderSession {
                     label: Some("zerium-frame-encoder"),
                 });
         let surfaces = self.encode_frame(&mut encoder, frame, &frame_images, &execution, cache)?;
-        self.encode_output_pass(&mut encoder, target_view, &frame.output_input);
+        self.shared
+            .encode_output_pass(&mut encoder, target_view, &frame.output_input);
         let output = encode_output(&mut encoder);
         let submission = self.shared.gpu.queue.submit([encoder.finish()]);
         drop(frame_images);

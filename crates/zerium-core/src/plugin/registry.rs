@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use super::{EffectSchema, ItemSchema, PluginError, PluginManifest};
+use crate::plugin::{EffectSchema, ItemSchema, PluginError, PluginManifest};
 
 #[derive(Clone, Debug, Default)]
 pub struct PluginRegistry {
@@ -23,18 +23,18 @@ impl PluginRegistry {
         let entry = match self.plugins.entry(plugin_id.clone()) {
             Entry::Vacant(entry) => entry,
             Entry::Occupied(_) => {
-                return Err(PluginError::invalid_definition(format!(
+                return Err(PluginError::InvalidDefinition(format!(
                     "duplicate plugin ID '{plugin_id}'"
                 )));
             }
         };
-        for schema in plugin.item_schemas() {
+        for schema in plugin.items() {
             self.items.insert(
                 (plugin_id.clone(), schema.id().to_owned()),
                 Arc::clone(schema),
             );
         }
-        for schema in plugin.effect_schemas() {
+        for schema in plugin.effects() {
             self.effects.insert(
                 (plugin_id.clone(), schema.id().to_owned()),
                 Arc::clone(schema),
@@ -44,20 +44,16 @@ impl PluginRegistry {
         Ok(())
     }
 
-    pub fn manifests(&self) -> impl Iterator<Item = &PluginManifest> {
-        self.plugins.values().map(Arc::as_ref)
+    pub fn manifests(&self) -> &BTreeMap<String, Arc<PluginManifest>> {
+        &self.plugins
     }
 
-    pub fn items(&self) -> impl Iterator<Item = (&str, &ItemSchema)> {
-        self.items
-            .iter()
-            .map(|((plugin_id, _), schema)| (plugin_id.as_str(), schema.as_ref()))
+    pub fn items(&self) -> &BTreeMap<(String, String), Arc<ItemSchema>> {
+        &self.items
     }
 
-    pub fn effects(&self) -> impl Iterator<Item = (&str, &EffectSchema)> {
-        self.effects
-            .iter()
-            .map(|((plugin_id, _), schema)| (plugin_id.as_str(), schema.as_ref()))
+    pub fn effects(&self) -> &BTreeMap<(String, String), Arc<EffectSchema>> {
+        &self.effects
     }
 
     pub fn item(&self, plugin_id: &str, item_id: &str) -> Option<Arc<ItemSchema>> {
@@ -70,9 +66,5 @@ impl PluginRegistry {
         self.effects
             .get(&(plugin_id.to_owned(), effect_id.to_owned()))
             .cloned()
-    }
-
-    pub fn manifest(&self, plugin_id: &str) -> Option<&PluginManifest> {
-        self.plugins.get(plugin_id).map(Arc::as_ref)
     }
 }

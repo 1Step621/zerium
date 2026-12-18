@@ -1,12 +1,12 @@
 //! Scene-linear RGB conversion to the output's pixel format.
-use zerium_core::timeline::{ExportColorRange, ExportColorSettings, ExportColorSpace};
+use zerium_core::project::{ExportColorRange, ExportColorSettings, ExportColorSpace};
 
 use crate::engine::{
     output::{EncodingError, VideoPixelFormat},
     processing::visual::{RenderScene, RenderSession, RenderSize, SCENE_FORMAT, texture_2d},
 };
 
-pub(super) fn plane_formats(format: VideoPixelFormat) -> &'static [wgpu::TextureFormat] {
+pub(crate) fn plane_formats(format: VideoPixelFormat) -> &'static [wgpu::TextureFormat] {
     match format {
         VideoPixelFormat::Nv12 => &[wgpu::TextureFormat::R8Unorm, wgpu::TextureFormat::Rg8Unorm],
         VideoPixelFormat::P010 => &[wgpu::TextureFormat::R16Uint, wgpu::TextureFormat::Rg16Uint],
@@ -15,14 +15,14 @@ pub(super) fn plane_formats(format: VideoPixelFormat) -> &'static [wgpu::Texture
 }
 
 /// Shared conversion from scene-linear RGB into YUV planes or straight sRGB.
-pub(super) struct ColorConversion {
+pub(crate) struct ColorConversion {
     view: wgpu::TextureView,
     binding: wgpu::BindGroup,
     pipelines: Vec<wgpu::RenderPipeline>,
 }
 
 impl ColorConversion {
-    pub(super) fn new(
+    pub(crate) fn new(
         device: &wgpu::Device,
         size: RenderSize,
         color: ExportColorSettings,
@@ -129,7 +129,7 @@ impl ColorConversion {
         }
     }
 
-    pub(super) fn submit<T>(
+    pub(crate) fn submit<T>(
         &self,
         renderer: &RenderSession,
         scene: &RenderScene,
@@ -161,6 +161,6 @@ impl ColorConversion {
                 }
                 encode_output(encoder)
             })
-            .map_err(EncodingError::backend)
+            .map_err(|error| EncodingError::Backend(error.to_string()))
     }
 }

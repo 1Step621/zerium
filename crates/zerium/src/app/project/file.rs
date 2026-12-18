@@ -5,12 +5,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::app::storage::AtomicFileTransaction;
 use zerium_core::{
-    persistence::{self, LoadedDocument, ProjectError},
     plugin::PluginRegistry,
-    timeline::{SceneId, TimelineSnapshot},
+    project::{
+        SceneId, TimelineSnapshot, persistence,
+        persistence::{LoadedDocument, ProjectError},
+    },
 };
+
+use crate::app::storage::AtomicFileTransaction;
 
 pub(crate) fn save(snapshot: &TimelineSnapshot, path: &Path) -> Result<(), ProjectError> {
     write(path, &persistence::encode(snapshot, path)?)
@@ -25,29 +28,25 @@ pub(crate) fn save_scene(
 }
 
 fn write(path: &Path, encoded: &str) -> Result<(), ProjectError> {
-    let transaction = AtomicFileTransaction::new(path).map_err(|error| {
-        ProjectError::io(
-            format!(
-                "Failed to create temporary file for '{}': {error}",
-                path.display()
-            ),
-            error,
-        )
+    let transaction = AtomicFileTransaction::new(path).map_err(|error| ProjectError::Io {
+        message: format!(
+            "Failed to create temporary file for '{}': {error}",
+            path.display()
+        ),
+        source: error,
     })?;
-    transaction.write_all(encoded.as_bytes()).map_err(|error| {
-        ProjectError::io(
-            format!(
+    transaction
+        .write_all(encoded.as_bytes())
+        .map_err(|error| ProjectError::Io {
+            message: format!(
                 "Failed to write temporary file for '{}': {error}",
                 path.display()
             ),
-            error,
-        )
-    })?;
-    transaction.commit().map_err(|error| {
-        ProjectError::io(
-            format!("Failed to finalize '{}': {error}", path.display()),
-            error,
-        )
+            source: error,
+        })?;
+    transaction.commit().map_err(|error| ProjectError::Io {
+        message: format!("Failed to finalize '{}': {error}", path.display()),
+        source: error,
     })
 }
 
@@ -60,26 +59,22 @@ pub(crate) fn validate_scene_file(
     path: &Path,
     plugins: &PluginRegistry,
 ) -> Result<PathBuf, ProjectError> {
-    let path = fs::canonicalize(path).map_err(|error| {
-        ProjectError::io(
-            format!("Failed to resolve '{}': {error}", path.display()),
-            error,
-        )
+    let path = fs::canonicalize(path).map_err(|error| ProjectError::Io {
+        message: format!("Failed to resolve '{}': {error}", path.display()),
+        source: error,
     })?;
     if let LoadedDocument::Scene(_) = load(&path, plugins)? {
         Ok(path)
     } else {
-        Err(ProjectError::invalid_data(
-            "The selected file is not a scene file",
+        Err(ProjectError::InvalidData(
+            "The selected file is not a scene file".into(),
         ))
     }
 }
 
 fn read(path: &Path) -> Result<String, ProjectError> {
-    fs::read_to_string(path).map_err(|error| {
-        ProjectError::io(
-            format!("Failed to open '{}': {error}", path.display()),
-            error,
-        )
+    fs::read_to_string(path).map_err(|error| ProjectError::Io {
+        message: format!("Failed to open '{}': {error}", path.display()),
+        source: error,
     })
 }

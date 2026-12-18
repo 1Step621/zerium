@@ -1,48 +1,40 @@
-use self::{
-    controls::{
-        repeat::{RepeatInputs, RepeatParameter},
-        steps::StepInput,
+use std::rc::Rc;
+
+use ::ui::{
+    ActiveTheme as _, Colorize as _, Icon, IconName, Sizable as _,
+    button::Button,
+    menu::{PopupMenuItem, context_menu::ContextMenuExt as _},
+};
+use gpui::{
+    App, Bounds, Context, Corner, Empty, Entity, FocusHandle, MouseButton, PathBuilder, Pixels,
+    Render, Subscription, Window, canvas, div, point, prelude::*, px, relative,
+};
+use zerium_core::{
+    project::{
+        AnimationTrackEdit, BeatGuide, ScalarAddress, TimelineEditor,
+        animation::{
+            AnimationClock, AnimationRepeat, BezierHandle, EasingDirection, EasingFamily,
+            RepeatMode, SegmentInterpolation,
+        },
     },
+    time::{Frame, FrameRate, Time},
+};
+
+use self::{
+    controls::CurveNumberEdit,
     geometry::GraphGeometry,
     interaction::navigation::{point_layout, screen_position_is_visible},
-    render::{
-        canvas::graph_canvas,
-        curve::format_number,
-        grid::{normalized_value, value_grid},
-    },
 };
 use crate::{
     app::transport::{ScrubSource, TransportController},
     ui::{
-        animation_selection::AnimationSelection,
-        components::{
-            animation::animation_property_label,
-            input::number::value::{NumericDrag, numeric_input_spec},
-            pane::pane_header,
-            time_grid,
+        components::pane::pane_header,
+        panels::{
+            animation::{StopDrag, animation_property_label},
+            property_input::numeric_input_spec,
+            selection::AnimationSelection,
+            timeline::time_grid,
         },
-    },
-};
-use ::ui::{
-    ActiveTheme as _, Colorize as _, Icon, IconName, Sizable as _,
-    button::Button,
-    input::InputState,
-    menu::{PopupMenuItem, context_menu::ContextMenuExt as _},
-};
-use gpui::{
-    App, Bounds, Context, Corner, Empty, Entity, FocusHandle, Hsla, MouseButton, MouseUpEvent,
-    PathBuilder, Pixels, Render, Subscription, Window, canvas, div, point, prelude::*, px,
-    relative,
-};
-use zerium_core::{
-    animation::{
-        AnimationClock, AnimationRepeat, BezierHandle, EasingDirection, EasingFamily, RepeatMode,
-        SegmentInterpolation,
-    },
-    property::ScalarPropertyType,
-    timeline::{
-        AnimationEdit, AnimationEditTarget, BeatGuide, Frame, FrameDuration, FrameRate,
-        PropertyAddress, TimelineEditor, TimelineItem, TimelineTime,
     },
 };
 
@@ -50,40 +42,6 @@ mod controls;
 mod geometry;
 mod interaction;
 mod render;
-
-#[derive(Clone)]
-struct AnimationPresentation {
-    label: String,
-    suffix: String,
-    step: f64,
-}
-
-impl AnimationPresentation {
-    fn for_address(
-        editor: &TimelineEditor,
-        item: &TimelineItem,
-        address: &PropertyAddress,
-    ) -> Option<Self> {
-        editor.animation_track(address)?;
-        let property = editor.property_schema(address)?;
-        let scalar_index = address.scalar_index;
-        let scalar_type = property.scalar_type(address.element_id, scalar_index)?;
-        let label = animation_property_label(editor, item, address)?;
-        if let ScalarPropertyType::Color = scalar_type {
-            return Some(Self {
-                label,
-                suffix: String::new(),
-                step: 0.01,
-            });
-        }
-        let spec = numeric_input_spec(property, scalar_index)?;
-        Some(Self {
-            label,
-            suffix: spec.suffix,
-            step: spec.step,
-        })
-    }
-}
 
 enum GraphInteraction {
     Idle,
@@ -93,80 +51,31 @@ enum GraphInteraction {
     },
     HandleDrag {
         handle: BezierHandle,
-        edit: Box<AnimationEdit>,
+        geometry: GraphGeometry,
+        edit: Box<AnimationTrackEdit>,
         // Freeze the interval and value range throughout this drag.
-        view: Box<SelectedCurve>,
+        view: Rc<SelectedCurve>,
     },
     StopDrag {
         stop: usize,
-        snap_playhead: Frame,
-        edit: Box<AnimationEdit>,
+        geometry: GraphGeometry,
+        drag: Box<StopDrag>,
     },
 }
 
-#[derive(Clone, Copy)]
-enum CurveNumberParameter {
-    StepCount,
-    Repeat(RepeatParameter),
-}
-
-struct CurveNumberDrag {
-    parameter: CurveNumberParameter,
-    input: Entity<InputState>,
-    motion: NumericDrag,
-}
-
 #[derive(Clone)]
-struct CurveHandleDrag {
-    handle: BezierHandle,
-}
+struct CurveDrag;
 
-impl Render for CurveHandleDrag {
+impl Render for CurveDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
     }
-}
-
-#[derive(Clone)]
-struct StopPositionDrag {
-    stop: usize,
-}
-
-impl Render for StopPositionDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
-
-#[derive(Clone)]
-struct CurvePaintState {
-    curve: GraphSegment,
-    playhead_progress: f32,
-    grid: CurveGrid,
-    colors: CurvePaintColors,
-}
-
-#[derive(Clone, Copy)]
-struct CurvePaintColors {
-    grid_major: Hsla,
-    grid_minor: Hsla,
-    handle: Hsla,
-    playhead: Hsla,
-    curve: Hsla,
-}
-
-#[derive(Clone)]
-struct CurveGrid {
-    ruler_ticks: Vec<(f64, f32)>,
-    beat_ticks: Vec<f32>,
-    frame_ticks: Vec<f32>,
-    values: Vec<(f64, f32)>,
 }
 
 #[derive(Clone)]
 struct SelectedCurve {
-    address: PropertyAddress,
-    presentation: AnimationPresentation,
+    address: ScalarAddress,
+    label: String,
     value_min: f64,
     value_max: f64,
     curve: GraphSegment,
@@ -176,29 +85,53 @@ struct SelectedCurve {
     source_playhead_progress: f32,
     playhead_progress: f32,
     clip_start: Frame,
-    clip_duration: FrameDuration,
+    clip_duration: Frame,
     clock: AnimationClock,
     repeat: AnimationRepeat,
-
-    start_seconds: f32,
-    duration_seconds: f32,
+    axis_start: Time,
+    segment_duration: Frame,
     frame_rate: FrameRate,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct GraphSegment {
     endpoints: [[f32; 2]; 2],
     interpolation: SegmentInterpolation,
 }
 
+impl SelectedCurve {
+    fn segment_identity(&self) -> SegmentIdentity {
+        SegmentIdentity {
+            address: self.address.clone(),
+            source_segment: self.source_segment,
+            source_frames: [
+                self.source_stop_frames[self.source_segment],
+                self.source_stop_frames[self.source_segment + 1],
+            ],
+        }
+    }
+}
+
 /// Identity of an authored interval, independent of its interpolation settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct SegmentIdentity {
-    address: PropertyAddress,
+    address: ScalarAddress,
     source_segment: usize,
     source_frames: [Frame; 2],
 }
 
-pub(crate) struct AnimationCurveEditor {
+impl SegmentIdentity {
+    fn matches(&self, selected: &SelectedCurve) -> bool {
+        self.address == selected.address
+            && self.source_segment == selected.source_segment
+            && selected
+                .source_stop_frames
+                .get(selected.source_segment..=selected.source_segment + 1)
+                == Some(self.source_frames.as_slice())
+    }
+}
+
+pub(in crate::ui) struct AnimationCurveEditor {
     editor: Entity<TimelineEditor>,
     transport: Entity<TransportController>,
     selection: Entity<AnimationSelection>,
@@ -206,9 +139,7 @@ pub(crate) struct AnimationCurveEditor {
     graph_bounds: Option<Bounds<Pixels>>,
     graph_interaction: GraphInteraction,
     handle_fit_target: Option<SegmentIdentity>,
-    repeat_inputs: Option<RepeatInputs>,
-    step_input: Option<StepInput>,
-    number_drag: Option<CurveNumberDrag>,
+    number_edit: Option<CurveNumberEdit>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -223,7 +154,7 @@ impl AnimationCurveEditor {
     /// playhead scrub.
     const PRESS_DRAG_THRESHOLD_PX: f32 = 4.;
 
-    pub(crate) fn new(
+    pub(in crate::ui) fn new(
         editor: Entity<TimelineEditor>,
         transport: Entity<TransportController>,
         selection: Entity<AnimationSelection>,
@@ -238,8 +169,7 @@ impl AnimationCurveEditor {
                 this.end_pointer_drag(cx);
                 this.end_graph_press(cx);
                 this.handle_fit_target = None;
-                this.repeat_inputs = None;
-                this.step_input = None;
+                this.number_edit = None;
                 cx.notify();
             }),
             cx.observe(&transport, |_, _, cx| cx.notify()),
@@ -252,9 +182,7 @@ impl AnimationCurveEditor {
             graph_bounds: None,
             graph_interaction: GraphInteraction::Idle,
             handle_fit_target: None,
-            repeat_inputs: None,
-            step_input: None,
-            number_drag: None,
+            number_edit: None,
             _subscriptions: subscriptions,
         }
     }

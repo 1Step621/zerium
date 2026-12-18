@@ -4,12 +4,27 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use super::{RenderError, RenderNode, SceneNodeId};
-use crate::engine::input::{
-    DecodeStreamKey, MediaFrameRequest, MediaInputId, SamplingBranch, VisualFrame,
+use zerium_core::project::{EffectInstanceId, ItemId};
+
+use crate::engine::{
+    input::{FrameRequest, VisualFrame},
+    processing::visual::scene::{RenderError, RenderNode, SceneNodeId, TextureInputId},
 };
 
-pub(super) enum SourceFrame {
+/// Decoder affinity belongs to the consumer's clock, not to the requested pixels.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct DecodeStreamKey {
+    input: TextureInputId,
+    branch: Vec<SamplingBranch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct SamplingBranch {
+    pub(crate) path: Vec<ItemId>,
+    pub(crate) effect: EffectInstanceId,
+}
+
+pub(crate) enum SourceFrame {
     Ready(Arc<VisualFrame>),
     Media(MediaFrameId),
     Empty,
@@ -19,12 +34,12 @@ pub(super) enum SourceFrame {
 struct DemandId(usize);
 
 #[derive(Clone, Copy)]
-pub(super) struct MediaFrameId(usize);
+pub(crate) struct MediaFrameId(usize);
 
 /// Reusing an image always reuses its consumer dependencies, including aliases
 /// that have no render node of their own.
 #[derive(Clone, Copy)]
-pub(super) struct PlannedImage {
+pub(crate) struct PlannedImage {
     node: Option<SceneNodeId>,
     demand: DemandId,
 }
@@ -35,17 +50,17 @@ struct DemandEdge {
 }
 
 #[derive(Default)]
-pub(super) struct ImageDemand {
+pub(crate) struct ImageDemand {
     inputs: Vec<DemandEdge>,
     media: Vec<MediaFrameId>,
 }
 
 impl ImageDemand {
-    pub(super) fn input(&mut self, image: PlannedImage) -> Option<SceneNodeId> {
+    pub(crate) fn input(&mut self, image: PlannedImage) -> Option<SceneNodeId> {
         self.dependency(image, None)
     }
 
-    pub(super) fn sample(
+    pub(crate) fn sample(
         &mut self,
         image: PlannedImage,
         sampling: SamplingBranch,
@@ -67,18 +82,19 @@ impl ImageDemand {
 }
 
 #[derive(Default)]
-pub(super) struct MediaDemandGraph {
+pub(crate) struct MediaDemandGraph {
     images: Vec<ImageDemand>,
-    sources: Vec<MediaFrameRequest<MediaInputId>>,
+    sources: Vec<(TextureInputId, FrameRequest)>,
 }
 
 struct FrameBinding {
-    request: MediaFrameRequest,
+    stream: DecodeStreamKey,
+    request: FrameRequest,
     targets: Vec<MediaFrameId>,
 }
 
 impl MediaDemandGraph {
-    pub(super) fn image(&mut self, node: Option<SceneNodeId>, inputs: ImageDemand) -> PlannedImage {
+    pub(crate) fn image(&mut self, node: Option<SceneNodeId>, inputs: ImageDemand) -> PlannedImage {
         PlannedImage {
             node,
             demand: self.push_demand(inputs),
@@ -91,13 +107,14 @@ impl MediaDemandGraph {
         demand
     }
 
-    pub(super) fn media(
+    pub(crate) fn media(
         &mut self,
         owner: &mut ImageDemand,
-        request: MediaFrameRequest<MediaInputId>,
+        input: TextureInputId,
+        request: FrameRequest,
     ) -> SourceFrame {
         let id = MediaFrameId(self.sources.len());
-        self.sources.push(request);
+        self.sources.push((input, request));
         owner.media.push(id);
         SourceFrame::Media(id)
     }
@@ -119,24 +136,22 @@ impl MediaDemandGraph {
             }
             let image = &self.images[id.0];
             for &frame in &image.media {
-                let source = &self.sources[frame.0];
-                let request = MediaFrameRequest {
-                    stream: DecodeStreamKey {
-                        input: source.stream.clone(),
-                        branch: branch.clone(),
-                    },
-                    asset: source.asset.clone(),
-                    presentation_time: source.presentation_time,
-                    size: source.size,
+                let (input, request) = &self.sources[frame.0];
+                let stream = DecodeStreamKey {
+                    input: input.clone(),
+                    branch: branch.clone(),
                 };
-                let index = *request_ids.entry(request.clone()).or_insert_with(|| {
-                    let index = requests.len();
-                    requests.push(FrameBinding {
-                        request,
-                        targets: Vec::new(),
+                let index = *request_ids
+                    .entry((stream.clone(), request))
+                    .or_insert_with(|| {
+                        let index = requests.len();
+                        requests.push(FrameBinding {
+                            stream,
+                            request: request.clone(),
+                            targets: Vec::new(),
+                        });
+                        index
                     });
-                    index
-                });
                 requests[index].targets.push(frame);
             }
             for edge in image.inputs.iter().rev() {
@@ -145,8 +160,8 @@ impl MediaDemandGraph {
                     branch.push(sampling.clone());
                     samples += 1;
                     if branch.len() > max_depth || samples > max_samples {
-                        return Err(RenderError::resource_limit(
-                            "media demand exceeds temporal limits",
+                        return Err(RenderError::ResourceLimit(
+                            "media demand exceeds temporal limits".into(),
                         ));
                     }
                 }
@@ -155,25 +170,30 @@ impl MediaDemandGraph {
         }
         // Decoder state follows source time, not graph traversal order. Stable
         // sorting preserves owner priority when shared requests coincide.
-        requests.sort_by_key(|binding| binding.request.presentation_time);
+        requests.sort_by_key(|binding| binding.request.time);
         Ok(requests)
     }
 
     /// Plan and validate every consumer path before invoking any decoder.
     /// Media slots have their own identity; they do not index render nodes.
-    pub(super) fn bind<E: From<RenderError>>(
+    pub(crate) fn bind<E: From<RenderError>>(
         mut self,
         root: ImageDemand,
         nodes: Vec<RenderNode<SourceFrame>>,
         max_depth: usize,
         max_samples: usize,
-        mut frame_for: impl FnMut(MediaFrameRequest) -> Result<Option<Arc<VisualFrame>>, E>,
+        mut frame_for: impl FnMut(DecodeStreamKey, FrameRequest) -> Result<Option<Arc<VisualFrame>>, E>,
     ) -> Result<Vec<RenderNode>, E> {
         let root = self.push_demand(root);
         let bindings = self.bindings(root, max_depth, max_samples)?;
         let mut frames = vec![None; self.sources.len()];
-        for FrameBinding { request, targets } in bindings {
-            if let Some(frame) = frame_for(request)? {
+        for FrameBinding {
+            stream,
+            request,
+            targets,
+        } in bindings
+        {
+            if let Some(frame) = frame_for(stream, request)? {
                 for target in targets {
                     // All owners request the same source pixels. A ready owner
                     // can fill the shared node while the others retain demand.

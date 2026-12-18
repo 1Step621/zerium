@@ -1,51 +1,54 @@
-use crate::{
-    app::actions::ImportScene,
-    ui::{
-        components::{pane::PANE_HEADER_HEIGHT, scene_menu::scene_library_menu, time_grid},
-        panels::timeline::{LAYER_HEADER_WIDTH, Timeline, viewport::TimelineViewport},
-        workspace::operation_hints::{Hint, OperationHintExt as _},
-    },
-};
-use rust_i18n::t;
 use std::rc::Rc;
 
 use ::ui::{
     Icon, IconName, Sizable as _, ThemeColor,
     button::{Button, ButtonVariants as _},
-    menu::{PopupMenuItem, popup_menu::PopupMenuExt as _},
 };
 use gpui::{
     Bounds, Context, Div, Hsla, MouseButton, PathBuilder, Pixels, Window, canvas, div, point,
     prelude::*, px,
 };
+use rust_i18n::t;
+use zerium_core::{project::BeatGuide, time::FrameRate};
 
-use zerium_core::timeline::{BeatGuide, FrameRate};
+use crate::{
+    app::transport::TransportMode,
+    ui::{
+        components::{
+            input::choice::choice_menu, operation_hints::OperationHintExt as _,
+            pane::PANE_HEADER_HEIGHT,
+        },
+        panels::timeline::{LAYER_HEADER_WIDTH, Timeline, time_grid, viewport::TimelineViewport},
+    },
+};
 
 #[derive(Clone)]
-pub(in crate::ui::panels::timeline) struct TimelineGrid {
-    pub(in crate::ui::panels::timeline) ruler_ticks: Rc<Vec<(f64, f32)>>,
-    pub(in crate::ui::panels::timeline) beat_ticks: Rc<Vec<f32>>,
-    pub(in crate::ui::panels::timeline) frame_ticks: Rc<Vec<f32>>,
+pub(crate) struct TimelineGrid {
+    pub(crate) ruler_ticks: Rc<Vec<(String, f32)>>,
+    pub(crate) beat_ticks: Rc<Vec<f32>>,
+    pub(crate) frame_ticks: Rc<Vec<f32>>,
 }
 
 const SCENE_SWITCHER_LABEL_WIDTH: usize = 12;
 
 impl Timeline {
-    pub(in crate::ui::panels::timeline) fn ruler(
+    pub(crate) fn ruler(
         &self,
         colors: ThemeColor,
         viewport_width: f32,
-        ruler_ticks: Rc<Vec<(f64, f32)>>,
+        ruler_ticks: Rc<Vec<(String, f32)>>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (active_scene_name, scenes) = {
+        let (active_scene_name, scenes, active_scene_id) = {
             let editor = self.editor.read(cx);
             (
-                editor.active_scene().name.clone(),
+                editor.active_scene().name().to_owned(),
                 editor
                     .scenes()
-                    .map(|scene| (scene.id, scene.name.clone()))
+                    .into_iter()
+                    .map(|scene| (scene.id(), scene.name().to_owned()))
                     .collect::<Vec<_>>(),
+                editor.active_scene_id(),
             )
         };
         let ruler_ticks = ruler_ticks.as_ref().clone();
@@ -58,16 +61,12 @@ impl Timeline {
                     .then(|| format!("{}…", &active_scene_name[..index]))
             })
             .unwrap_or_else(|| active_scene_name.clone());
-        let playback_icon = if self.transport.read(cx).is_playing() {
-            IconName::Pause
-        } else {
-            IconName::Play
-        };
-        let playback_tooltip = if self.transport.read(cx).is_playing() {
-            t!("timeline.stop").to_string()
-        } else {
-            t!("timeline.play").to_string()
-        };
+        let (playback_icon, playback_tooltip) =
+            if let TransportMode::Playing(_) = self.transport.read(cx).mode() {
+                (IconName::Pause, t!("timeline.stop").to_string())
+            } else {
+                (IconName::Play, t!("timeline.play").to_string())
+            };
 
         div()
             .h(px(PANE_HEADER_HEIGHT))
@@ -120,41 +119,20 @@ impl Timeline {
                                 .on_click(cx.listener(Self::next_frame)),
                             ),
                     )
-                    .child(
+                    .child(choice_menu(
                         Button::new("timeline-scene-switcher")
-                            .small()
-                            .compact()
                             .ghost()
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
                             .label(active_scene_label)
-                            .dropdown_caret(true)
-                            .tooltip(active_scene_name)
-                            .popup_menu({
-                                let timeline = cx.entity();
-                                let action_context = self.focus_handle.clone();
-                                move |menu, window, cx| {
-                                    let menu = menu.action_context(action_context.clone());
-                                    let menu =
-                                        scenes.iter().cloned().fold(menu, |menu, (id, name)| {
-                                            let timeline = timeline.clone();
-                                            menu.item(PopupMenuItem::new(name).on_click(
-                                                move |_, _, cx| {
-                                                    timeline.update(cx, |timeline, cx| {
-                                                        timeline.switch_scene(id, cx);
-                                                    });
-                                                },
-                                            ))
-                                        });
-                                    let menu = menu.separator().menu(
-                                        t!("menu.import_scene").to_string(),
-                                        Box::new(ImportScene::default()),
-                                    );
-                                    scene_library_menu(menu, action_context.clone(), window, cx)
-                                }
-                            }),
-                    ),
+                            .tooltip(active_scene_name),
+                        Some(active_scene_id),
+                        scenes,
+                        cx.listener(|timeline, id: &zerium_core::project::SceneId, _, cx| {
+                            timeline.switch_scene(*id, cx)
+                        }),
+                    )),
             )
             .child(
                 div()
@@ -164,17 +142,12 @@ impl Timeline {
                     .h_full()
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_playhead_scrub))
-                    .on_mouse_move(cx.listener(Self::update_playhead_scrub))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.finish_playhead_scrub(cx)),
-                    )
                     .on_scroll_wheel(cx.listener(Self::on_track_scroll))
                     .child(
                         div()
                             .absolute()
                             .size_full()
-                            .children(ruler_ticks.into_iter().map(|(seconds, tick_x)| {
+                            .children(ruler_ticks.into_iter().map(|(label, tick_x)| {
                                 div()
                                     .absolute()
                                     .top_0()
@@ -187,25 +160,14 @@ impl Timeline {
                                     .pl_1()
                                     .text_sm()
                                     .text_color(colors.muted_foreground)
-                                    .child(ruler_tick_label(seconds))
+                                    .child(label)
                             })),
                     )
                     .when_some(
                         self.stretch_marker(colors, viewport_width, cx),
                         |this, marker| this.child(marker),
                     )
-                    .operation_hints([
-                        Hint::gesture(
-                            "hints.scroll",
-                            "hints.zoom_time",
-                            gpui::Modifiers::control(),
-                        ),
-                        Hint::gesture(
-                            "hints.scroll",
-                            "hints.scroll_layers",
-                            gpui::Modifiers::alt(),
-                        ),
-                    ]),
+                    .operation_hints(super::scroll_hints()),
             )
     }
 }
@@ -219,11 +181,7 @@ fn transport_button(id: &'static str, icon: Icon, tooltip: String) -> Button {
         .ghost()
 }
 
-fn ruler_tick_label(seconds: f64) -> String {
-    time_grid::format_timestamp(seconds)
-}
-
-pub(in crate::ui::panels::timeline) fn timeline_grid(
+pub(crate) fn timeline_grid(
     viewport: TimelineViewport,
     viewport_width: f32,
     frame_rate: FrameRate,
@@ -233,14 +191,17 @@ pub(in crate::ui::panels::timeline) fn timeline_grid(
     let pixels_per_second = viewport.pixels_per_second();
     let positions = |grid: time_grid::Grid| {
         grid.visible_times(start, end)
-            .into_iter()
-            .map(|seconds| viewport.x_at_seconds(seconds))
+            .map(|frame| viewport.x_at_time(frame))
             .collect()
     };
-    let ruler_ticks = time_grid::Grid::seconds(pixels_per_second)
+    let ruler_ticks = time_grid::Grid::ruler(pixels_per_second)
         .visible_times(start, end)
-        .into_iter()
-        .map(|seconds| (seconds, viewport.x_at_seconds(seconds)))
+        .map(|frame| {
+            (
+                time_grid::format_timestamp(frame),
+                viewport.x_at_time(frame),
+            )
+        })
         .collect();
     TimelineGrid {
         ruler_ticks: Rc::new(ruler_ticks),
@@ -278,7 +239,7 @@ fn paint_vertical_lines(
     }
 }
 
-pub(in crate::ui::panels::timeline) fn grid_canvas(
+pub(crate) fn grid_canvas(
     grid: TimelineGrid,
     color_major: Hsla,
     color_minor: Hsla,

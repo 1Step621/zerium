@@ -1,35 +1,21 @@
-use rust_i18n::t;
-use std::{cell::RefCell, rc::Rc};
-
+use super::{DragEdit, DragSource};
 use ::ui::ThemeColor;
 use gpui::{
-    Bounds, ContentMask, Context, CursorStyle, Empty, EntityId, MouseButton, MouseMoveEvent,
-    PathBuilder, Pixels, Render, Window, canvas, div, fill, point, prelude::*, px, size,
+    Bounds, ContentMask, Context, CursorStyle, MouseButton, PathBuilder, Pixels, Window, canvas,
+    div, fill, point, prelude::*, px, size,
 };
-
-use zerium_core::timeline::{EditSession, SceneId};
+use rust_i18n::t;
 
 use crate::ui::{
-    components::pane::PANE_HEADER_HEIGHT,
+    components::{
+        operation_hints::{Hint, OperationHintExt as _},
+        pane::PANE_HEADER_HEIGHT,
+    },
     panels::timeline::{LAYER_HEADER_WIDTH, Timeline},
-    workspace::operation_hints::{Hint, OperationHintExt as _},
 };
 
-#[derive(Clone)]
-pub(in crate::ui::panels::timeline) struct StretchPointDrag {
-    timeline_id: EntityId,
-    scene_id: SceneId,
-    gesture: Rc<RefCell<Option<EditSession>>>,
-}
-
-impl Render for StretchPointDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
-
 impl Timeline {
-    fn stretch_position(&self, viewport_width: f32, cx: &Context<Self>) -> Option<(SceneId, f32)> {
+    fn stretch_position(&self, viewport_width: f32, cx: &Context<Self>) -> Option<f32> {
         let editor = self.editor.read(cx);
         let scene_id = editor.active_scene_id();
         if scene_id == editor.main_scene_id() {
@@ -37,22 +23,20 @@ impl Timeline {
         }
         let scene = editor.active_scene();
         let point = scene.stretch_point();
-        let x = self
-            .viewport
-            .x_at_seconds(editor.frame_rate().frame_to_seconds(point));
+        let x = self.viewport.x_at_frame(point);
         if x < -7. || x > viewport_width + 7. {
             return None;
         }
-        Some((scene_id, x))
+        Some(x)
     }
 
-    pub(in crate::ui::panels::timeline) fn stretch_overlay(
+    pub(crate) fn stretch_overlay(
         &self,
         colors: ThemeColor,
         viewport_width: f32,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
-        let (_, x) = self.stretch_position(viewport_width, cx)?;
+        let x = self.stretch_position(viewport_width, cx)?;
         Some(
             canvas(
                 |_, _, _| (),
@@ -77,19 +61,14 @@ impl Timeline {
         )
     }
 
-    pub(in crate::ui::panels::timeline) fn stretch_marker(
+    pub(crate) fn stretch_marker(
         &self,
         colors: ThemeColor,
         viewport_width: f32,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let (scene_id, x) = self.stretch_position(viewport_width, cx)?;
-        let drag = StretchPointDrag {
-            timeline_id: cx.entity_id(),
-            scene_id,
-            gesture: Rc::new(RefCell::new(None)),
-        };
-        let start_editor = self.editor.clone();
+        let x = self.stretch_position(viewport_width, cx)?;
+        let context = self.editor.read(cx).edit_context();
         Some(
             div()
                 .id("scene-stretch-point")
@@ -107,54 +86,32 @@ impl Timeline {
                 })
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if !context.is_current(this.editor.read(cx)) {
+                            return;
+                        }
                         this.stop_playback(cx);
                         this.editor
                             .update(cx, |editor, _| editor.finish_history_group());
-                        cx.stop_propagation();
+                        this.drag =
+                            Some(DragEdit::Stretch(this.editor.read(cx).begin_edit_gesture()));
                     }),
                 )
-                .on_drag(drag, move |drag, _, _, cx| {
-                    *drag.gesture.borrow_mut() = Some(start_editor.read(cx).begin_edit_gesture());
-                    cx.stop_propagation();
-                    cx.new(|_| drag.clone())
-                })
+                .on_drag(DragSource::new(cx), |source, _, _, cx| source.preview(cx))
                 .operation_hints([
                     Hint::gesture(
-                        "hints.drag",
-                        "hints.move_stretch_point",
+                        rust_i18n::t!("hints.drag").to_string(),
+                        rust_i18n::t!("hints.move_stretch_point").to_string(),
                         gpui::Modifiers::default(),
                     ),
-                    Hint::gesture("hints.drag", "hints.no_snap", gpui::Modifiers::alt()),
+                    Hint::gesture(
+                        rust_i18n::t!("hints.drag").to_string(),
+                        rust_i18n::t!("hints.no_snap").to_string(),
+                        gpui::Modifiers::alt(),
+                    ),
                 ]),
         )
-    }
-
-    pub(in crate::ui::panels::timeline) fn move_stretch_point(
-        &mut self,
-        drag: &StretchPointDrag,
-        event: &MouseMoveEvent,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        if drag.timeline_id != cx.entity_id() {
-            return;
-        }
-        let mut frame = self.pointer_frame(f32::from(event.position.x), window, cx);
-        if !event.modifiers.alt {
-            frame = self.snap_frame(frame, &[], cx);
-        }
-        let mut gesture = drag.gesture.borrow_mut();
-        let Some(gesture) = gesture.as_mut() else {
-            return;
-        };
-        self.editor.update(cx, |editor, cx| {
-            if editor.edit_gesture(gesture, |editor| {
-                editor.set_scene_stretch_point(drag.scene_id, frame);
-            }) {
-                cx.notify();
-            }
-        });
     }
 }
 

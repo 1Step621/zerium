@@ -1,45 +1,55 @@
-use rust_i18n::t;
-
 use ::ui::{IconName, ThemeColor, menu::PopupMenu};
 use gpui::{
     Context, Corner, DismissEvent, Entity, Focusable as _, Pixels, Window, anchored, deferred, div,
     prelude::*, px,
 };
-
-use zerium_core::timeline::{
-    Frame, ItemId, LayerId, PropertyAddress, SceneId, TimelineEditError, TimelineTime,
+use rust_i18n::t;
+use zerium_core::{
+    project::{ItemId, LayerId, ScalarAddress, SceneId, TimelineEditError},
+    time::{Frame, Time},
 };
 
 use crate::{
-    app::actions::SplitSelectedItems,
+    app::{
+        actions::SplitSelectedItems,
+        project::TimelineEditorEntityExt as _,
+        storage::config::defaults::{self, DefaultsTarget},
+    },
     ui::{
-        TimelineEditorEntityExt as _,
         components::search_picker::{SearchPicker, SearchPickerEntry},
-        panels::timeline::{Timeline, TimelineRow, layer_scroll_base},
+        panels::{
+            animation::animation_stop_add_menu,
+            timeline::{
+                Timeline, TimelineRow, interaction::clipboard::selected_items_layer,
+                layer_scroll_base,
+            },
+        },
     },
 };
 
 impl Timeline {
-    pub(in crate::ui::panels::timeline) fn open_animation_context_menu(
+    pub(crate) fn open_animation_context_menu(
         &mut self,
-        address: &PropertyAddress,
+        address: &ScalarAddress,
         stop: Option<usize>,
         position: gpui::Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let time = TimelineTime::from_frame(self.pointer_frame(f32::from(position.x), window, cx));
         let editor = self.editor.read(cx);
+        let frame = self.pointer_frame(f32::from(position.x), window);
+        let Some((item, track)) = editor
+            .item(address.item_id())
+            .zip(editor.animation_track(address))
+        else {
+            return;
+        };
+        let clock = item.animation_clock(track, editor.frame_rate());
+        let pattern_frame = clock.pattern_frame_at(frame);
         if stop.is_none()
-            && editor
-                .item(address.item_id)
-                .zip(editor.animation_track(address))
-                .is_none_or(|(item, track)| {
-                    !item
-                        .animation_clock(track)
-                        .pattern_time_range()
-                        .contains(&time)
-                })
+            && !clock
+                .pattern_time_range()
+                .contains(&Time::from_frame(frame, editor.frame_rate()))
         {
             return;
         }
@@ -57,12 +67,11 @@ impl Timeline {
         } else {
             self.editor
                 .read(cx)
-                .animation_stop_insertion_frame(address, time)
-                .is_some()
+                .can_insert_animation_stop(address, pattern_frame)
         };
         let context = self.editor.read(cx).edit_context();
         let target = address.clone();
-        let timeline = cx.entity();
+        let timeline = cx.entity().downgrade();
         let action_context = self.focus_handle.clone();
         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
             let menu = menu.action_context(action_context);
@@ -72,7 +81,7 @@ impl Timeline {
                     IconName::Delete,
                     !enabled,
                     move |_, cx| {
-                        timeline.update(cx, |this, cx| {
+                        let _ = timeline.update(cx, |this, cx| {
                             if context.is_current(this.editor.read(cx)) {
                                 this.delete_selected_stops(cx);
                             }
@@ -80,24 +89,16 @@ impl Timeline {
                     },
                 )
             } else {
-                crate::ui::components::animation::animation_stop_add_menu(
-                    menu,
-                    enabled,
-                    window,
-                    cx,
-                    move |source, cx| {
-                        timeline.update(cx, |this, cx| {
-                            if context.is_current(this.editor.read(cx)) {
-                                this.add_animation_stop(&target, time, source, cx);
-                            }
-                        });
-                    },
-                )
+                animation_stop_add_menu(menu, enabled, window, cx, move |source, cx| {
+                    let _ = timeline.update(cx, |this, cx| {
+                        if context.is_current(this.editor.read(cx)) {
+                            this.add_animation_stop(&target, pattern_frame, frame, source, cx);
+                        }
+                    });
+                })
             }
         });
-        let stop_insertion = stop
-            .is_none()
-            .then(|| (address.clone(), time.nearest_frame()));
+        let stop_insertion = stop.is_none().then(|| (address.clone(), frame));
         self.show_context_menu(menu, position, stop_insertion, window, cx);
     }
 
@@ -118,7 +119,12 @@ impl Timeline {
                     .update_if_changed(cx, |editor| editor.select(item_id));
             }
             self.animation_selection.update(cx, |selection, cx| {
-                selection.select_item(item_id, &self.editor, cx);
+                if selection
+                    .address()
+                    .is_some_and(|address| address.item_id() != item_id)
+                {
+                    selection.clear(cx);
+                }
             });
         }
     }
@@ -131,23 +137,15 @@ impl Timeline {
         window: &Window,
         cx: &Context<Self>,
     ) -> ContextTarget {
-        let raw_start = self.pointer_frame(f32::from(pointer_x), window, cx);
+        let raw_start = self.pointer_frame(f32::from(pointer_x), window);
         let start = if window.modifiers().alt {
             raw_start
         } else {
             self.snap_frame(raw_start, &[], cx)
         };
         let item = if include_item {
-            self.editor
-                .read(cx)
-                .items_on_layer(layer)
-                .into_iter()
-                .rev()
-                .find(|item| {
-                    item.start() <= raw_start
-                        && raw_start < item.end_exclusive(self.editor.read(cx).frame_rate())
-                })
-                .map(|item| item.id)
+            let editor = self.editor.read(cx);
+            editor.item_at(layer, raw_start).map(|item| item.id())
         } else {
             None
         };
@@ -160,7 +158,7 @@ impl Timeline {
             let content_y = f32::from(position.y - scroll.bounds().origin.y - scroll.offset().y);
             self.layer_at_content_y(content_y)
         } else {
-            let selected_layer = self.editor.read(cx).selected_items_layer();
+            let selected_layer = selected_items_layer(self.editor.read(cx));
             self.cursor_layer
                 .or(selected_layer)
                 .unwrap_or_else(|| LayerId::new(0))
@@ -173,14 +171,22 @@ impl Timeline {
             .read(cx)
             .plugin_registry()
             .items()
-            .map(|(plugin_id, schema)| {
-                SearchPickerEntry::from_plugin_schema(
-                    plugin_id,
-                    schema,
+            .iter()
+            .map(|((plugin_id, item_id), schema)| {
+                SearchPickerEntry::new(
+                    schema.label().to_owned(),
+                    t!(format!("category.{}", schema.category().id())).to_string(),
                     ItemPickerTarget::Plugin {
                         plugin_id: plugin_id.to_owned(),
-                        item_id: schema.id().to_owned(),
+                        item_id: item_id.to_owned(),
                     },
+                )
+                .category_order(schema.category() as usize)
+                .icon(crate::ui::icon(schema.icon()))
+                .search_terms(
+                    [plugin_id.as_str(), item_id.as_str()]
+                        .into_iter()
+                        .chain(schema.tags().iter().map(String::as_str)),
                 )
             })
             .collect::<Vec<_>>();
@@ -200,12 +206,13 @@ impl Timeline {
         entries.extend(
             editor
                 .scenes()
-                .filter(|scene| editor.can_add_scene_instance(scene.id))
+                .into_iter()
+                .filter(|scene| editor.can_add_scene_instance(scene.id()))
                 .map(|scene| {
                     SearchPickerEntry::new(
-                        scene.name.clone(),
+                        scene.name().to_owned(),
                         t!("context.scene").to_string(),
-                        ItemPickerTarget::Scene(scene.id),
+                        ItemPickerTarget::Scene(scene.id()),
                     )
                     .icon(IconName::Frame)
                     .search_terms(["scene"])
@@ -214,25 +221,24 @@ impl Timeline {
         entries
     }
 
-    pub(in crate::ui::panels::timeline) fn open_item_picker(
+    fn open_item_picker(
         &mut self,
         position: gpui::Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let entries = self.item_picker_entries(cx);
-        let timeline = cx.entity();
-        let picker_timeline = timeline.clone();
+        let picker_timeline = cx.entity().downgrade();
         let picker = cx.new(|cx| {
             SearchPicker::new(
                 entries,
                 t!("context.search_item").to_string(),
+                t!("app.no_matching_candidates").to_string(),
                 move |target, window, cx| {
-                    let focus_handle = picker_timeline.read(cx).focus_handle.clone();
-                    picker_timeline.update(cx, |timeline, cx| {
+                    let _ = picker_timeline.update(cx, |timeline, cx| {
                         timeline.add_picker_item(target, cx);
+                        timeline.focus_handle.focus(window, cx);
                     });
-                    window.focus(&focus_handle, cx);
                 },
                 window,
                 cx,
@@ -276,7 +282,7 @@ impl Timeline {
         self.open_item_picker(position, window, cx);
     }
 
-    pub(in crate::ui::panels::timeline) fn open_context_menu(
+    pub(crate) fn open_context_menu(
         &mut self,
         layer_index: usize,
         pointer_x: Pixels,
@@ -291,13 +297,13 @@ impl Timeline {
         }
         self.prepare_context_target(layer_index, pointer_x, window, cx);
         let target_item = self.context_target.and_then(|target| target.item);
-        let can_group = self.editor.read(cx).selected_item_ids().count() >= 1;
+        let can_group = !self.editor.read(cx).selected_item_ids().is_empty();
         let can_paste = self.can_paste_items(cx);
         let can_split = self.can_split_selected_items(cx);
         let paste_target = self
             .context_target
             .map(|target| (target.layer, target.start));
-        let timeline = cx.entity();
+        let timeline = cx.entity().downgrade();
         let action_context = self.focus_handle.clone();
         let menu = if let Some(item_id) = target_item {
             PopupMenu::build(window, cx, move |menu, _, _cx| {
@@ -308,7 +314,7 @@ impl Timeline {
                     t!("context.copy").to_string(),
                     IconName::Copy,
                     move |_, cx| {
-                        copy_timeline.update(cx, |timeline, cx| {
+                        let _ = copy_timeline.update(cx, |timeline, cx| {
                             timeline.copy_selected_items(cx);
                         });
                     },
@@ -317,7 +323,7 @@ impl Timeline {
                     t!("context.cut").to_string(),
                     IconName::Cut,
                     move |_, cx| {
-                        cut_timeline.update(cx, |timeline, cx| {
+                        let _ = cut_timeline.update(cx, |timeline, cx| {
                             timeline.cut_selected_items(cx);
                         });
                     },
@@ -327,7 +333,7 @@ impl Timeline {
                         t!("context.paste").to_string(),
                         IconName::PasteClipboard,
                         move |_, cx| {
-                            paste_timeline.update(cx, |timeline, cx| {
+                            let _ = paste_timeline.update(cx, |timeline, cx| {
                                 timeline.paste_items_at(paste_target, cx);
                             });
                         },
@@ -347,7 +353,7 @@ impl Timeline {
                         t!("context.group_scene").to_string(),
                         IconName::Group,
                         move |_, cx| {
-                            group_timeline.update(cx, |timeline, cx| {
+                            let _ = group_timeline.update(cx, |timeline, cx| {
                                 timeline.group_selected_as_scene(cx);
                             });
                         },
@@ -358,7 +364,7 @@ impl Timeline {
                     t!("common.delete").to_string(),
                     IconName::Delete,
                     move |_, cx| {
-                        timeline.update(cx, |timeline, cx| {
+                        let _ = timeline.update(cx, |timeline, cx| {
                             timeline.remove_item(item_id, cx);
                         });
                     },
@@ -376,7 +382,7 @@ impl Timeline {
         &mut self,
         menu: Entity<PopupMenu>,
         position: gpui::Point<Pixels>,
-        stop_insertion: Option<(PropertyAddress, Frame)>,
+        stop_insertion: Option<(ScalarAddress, Frame)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -395,7 +401,7 @@ impl Timeline {
         cx.notify();
     }
 
-    pub(in crate::ui::panels::timeline) fn context_menu_overlay(
+    pub(crate) fn context_menu_overlay(
         &self,
         colors: ThemeColor,
         timeline: Entity<Self>,
@@ -445,16 +451,12 @@ impl Timeline {
         cx: &mut Context<Self>,
     ) -> Result<ItemId, TimelineEditError> {
         self.editor.update(cx, |editor, cx| {
-            let target = crate::app::defaults::DefaultsTarget::Item {
+            let target = DefaultsTarget::Item {
                 plugin_id: plugin_id.to_owned(),
                 item_id: item_id.to_owned(),
             };
-            let properties = editor
-                .plugin_registry()
-                .item(plugin_id, item_id)
-                .map(|schema| crate::app::defaults::properties(cx, &target, schema.properties()))
-                .unwrap_or_default();
-            let item = editor.add_item(layer, start, plugin_id, item_id, properties);
+            let overrides = defaults::overrides(cx, &target);
+            let item = editor.add_item(layer, start, plugin_id, item_id, overrides);
             if item.is_ok() {
                 cx.notify();
             }
@@ -502,27 +504,27 @@ impl Timeline {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(in crate::ui::panels::timeline) struct ContextTarget {
-    pub(in crate::ui::panels::timeline) layer: LayerId,
-    pub(in crate::ui::panels::timeline) start: Frame,
-    pub(in crate::ui::panels::timeline) item: Option<ItemId>,
+pub(crate) struct ContextTarget {
+    pub(crate) layer: LayerId,
+    pub(crate) start: Frame,
+    pub(crate) item: Option<ItemId>,
 }
 
 #[derive(Clone)]
-pub(in crate::ui::panels::timeline) struct TimelineContextMenu {
-    pub(in crate::ui::panels::timeline) content: TimelineContextMenuContent,
-    pub(in crate::ui::panels::timeline) position: gpui::Point<Pixels>,
-    pub(in crate::ui::panels::timeline) stop_insertion: Option<(PropertyAddress, Frame)>,
+pub(crate) struct TimelineContextMenu {
+    pub(crate) content: TimelineContextMenuContent,
+    pub(crate) position: gpui::Point<Pixels>,
+    pub(crate) stop_insertion: Option<(ScalarAddress, Frame)>,
 }
 
 #[derive(Clone)]
-pub(in crate::ui::panels::timeline) enum TimelineContextMenuContent {
+pub(crate) enum TimelineContextMenuContent {
     Commands(Entity<PopupMenu>),
     ItemPicker(Entity<SearchPicker<ItemPickerTarget>>),
 }
 
 #[derive(Clone)]
-pub(in crate::ui::panels::timeline) enum ItemPickerTarget {
+pub(crate) enum ItemPickerTarget {
     Plugin { plugin_id: String, item_id: String },
     Scene(SceneId),
     Paste,

@@ -4,20 +4,21 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
-use super::validation::{
-    PropertyReferences, has_enum_values, validate_logical_id, validate_wgsl_identifier,
-};
 use crate::{
-    plugin::PluginError,
-    property::{PropertyOverrides, PropertySchema, PropertyValue, ScalarPropertyType},
+    plugin::{
+        PluginError,
+        schema::validation::{PropertyReferences, validate_logical_id, validate_wgsl_identifier},
+    },
+    project::PropertyOverride,
+    property::{PropertySchema, ScalarPropertyType, ScalarValue},
 };
 
-pub(in crate::plugin) const MAX_RENDER_RESULT_OFFSET: u32 = 30;
+pub(crate) const MAX_RENDER_RESULT_OFFSET: u32 = 30;
 
 /// Maximum fixed decimal precision of a number input.
 pub const MAX_DECIMAL_PLACES: u32 = 10;
 
-pub(in crate::plugin) fn validate_render_result_properties(
+pub(crate) fn validate_render_result_properties(
     owner_kind: &str,
     owner_id: &str,
     properties: &[PropertySchema],
@@ -30,24 +31,26 @@ pub(in crate::plugin) fn validate_render_result_properties(
     for id in [start_offset, end_offset] {
         references.check(
             id,
-            &format!("u32 constrained to 1..={MAX_RENDER_RESULT_OFFSET}"),
+            &format!("u32 constrained to 1..={MAX_RENDER_RESULT_OFFSET} without animation"),
             |property| {
-                property.scalar_type(None, None) == Some(&ScalarPropertyType::U32)
-                    && property
-                        .configuration_constraints(None)
-                        .min
-                        .is_some_and(|min| min >= 1.)
-                    && property
-                        .configuration_constraints(None)
-                        .max
-                        .is_some_and(|max| max <= f64::from(MAX_RENDER_RESULT_OFFSET))
+                property.single_scalar().is_some_and(|scalar| {
+                    scalar.ty() == ScalarPropertyType::U32
+                        && !scalar.animatable()
+                        && scalar.constraints().min.is_some_and(|min| min >= 1.)
+                        && scalar
+                            .constraints()
+                            .max
+                            .is_some_and(|max| max <= f64::from(MAX_RENDER_RESULT_OFFSET))
+                })
             },
         )?;
     }
 
     references
         .check(hide_original, "a bool value", |property| {
-            property.scalar_type(None, None) == Some(&ScalarPropertyType::Bool)
+            property
+                .single_scalar()
+                .is_some_and(|scalar| scalar.ty() == ScalarPropertyType::Bool)
         })
         .map(|_| ())
 }
@@ -132,6 +135,18 @@ impl TextureInput {
         }
     }
 
+    pub(crate) fn uses_capture_property(&self, id: &str) -> bool {
+        match self {
+            Self::RenderResult {
+                start_offset,
+                end_offset,
+                hide_original,
+                ..
+            } => id == start_offset || id == end_offset || id == hide_original,
+            _ => false,
+        }
+    }
+
     pub fn text_style(&self) -> Option<&TextStyle> {
         match self {
             Self::Text { style, .. } | Self::Number { style, .. } => Some(style),
@@ -157,7 +172,7 @@ impl TextureInput {
         }
     }
 
-    pub(in crate::plugin) fn validate(
+    pub(crate) fn validate(
         &self,
         owner_kind: &str,
         owner_id: &str,
@@ -176,24 +191,26 @@ impl TextureInput {
                 ..
             } => {
                 references.check(value, "an f32, i32, or u32 value", |property| {
-                    matches!(
-                        property.scalar_type(None, None),
-                        Some(
+                    property.single_scalar().is_some_and(|scalar| {
+                        matches!(
+                            scalar.ty(),
                             ScalarPropertyType::F32
                                 | ScalarPropertyType::I32
                                 | ScalarPropertyType::U32
                         )
-                    )
+                    })
                 })?;
                 references.check(
                     decimal_places,
                     &format!("a u32 constrained to 0..={MAX_DECIMAL_PLACES}"),
                     |property| {
-                        property.scalar_type(None, None) == Some(&ScalarPropertyType::U32)
-                            && property
-                                .configuration_constraints(None)
-                                .max
-                                .is_some_and(|max| max <= f64::from(MAX_DECIMAL_PLACES))
+                        property.single_scalar().is_some_and(|scalar| {
+                            scalar.ty() == ScalarPropertyType::U32
+                                && scalar
+                                    .constraints()
+                                    .max
+                                    .is_some_and(|max| max <= f64::from(MAX_DECIMAL_PLACES))
+                        })
                     },
                 )?;
             }
@@ -213,56 +230,40 @@ impl TextureInput {
                     end_offset,
                     hide_original,
                 )?;
-
                 if let Some(view) = view {
-                    references.pair(&view.position)?;
-                    references.scalar(&view.angle, ScalarPropertyType::F32)?;
-                    references.check(&view.zoom, "an f32 with a positive minimum", |property| {
-                        property.scalar_type(None, None) == Some(&ScalarPropertyType::F32)
-                            && property
-                                .configuration_constraints(None)
-                                .min
-                                .is_some_and(|minimum| minimum > 0.)
-                    })?;
+                    view.validate(&references)?;
                 }
             }
 
             Self::Media {
                 file,
                 reader,
-                placement,
                 frame_rate,
+                placement,
                 ..
             } => {
                 validate_logical_id("media reader", reader)?;
-                references.check(file, "a file property", |property| property.is_file())?;
+                references.check(file, "a file property", |property| {
+                    property
+                        .single_scalar()
+                        .is_some_and(|scalar| scalar.ty() == ScalarPropertyType::File)
+                })?;
                 if let Some(frame_rate) = frame_rate {
                     references.check(
                         frame_rate,
                         "an f32 constrained to 0.001..=1000 without animation or scene bindings",
                         |property| {
-                            let constraints = property.configuration_constraints(None);
-                            property.scalar_type(None, None) == Some(&ScalarPropertyType::F32)
-                                && !property.is_animatable(None)
-                                && !property.is_scene_bindable(None)
-                                && constraints.min.is_some_and(|min| min >= 0.001)
-                                && constraints.max.is_some_and(|max| max <= 1000.)
+                            property.single_scalar().is_some_and(|scalar| {
+                                scalar.ty() == ScalarPropertyType::F32
+                                    && scalar.is_static()
+                                    && scalar.constraints().min.is_some_and(|min| min >= 0.001)
+                                    && scalar.constraints().max.is_some_and(|max| max <= 1000.)
+                            })
                         },
                     )?;
                 }
-
-                if let Some(MediaPlacement {
-                    position,
-                    size,
-                    origin,
-                }) = placement
-                {
-                    references.pair(position)?;
-                    references.pair(size)?;
-
-                    if let Some(origin) = origin {
-                        references.origin(origin)?;
-                    }
+                if let Some(placement) = placement {
+                    placement.validate(&references)?;
                 }
             }
         }
@@ -274,14 +275,39 @@ impl TextureInput {
     }
 }
 
+impl MediaPlacement {
+    fn validate(&self, references: &PropertyReferences<'_>) -> Result<(), PluginError> {
+        references.pair(&self.position)?;
+        references.pair(&self.size)?;
+        if let Some(origin) = &self.origin {
+            references.origin(origin)?;
+        }
+        Ok(())
+    }
+}
+
+impl RenderResultView {
+    fn validate(&self, references: &PropertyReferences<'_>) -> Result<(), PluginError> {
+        references.pair(&self.position)?;
+        references.scalar(&self.angle, ScalarPropertyType::F32)?;
+        references.check(&self.zoom, "an f32 with a positive minimum", |property| {
+            property.single_scalar().is_some_and(|scalar| {
+                scalar.ty() == ScalarPropertyType::F32
+                    && scalar.constraints().min.is_some_and(|minimum| minimum > 0.)
+            })
+        })?;
+        Ok(())
+    }
+}
+
 impl TextStyle {
     fn validate(&self, references: &PropertyReferences<'_>) -> Result<(), PluginError> {
         references.pair(&self.size)?;
         references.check(&self.font_family, "an array of strings", |property| {
-            property
-                .array()
-                .and_then(|array| array.element.scalar(None))
-                .is_some_and(|scalar| scalar.ty == ScalarPropertyType::String)
+            property.array_bounds().is_some()
+                && property
+                    .scalar_element()
+                    .is_some_and(|scalar| scalar.ty() == ScalarPropertyType::String)
         })?;
         references.scalar(&self.font_size, ScalarPropertyType::F32)?;
         references.scalar(&self.letter_spacing, ScalarPropertyType::F32)?;
@@ -298,8 +324,8 @@ impl TextStyle {
                 "an enum containing exactly 0, 1, and 2",
                 |property| {
                     property
-                        .scalar_type(None, None)
-                        .is_some_and(|ty| has_enum_values(ty, &[0, 1, 2]))
+                        .single_scalar()
+                        .is_some_and(|scalar| scalar.has_enum_values(&[0, 1, 2]))
                 },
             )?;
         }
@@ -340,7 +366,7 @@ impl AudioCapability {
         &self.volume
     }
 
-    pub(in crate::plugin) fn validate(
+    pub(crate) fn validate(
         &self,
         id: &str,
         properties: &[PropertySchema],
@@ -349,17 +375,23 @@ impl AudioCapability {
         validate_logical_id("audio reader", &self.reader)?;
         let context = format!("item '{id}' audio input '{}'", self.id());
         let references = PropertyReferences::new(&context, properties);
-        references.check(&self.file, "a file property", |property| property.is_file())?;
+        references.check(&self.file, "a file property", |property| {
+            property
+                .single_scalar()
+                .is_some_and(|scalar| scalar.ty() == ScalarPropertyType::File)
+        })?;
         references.check(&self.volume, "an f32 value", |property| {
-            property.scalar_type(None, None) == Some(&ScalarPropertyType::F32)
+            property
+                .single_scalar()
+                .is_some_and(|scalar| scalar.ty() == ScalarPropertyType::F32)
         })?;
         references.check(
             &self.preserve_pitch,
             "a bool value without animation or scene bindings",
             |property| {
-                property.scalar_type(None, None) == Some(&ScalarPropertyType::Bool)
-                    && !property.is_animatable(None)
-                    && !property.is_scene_bindable(None)
+                property.single_scalar().is_some_and(|scalar| {
+                    scalar.ty() == ScalarPropertyType::Bool && scalar.is_static()
+                })
             },
         )?;
         Ok(())
@@ -368,14 +400,14 @@ impl AudioCapability {
 
 pub const MAX_TEXTURE_INPUTS: usize = 8;
 
-pub(in crate::plugin) fn validate_texture_inputs(
+pub(crate) fn validate_texture_inputs(
     owner_kind: &str,
     owner_id: &str,
     properties: &[PropertySchema],
     inputs: &[TextureInput],
 ) -> Result<(), PluginError> {
     if inputs.len() > MAX_TEXTURE_INPUTS {
-        return Err(PluginError::invalid_definition(format!(
+        return Err(PluginError::InvalidDefinition(format!(
             "{owner_kind} '{owner_id}' exceeds {MAX_TEXTURE_INPUTS} texture inputs"
         )));
     }
@@ -385,7 +417,7 @@ pub(in crate::plugin) fn validate_texture_inputs(
         input.validate(owner_kind, owner_id, properties)?;
 
         if !ids.insert(input.id()) {
-            return Err(PluginError::invalid_definition(format!(
+            return Err(PluginError::InvalidDefinition(format!(
                 "{owner_kind} '{owner_id}' has duplicate input ID '{}'",
                 input.id()
             )));
@@ -395,29 +427,31 @@ pub(in crate::plugin) fn validate_texture_inputs(
     Ok(())
 }
 
-/// Sources without embedded timing inherit project FPS only when created.
-pub(crate) fn initialize_frame_rates(
+/// Sources without embedded timing copy project FPS only when created.
+pub(crate) fn creation_frame_rates(
     inputs: &[TextureInput],
     schemas: &[PropertySchema],
-    values: &mut PropertyOverrides,
-    rate: crate::timeline::FrameRate,
-) {
-    let rate = PropertyValue::F32(rate.frames_per_second() as f32);
-    for input in inputs {
-        if let TextureInput::Media {
-            frame_rate: Some(id),
-            ..
-        } = input
-        {
-            let property = schemas
+    rate: crate::time::FrameRate,
+) -> Vec<PropertyOverride> {
+    let rate = ScalarValue::F32(rate.fps() as f32);
+    inputs
+        .iter()
+        .filter_map(move |input| {
+            let TextureInput::Media {
+                frame_rate: Some(id),
+                ..
+            } = input
+            else {
+                return None;
+            };
+            let scalar = schemas
                 .iter()
                 .find(|property| property.id() == id)
-                .expect("validated frame-rate property");
-            if values.get(id).is_none() && property.accepts_value(&rate) {
-                values
-                    .set(property, rate.clone())
-                    .expect("valid source FPS");
-            }
-        }
-    }
+                .and_then(PropertySchema::single_scalar)
+                .expect("validated frame-rate scalar");
+            scalar
+                .accepts(&rate)
+                .then(|| PropertyOverride::new(id.clone(), vec![vec![rate.clone()]]))
+        })
+        .collect()
 }

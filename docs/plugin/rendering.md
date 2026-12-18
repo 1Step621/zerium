@@ -92,12 +92,14 @@ limit at its sampling density, including effects on widely separated children.
   "type": "render",
   "shader": { "module": "expand" },
   "bounds": {
-    "script": "#{ min: [input.min.x - p.radius, input.min.y - p.radius], max: [input.max.x + p.radius, input.max.y + p.radius] }"
+    "script": "#{ min: [input.min.x - p.get(\"radius\"), input.min.y - p.get(\"radius\")], max: [input.max.x + p.get(\"radius\"), input.max.y + p.get(\"radius\")] }"
   }
 }
 ```
 
 `bounds.script` is a Rhai script returning `#{ min: [x, y], max: [x, y] }`.
+Plugin validation compiles the script. Zerium checks the returned rectangle
+when rendering with the actual inputs and property values.
 An item's initial `input` is the viewport; an effect's is the incoming image.
 The shader must draw within its bounds. Invalid, reversed, non-finite, or failed
 results stop rendering with a diagnostic identifying the owner/pass.
@@ -105,9 +107,16 @@ results stop rendering with a diagnostic identifying the owner/pass.
 | Script input | Contents |
 | --- | --- |
 | `input`, `source`, `viewport` | Rectangles with `min`, `max`, `center`, and `size`; each point has `x` and `y` |
-| `p.<id>` | Property value; tuple and array components use zero-based indices |
+| `p.get(id)` | Standalone scalar |
+| `p.get(id, element_index, component_index)` | Scalar at zero-based integer coordinates. Non-array properties use element `0`; single-component values use component `0`. |
+| `p.array_len(id)` | Number of elements in an array property |
 | `images.<id>` | Named image rectangle |
 | `o.<id>` | Numeric pass override; use `o["0"]` for a numeric ID |
+
+For example, `p.get("position", 0, 0)` reads a tuple's first component,
+`p.get("points", 2, 1)` reads the third point's second component, and
+`p.get("fonts", 0, 0)` reads the first entry of a string array. Reading an
+unknown property or an out-of-range coordinate reports a script error.
 
 Booleans remain booleans, integers and enums remain integers, colors are
 four-component arrays, and text is a string. Inputs are read-only and every
@@ -126,11 +135,12 @@ the reduced image as `source`. See [Temporal passes](#temporal-passes).
 unpadded size and origin `0` (start), `1` (center), or `2` (end):
 
 ```text
-placement_center(p.position[0], p.size[0], p.origin[0]) - abs(p.size[0]) / 2.0
+placement_center(p.get("position", 0, 0), p.get("size", 0, 0), p.get("origin", 0, 0))
+    - abs(p.get("size", 0, 0)) / 2.0
 ```
 
-Use `[1]` for the vertical axis. Numbers may be integers or floats; origin must
-be an integer in range.
+Use component `1` for the vertical axis. Numbers may be integers or floats.
+Origin must be an integer in range.
 
 `projected_rect(min, max, rotation, center, focal, near_ratio)` returns the same
 bounds map. Pass arrays for the corners, XYZ rotation in degrees, and rotation

@@ -50,8 +50,8 @@ pub(crate) fn initialize() {
         );
         // Bypass the logger's filter and lock, including when it is the code
         // that panicked. Sync before unwinding or panic=abort exits.
-        if let Some(path) = log_file()
-            && let Err(error) = OpenOptions::new()
+        if let Some(Err(error)) = log_file().map(|path| {
+            OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(path)
@@ -59,7 +59,7 @@ pub(crate) fn initialize() {
                     file.write_all(report.as_bytes())?;
                     file.sync_data()
                 })
-        {
+        }) {
             let _ = writeln!(io::stderr().lock(), "Could not save panic details: {error}");
         }
         previous_hook(info);

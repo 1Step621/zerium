@@ -11,7 +11,7 @@ use gpui::{
 };
 use rust_i18n::t;
 
-pub(in crate::ui) fn open(window: &mut Window, cx: &mut App) {
+pub(crate) fn open(window: &mut Window, cx: &mut App) {
     let logo = Arc::new(Image::from_bytes(
         ImageFormat::Svg,
         include_bytes!("../../../../../assets/zerium.svg").to_vec(),

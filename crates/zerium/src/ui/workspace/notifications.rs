@@ -1,12 +1,43 @@
 use std::{collections::VecDeque, path::PathBuf};
 
-use gpui::{Context, SharedString};
+use ::ui::{Sizable as _, button::Button, notification::Notification};
+use gpui::{Context, SharedString, div, prelude::*};
+use rust_i18n::t;
 
 #[derive(Clone)]
-pub(super) struct QueuedNotification {
-    pub(super) message: SharedString,
-    pub(super) success: bool,
-    pub(super) file_path: Option<PathBuf>,
+pub(crate) struct QueuedNotification {
+    pub(crate) message: SharedString,
+    pub(crate) success: bool,
+    pub(crate) file_path: Option<PathBuf>,
+}
+
+impl QueuedNotification {
+    pub(crate) fn into_notification(self) -> Notification {
+        if self.success {
+            Notification::success(self.message)
+        } else {
+            Notification::error(self.message)
+        }
+        .when_some(self.file_path, |notification, path| {
+            notification.autohide(false).content(move |_, cx| {
+                let path = path.clone();
+                div()
+                    .flex()
+                    .mt_2()
+                    .child(
+                        Button::new("open-file-location")
+                            .small()
+                            .outline()
+                            .label(t!("notification.open_file_location").to_string())
+                            .on_click(cx.listener(move |notification, _, window, cx| {
+                                cx.reveal_path(&path);
+                                notification.dismiss(window, cx);
+                            })),
+                    )
+                    .into_any_element()
+            })
+        })
+    }
 }
 
 #[derive(Default)]
@@ -62,7 +93,7 @@ impl UiNotifications {
         self.total_pushed = self.total_pushed.saturating_add(1);
     }
 
-    pub(super) fn unseen_since(&self, seen: u64) -> (Vec<QueuedNotification>, u64) {
+    pub(crate) fn unseen_since(&self, seen: u64) -> (Vec<QueuedNotification>, u64) {
         let held = self.messages.len() as u64;
         let first = self.total_pushed.saturating_sub(held);
         let start = seen.saturating_sub(first).min(held) as usize;

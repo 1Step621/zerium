@@ -1,6 +1,3 @@
-use rust_i18n::t;
-use zerium_core::timeline::{AudioCodec, ExportColorRange, ExportContainer, TimelineView as _};
-
 use std::path::{Path, PathBuf};
 
 use ::ui::{
@@ -8,190 +5,135 @@ use ::ui::{
     button::Button,
     modal::{Modal, ModalButtonProps},
 };
-
 use gpui::{App, Context, Entity, Window, div, prelude::*};
-
-use crate::{
-    app::project::ProjectActivity,
-    ui::components::form::{form_dialog, form_fields, form_row},
+use rust_i18n::t;
+use zerium_core::{
+    project::{AudioCodec, ExportColorRange, ExportContainer, ExportSettings},
+    time::Time,
 };
 
-use super::{ExportController, ExportState};
+use crate::{
+    app::project::{ProjectActivity, ProjectSessionEntityExt as _, TimelineEditorEntityExt as _},
+    ui::{
+        components::form::{form_dialog, form_fields, form_row},
+        dialogs::export::ExportDialog,
+    },
+};
 
-impl ExportController {
+impl ExportDialog {
     pub(crate) fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_busy() {
+        if self.destination_task.is_some() || self.export.read(cx).progress().is_some() {
             return;
         }
         let editor = self.editor.read(cx);
         let frame_rate = editor.frame_rate();
         let resolution = editor.resolution();
         let frame_count = editor.snapshot().end_frame_exclusive();
-        let duration_label = format_duration(frame_rate.frame_to_seconds(frame_count));
-        let frame_rate_label = format!("{:.2} fps", frame_rate.frames_per_second());
+        let duration_label = format_duration(Time::from_frame(frame_count, frame_rate));
+        let frame_rate_label = format!("{:.2} fps", frame_rate.fps());
         let settings = editor.export_settings().clone();
         let output = self.output_path(cx);
         let destination = cx.new(|_| output);
-        let video_bitrate_label = settings
-            .video_bitrate_kbps
-            .map(|bitrate| format!("{bitrate} kbps"))
-            .unwrap_or_else(|| t!("export.automatic").to_string());
-        let audio_label = if settings.exports_audio() {
-            let channels = if settings.audio_channels == 1 {
-                t!("export.mono")
-            } else {
-                t!("export.stereo")
-            };
-            let mut label = format!(
-                "{} / {} kHz / {}",
-                settings.audio_codec,
-                settings.audio_sample_rate as f32 / 1000.,
-                channels
-            );
-            if settings.audio_codec != AudioCodec::Flac {
-                label.push_str(&format!(" / {} kbps", settings.audio_bitrate_kbps));
-            }
-            label
-        } else {
-            t!("export.no_audio").to_string()
-        };
-        let color_range_label = match settings.color.range {
-            ExportColorRange::Limited => t!("export.range_limited").to_string(),
-            ExportColorRange::Full => t!("export.range_full").to_string(),
-        };
-        let is_gif = settings.container == ExportContainer::Gif;
-        let format_label = if is_gif {
+        let format_label = if settings.container == ExportContainer::Gif {
             settings.container.to_string()
         } else {
             format!("{} / {}", settings.container, settings.video_codec)
         };
-        let mut format_details = Vec::new();
-        if is_gif {
-            format_details.push((
-                t!("export.loop").to_string(),
-                if settings.gif_loop {
-                    t!("common.on")
-                } else {
-                    t!("common.off")
-                }
-                .to_string(),
-            ));
-        } else {
-            format_details.extend([
-                (
-                    t!("export.color_space").to_string(),
-                    settings.color.space.to_string(),
-                ),
-                (
-                    t!("export.bit_depth").to_string(),
-                    format!("{} bit", settings.color.depth.bits()),
-                ),
-                (
-                    t!("export.color_range").to_string(),
-                    color_range_label.clone(),
-                ),
-                (
-                    t!("export.video_bitrate").to_string(),
-                    video_bitrate_label.clone(),
-                ),
-                (t!("export.audio").to_string(), audio_label.clone()),
-            ]);
-        }
+        let format_details = export_details(&settings);
         let controller = cx.entity();
         let session_id = self.session.read(cx).id();
         window.open_modal(cx, move |modal: Modal, window, cx| {
             let export = controller.read(cx);
             let output = destination.read(cx).display().to_string();
-            let busy = export.is_busy();
+            let busy =
+                export.destination_task.is_some() || export.export.read(cx).progress().is_some();
             let destination_controller = controller.clone();
             let confirm_controller = controller.clone();
             let confirm_destination = destination.clone();
             let destination_draft = destination.clone();
-            form_dialog(modal, t!("export.title").to_string(), window)
-                .button_props(
-                    ModalButtonProps::default()
-                        .ok_text(t!("export.start").to_string())
-                        .cancel_text(t!("common.cancel").to_string()),
-                )
-                .on_ok(move |_, window, cx| {
-                    confirm_controller.update(cx, |controller, cx| {
-                        if controller.is_busy()
-                            || !controller.session.read(cx).is_current(session_id)
-                        {
-                            return false;
-                        }
-                        let output = confirm_destination.read(cx).clone();
-                        let result = controller.editor.update(cx, |editor, cx| {
-                            let result = editor.update_export_destination(output);
-                            if let Ok(true) = result {
-                                cx.notify();
-                            }
-                            result
+            form_dialog(
+                modal,
+                t!("export.title").to_string(),
+                crate::ui::theme::FONT_FAMILY,
+                window,
+            )
+            .button_props(
+                ModalButtonProps::default()
+                    .ok_text(t!("export.start").to_string())
+                    .cancel_text(t!("common.cancel").to_string()),
+            )
+            .on_ok(move |_, window, cx| {
+                confirm_controller.update(cx, |controller, cx| {
+                    if controller.destination_task.is_some()
+                        || controller.export.read(cx).progress().is_some()
+                    {
+                        return false;
+                    }
+                    if !controller.session.read(cx).is_current(session_id) {
+                        return false;
+                    }
+                    let output = confirm_destination.read(cx).clone();
+                    let result = controller.editor.try_update_if_changed(cx, |editor| {
+                        editor.update_export_destination(output)
+                    });
+                    if let Err(error) = result {
+                        controller.notifications.update(cx, |notifications, cx| {
+                            notifications.push(error.to_string(), cx);
                         });
-                        if let Err(error) = result {
-                            controller.notifications.update(cx, |notifications, cx| {
-                                notifications.push(error.to_string(), cx);
-                            });
-                            return false;
-                        }
-                        controller.request_export(window, cx);
-                        true
-                    })
+                        return false;
+                    }
+                    controller.request_export(window, cx);
+                    true
                 })
-                .child(
-                    form_fields()
-                        .gap_1()
-                        .child(form_row(
-                            t!("export.destination").to_string(),
-                            div()
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().min_w_0().flex_1().truncate().child(output.clone()))
-                                .child(
-                                    Button::new("export-destination")
-                                        .small()
-                                        .icon(IconName::Folder)
-                                        .tooltip(format!(
-                                            "{}\n{output}",
-                                            t!("export.choose_destination")
-                                        ))
-                                        .disabled(busy)
-                                        .on_click(move |_, _, cx| {
-                                            destination_controller.update(cx, |controller, cx| {
-                                                if controller
-                                                    .session
-                                                    .read(cx)
-                                                    .is_current(session_id)
-                                                {
-                                                    controller.choose_output(
-                                                        destination_draft.clone(),
-                                                        cx,
-                                                    );
-                                                }
-                                            });
-                                        }),
-                                ),
-                        ))
-                        .children(
-                            [
-                                (t!("export.format").to_string(), format_label.clone()),
-                                (
-                                    t!("export.resolution").to_string(),
-                                    format!("{} × {}", resolution.width(), resolution.height()),
-                                ),
-                                (
-                                    t!("export.frame_rate").to_string(),
-                                    frame_rate_label.clone(),
-                                ),
-                                (t!("export.duration").to_string(), duration_label.clone()),
-                            ]
-                            .into_iter()
-                            .chain(format_details.iter().cloned())
-                            .map(|(label, value)| form_row(label, value).min_h_0()),
-                        ),
-                )
+            })
+            .child(
+                form_fields()
+                    .gap_1()
+                    .child(form_row(
+                        t!("export.destination").to_string(),
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().min_w_0().flex_1().truncate().child(output.clone()))
+                            .child(
+                                Button::new("export-destination")
+                                    .small()
+                                    .icon(IconName::Folder)
+                                    .tooltip(format!(
+                                        "{}\n{output}",
+                                        t!("export.choose_destination")
+                                    ))
+                                    .disabled(busy)
+                                    .on_click(move |_, _, cx| {
+                                        destination_controller.update(cx, |controller, cx| {
+                                            if controller.session.read(cx).is_current(session_id) {
+                                                controller
+                                                    .choose_output(destination_draft.clone(), cx);
+                                            }
+                                        });
+                                    }),
+                            ),
+                    ))
+                    .children(
+                        [
+                            (t!("export.format").to_string(), format_label.clone()),
+                            (
+                                t!("export.resolution").to_string(),
+                                format!("{} × {}", resolution.width(), resolution.height()),
+                            ),
+                            (
+                                t!("export.frame_rate").to_string(),
+                                frame_rate_label.clone(),
+                            ),
+                            (t!("export.duration").to_string(), duration_label.clone()),
+                        ]
+                        .into_iter()
+                        .chain(format_details.iter().cloned())
+                        .map(|(label, value)| form_row(label, value).min_h_0()),
+                    ),
+            )
         });
     }
 
@@ -217,7 +159,7 @@ impl ExportController {
     }
 
     fn choose_output(&mut self, destination: Entity<PathBuf>, cx: &mut Context<Self>) {
-        if self.is_busy() {
+        if self.destination_task.is_some() || self.export.read(cx).progress().is_some() {
             return;
         }
         let output = destination.read(cx).clone();
@@ -226,12 +168,9 @@ impl ExportController {
             output.parent().unwrap_or(Path::new(".")),
             output.file_name().and_then(|name| name.to_str()),
         );
-        let session = self.session.clone();
-        let operation = session.update(cx, |session, cx| {
-            let operation = session.begin(ProjectActivity::SelectFile);
-            cx.notify();
-            operation
-        });
+        let operation = self
+            .session
+            .begin_operation(cx, ProjectActivity::SelectFile);
         let task = cx.spawn(async move |controller, cx| {
             let result = receiver
                 .await
@@ -242,26 +181,10 @@ impl ExportController {
                     })
                 });
             let _ = controller.update(cx, |controller, cx| {
-                let ExportState::ChoosingDestination {
-                    operation: active, ..
-                } = &controller.state
-                else {
-                    return;
-                };
-                if *active != operation {
+                if !controller.session.finish_operation(cx, operation) {
                     return;
                 }
-                let current = controller.session.update(cx, |session, cx| {
-                    let current = session.finish(operation);
-                    if current {
-                        cx.notify();
-                    }
-                    current
-                });
-                if !current {
-                    return;
-                }
-                controller.state = ExportState::Idle;
+                controller.destination_task = None;
                 match result {
                     Ok(Some(mut output)) => {
                         output.set_extension(extension);
@@ -278,17 +201,15 @@ impl ExportController {
                 cx.notify();
             });
         });
-        self.state = ExportState::ChoosingDestination {
-            operation,
-            _task: task,
-        };
+        self.destination_task = Some(task);
         cx.notify();
     }
 
     fn request_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let output = self.output_path(cx);
         if !output.exists() {
-            self.start_export(output, cx);
+            self.export
+                .update(cx, |export, cx| export.start_export(output, cx));
             return;
         }
         let controller = cx.entity();
@@ -314,7 +235,9 @@ impl ExportController {
                     .on_ok(move |_, _, cx| {
                         controller.update(cx, |controller, cx| {
                             if controller.session.read(cx).is_current(session_id) {
-                                controller.start_export(destination.clone(), cx);
+                                controller.export.update(cx, |export, cx| {
+                                    export.start_export(destination.clone(), cx)
+                                });
                             }
                         });
                         true
@@ -326,11 +249,68 @@ impl ExportController {
     }
 }
 
-fn format_duration(seconds: f64) -> String {
-    let total_millis = (seconds.max(0.) * 1_000.).round() as u64;
+fn format_duration(time: Time) -> String {
+    let total_millis = (time.get().max(0.) * 1_000.).round() as u64;
     let hours = total_millis / 3_600_000;
     let minutes = total_millis % 3_600_000 / 60_000;
     let seconds = total_millis % 60_000 / 1_000;
     let millis = total_millis % 1_000;
     format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}")
+}
+
+fn export_details(settings: &ExportSettings) -> Vec<(String, String)> {
+    if settings.container == ExportContainer::Gif {
+        return vec![(
+            t!("export.loop").to_string(),
+            if settings.gif_loop {
+                t!("common.on")
+            } else {
+                t!("common.off")
+            }
+            .to_string(),
+        )];
+    }
+    let video_bitrate_label = settings
+        .video_bitrate_kbps
+        .map(|bitrate| format!("{bitrate} kbps"))
+        .unwrap_or_else(|| t!("export.automatic").to_string());
+    let audio_label = if settings.exports_audio() {
+        let channels = if settings.audio_channels == 1 {
+            t!("export.mono")
+        } else {
+            t!("export.stereo")
+        };
+        let mut label = format!(
+            "{} / {} kHz / {}",
+            settings.audio_codec,
+            settings.audio_sample_rate as f32 / 1000.,
+            channels
+        );
+        if settings.audio_codec != AudioCodec::Flac {
+            label.push_str(&format!(" / {} kbps", settings.audio_bitrate_kbps));
+        }
+        label
+    } else {
+        t!("export.no_audio").to_string()
+    };
+    vec![
+        (
+            t!("export.color_space").to_string(),
+            settings.color.space.to_string(),
+        ),
+        (
+            t!("export.bit_depth").to_string(),
+            settings.color.depth.to_string(),
+        ),
+        (
+            t!("export.color_range").to_string(),
+            match settings.color.range {
+                ExportColorRange::Limited => t!("export.range_limited"),
+                ExportColorRange::Full => t!("export.range_full"),
+            }
+            .to_string(),
+        ),
+        (t!("export.video_bitrate").to_string(), video_bitrate_label),
+        (t!("export.audio").to_string(), audio_label),
+    ]
 }

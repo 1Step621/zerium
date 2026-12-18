@@ -3,7 +3,7 @@ use gpui::{
     PathBuilder, canvas, fill,
 };
 
-use super::*;
+use crate::ui::panels::preview::overlays::editor::*;
 
 impl Preview {
     fn editor_controls(
@@ -14,6 +14,9 @@ impl Preview {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let preview = cx.entity();
+        let editor = self.editor.read(cx);
+        let context = editor.edit_context();
+        let frame = editor.playhead();
         let active = self.editor_drag.as_ref().map(|drag| drag.controls.clone());
         canvas(
             move |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -85,6 +88,10 @@ impl Preview {
                             return;
                         }
                         preview.update(cx, |preview, cx| {
+                            let editor = preview.editor.read(cx);
+                            if !context.is_current(editor) || editor.playhead() != frame {
+                                return;
+                            }
                             preview.begin_editor_drag(
                                 targets,
                                 event.position,
@@ -110,7 +117,7 @@ impl Preview {
                     if preview.read(cx).editor_drag.is_some() {
                         preview.update(cx, |preview, cx| {
                             if event.pressed_button == Some(MouseButton::Left) {
-                                preview.move_editor_controls_from_pointer(event.position, cx);
+                                preview.update_handle_drag(event.position, cx);
                             } else {
                                 preview.end_editor_drag(cx);
                             }
@@ -137,46 +144,57 @@ impl Preview {
     }
 
     pub(in crate::ui::panels::preview) fn editor_overlay(
-        &self,
-        overlay: PreviewEditorOverlay,
-        resolution: zerium_core::timeline::ProjectResolution,
+        &mut self,
+        resolution: ProjectResolution,
         color: Hsla,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        div()
-            .absolute()
-            .inset_0()
-            .children(
-                overlay
-                    .motion_paths
-                    .into_iter()
-                    .map(|path| path_overlay(path, resolution, color)),
-            )
-            .when(!overlay.spline_path.is_empty(), |this| {
-                this.child(path_overlay(overlay.spline_path, resolution, color))
-            })
-            .when_some(overlay.bounds, |this, bounds| {
-                this.child(size_overlay(bounds, resolution, color))
-            })
-            .children(overlay.points.into_iter().map(|point| {
-                let [x, y] = normalized_position(point, resolution);
-                div()
-                    .absolute()
-                    .left(relative(x))
-                    .top(relative(y))
-                    .ml(px(-2.5))
-                    .mt(px(-2.5))
-                    .size(px(5.))
-                    .rounded_full()
-                    .bg(color)
-            }))
-            .child(self.editor_controls(overlay.controls, resolution, color, cx))
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let overlay = self.selected_editor_overlay(cx);
+        if overlay.is_none()
+            || self
+                .editor_drag
+                .as_ref()
+                .is_some_and(|drag| !drag.edit.is_current(self.editor.read(cx)))
+        {
+            self.end_editor_drag(cx);
+        }
+        let overlay = overlay?;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .children(
+                    overlay
+                        .motion_paths
+                        .into_iter()
+                        .map(|path| path_overlay(path, resolution, color)),
+                )
+                .when(!overlay.spline_path.is_empty(), |this| {
+                    this.child(path_overlay(overlay.spline_path, resolution, color))
+                })
+                .when_some(overlay.bounds, |this, bounds| {
+                    this.child(size_overlay(bounds, resolution, color))
+                })
+                .children(overlay.points.into_iter().map(|point| {
+                    let [x, y] = normalized_position(point, resolution);
+                    div()
+                        .absolute()
+                        .left(relative(x))
+                        .top(relative(y))
+                        .ml(px(-2.5))
+                        .mt(px(-2.5))
+                        .size(px(5.))
+                        .rounded_full()
+                        .bg(color)
+                }))
+                .child(self.editor_controls(overlay.controls, resolution, color, cx)),
+        )
     }
 }
 
 fn size_overlay(
     bounds: PreviewBounds,
-    resolution: zerium_core::timeline::ProjectResolution,
+    resolution: zerium_core::project::ProjectResolution,
     color: Hsla,
 ) -> impl IntoElement {
     let [x, y] = normalized_position(
@@ -195,7 +213,7 @@ fn size_overlay(
 
 fn path_overlay(
     positions: Vec<[f32; 2]>,
-    resolution: zerium_core::timeline::ProjectResolution,
+    resolution: zerium_core::project::ProjectResolution,
     color: Hsla,
 ) -> impl IntoElement {
     let positions = positions

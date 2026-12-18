@@ -7,15 +7,14 @@ use gpu_video::{
         VideoParameters,
     },
 };
-
-use zerium_core::timeline::{ExportColorRange, VideoCodec};
+use zerium_core::project::{ExportColorRange, VideoCodec};
 
 use crate::engine::{
     output::visual::{ColorConversion, EncodingError, EncodingSettings, VideoEncoderFrame},
     processing::visual::{RenderScene, RenderSession},
 };
 
-pub(in crate::engine::output::visual) struct Encoder {
+pub(crate) struct Encoder {
     // Callback delivery must never block the library's shared GPU waiter thread.
     // The outer pipeline limits outstanding frames to `depth`.
     receiver: mpsc::Receiver<gpu_video::EncodedOutputChunk<Vec<u8>>>,
@@ -56,7 +55,7 @@ impl NativeEncoder {
 }
 
 impl Encoder {
-    pub(in crate::engine::output::visual) fn new(
+    pub(crate) fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         settings: EncodingSettings,
@@ -110,13 +109,13 @@ impl Encoder {
         };
         let input_parameters = VideoParameters {
             width: NonZeroU32::new(output.width)
-                .ok_or(EncodingError::Invalid("Invalid video width"))?,
+                .ok_or(EncodingError::InvalidDimension { axis: "width" })?,
             height: NonZeroU32::new(output.height)
-                .ok_or(EncodingError::Invalid("Invalid video height"))?,
+                .ok_or(EncodingError::InvalidDimension { axis: "height" })?,
             target_framerate: gpu_video::parameters::Rational {
                 numerator: rate.numerator(),
                 denominator: NonZeroU32::new(rate.denominator())
-                    .ok_or(EncodingError::Invalid("Invalid frame rate"))?,
+                    .ok_or(EncodingError::InvalidFrameRate)?,
             },
         };
         let (sender, receiver) = mpsc::channel();
@@ -132,7 +131,7 @@ impl Encoder {
             VideoCodec::H264 => {
                 let mut parameters = video
                     .encoder_output_parameters_h264_high_quality(control)
-                    .map_err(EncodingError::backend)?;
+                    .map_err(|error| EncodingError::Backend(error.to_string()))?;
                 parameters.idr_period = NonZeroU32::new(settings.gop);
                 parameters.color_space = Some(ColorSpace::BT709);
                 parameters.color_range = Some(color_range);
@@ -146,15 +145,21 @@ impl Encoder {
                         },
                         callback,
                     )
-                    .map_err(EncodingError::backend)?;
-                let mut headers = encoder.sps().map_err(EncodingError::backend)?;
-                headers.extend(encoder.pps().map_err(EncodingError::backend)?);
+                    .map_err(|error| EncodingError::Backend(error.to_string()))?;
+                let mut headers = encoder
+                    .sps()
+                    .map_err(|error| EncodingError::Backend(error.to_string()))?;
+                headers.extend(
+                    encoder
+                        .pps()
+                        .map_err(|error| EncodingError::Backend(error.to_string()))?,
+                );
                 (NativeEncoder::H264(encoder), headers)
             }
             VideoCodec::H265 => {
                 let mut parameters = video
                     .encoder_output_parameters_h265_high_quality(control)
-                    .map_err(EncodingError::backend)?;
+                    .map_err(|error| EncodingError::Backend(error.to_string()))?;
                 parameters.idr_period = NonZeroU32::new(settings.gop);
                 parameters.color_space = Some(ColorSpace::BT709);
                 parameters.color_range = Some(color_range);
@@ -168,10 +173,20 @@ impl Encoder {
                         },
                         callback,
                     )
-                    .map_err(EncodingError::backend)?;
-                let mut headers = encoder.vps().map_err(EncodingError::backend)?;
-                headers.extend(encoder.sps().map_err(EncodingError::backend)?);
-                headers.extend(encoder.pps().map_err(EncodingError::backend)?);
+                    .map_err(|error| EncodingError::Backend(error.to_string()))?;
+                let mut headers = encoder
+                    .vps()
+                    .map_err(|error| EncodingError::Backend(error.to_string()))?;
+                headers.extend(
+                    encoder
+                        .sps()
+                        .map_err(|error| EncodingError::Backend(error.to_string()))?,
+                );
+                headers.extend(
+                    encoder
+                        .pps()
+                        .map_err(|error| EncodingError::Backend(error.to_string()))?,
+                );
                 (NativeEncoder::H265(encoder), headers)
             }
             VideoCodec::Vp9 | VideoCodec::Av1 => return Ok(None),
@@ -184,7 +199,7 @@ impl Encoder {
         }))
     }
 
-    pub(in crate::engine::output::visual) fn submit(
+    pub(crate) fn submit(
         &mut self,
         index: u64,
         renderer: &RenderSession,
@@ -194,7 +209,7 @@ impl Encoder {
         let texture = self
             .encoder
             .input_texture()
-            .map_err(EncodingError::backend)?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         let views: Vec<_> = texture
             .texture()
             .planes()
@@ -209,16 +224,16 @@ impl Encoder {
                 data: texture,
                 pts: Some(index),
             })
-            .map_err(EncodingError::backend)?;
+            .map_err(|error| EncodingError::Backend(error.to_string()))?;
         self.pending.push_back(index);
         Ok(())
     }
 
-    pub(in crate::engine::output::visual) fn pending_frames(&self) -> usize {
+    pub(crate) fn pending_frames(&self) -> usize {
         self.pending.len()
     }
 
-    pub(in crate::engine::output::visual) fn finish_next(
+    pub(crate) fn finish_next(
         &mut self,
         cancelled: crate::engine::output::visual::Cancellation<'_>,
     ) -> Result<Option<VideoEncoderFrame>, EncodingError> {
@@ -242,9 +257,7 @@ impl Encoder {
             {
                 Ok(chunk) => {
                     if chunk.pts != Some(index) {
-                        return Err(EncodingError::Invalid(
-                            "GPU encoder returned an unexpected frame timestamp",
-                        ));
+                        return Err(EncodingError::UnexpectedTimestamp);
                     }
                     let data = if self.headers.is_empty() {
                         chunk.data
@@ -261,12 +274,14 @@ impl Encoder {
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) if std::time::Instant::now() < deadline => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => return Err(EncodingError::Timeout),
-                Err(error) => return Err(EncodingError::backend(error)),
+                Err(error) => return Err(EncodingError::Backend(error.to_string())),
             }
         }
     }
 
-    pub(in crate::engine::output::visual) fn flush(&mut self) -> Result<(), EncodingError> {
-        self.encoder.flush().map_err(EncodingError::backend)
+    pub(crate) fn flush(&mut self) -> Result<(), EncodingError> {
+        self.encoder
+            .flush()
+            .map_err(|error| EncodingError::Backend(error.to_string()))
     }
 }

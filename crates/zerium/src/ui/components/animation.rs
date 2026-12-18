@@ -1,11 +1,6 @@
-//! Animation markers, labels, and timing clipboard menus.
-use crate::app::copy_buffer::CopyBuffer;
-use ::ui::{Icon, IconName, ThemeColor, menu::PopupMenu};
-use gpui::{AnyElement, App, Context, PathBuilder, Window, canvas, div, point, prelude::*, px};
-use rust_i18n::t;
-use std::rc::Rc;
-use zerium_core::animation::{AnimationTiming, StopValueSource};
-use zerium_core::timeline::{PropertyAddress, TimelineEditor, TimelineItem};
+//! Keyframe markers independent of the animation model.
+use ::ui::{Icon, IconName, ThemeColor};
+use gpui::{AnyElement, PathBuilder, canvas, div, point, prelude::*, px};
 
 pub(crate) fn animation_stop_marker(fixed: bool, selected: bool, colors: ThemeColor) -> AnyElement {
     if fixed {
@@ -76,94 +71,4 @@ pub(crate) fn animation_stop_marker(fixed: bool, selected: bool, colors: ThemeCo
             )
             .into_any_element()
     }
-}
-
-pub(crate) fn animation_timing_menu(
-    menu: PopupMenu,
-    editor: &TimelineEditor,
-    address: Option<PropertyAddress>,
-    on_paste: impl Fn(&AnimationTiming, &mut App) + 'static,
-    cx: &App,
-) -> PopupMenu {
-    let copy = address
-        .as_ref()
-        .and_then(|address| editor.animation_track(address))
-        .map(|track| Rc::new(track.timing()));
-    let paste = cx
-        .try_global::<CopyBuffer>()
-        .and_then(|buffer| buffer.animation_timing.clone());
-    let paste_disabled = paste.is_none()
-        || address
-            .as_ref()
-            .is_none_or(|address| !editor.can_animate_property(address));
-    menu.menu_handler_with_icon_and_disabled(
-        t!("clipboard.copy_animation_timing").to_string(),
-        IconName::Copy,
-        copy.is_none(),
-        move |_, cx| {
-            if let Some(copy) = &copy {
-                cx.default_global::<CopyBuffer>().animation_timing = Some(copy.clone());
-            }
-        },
-    )
-    .menu_handler_with_icon_and_disabled(
-        t!("clipboard.paste_animation_timing").to_string(),
-        IconName::PasteClipboard,
-        paste_disabled,
-        move |_, cx| {
-            if let Some(paste) = &paste {
-                on_paste(paste, cx);
-            }
-        },
-    )
-}
-
-pub(crate) fn animation_property_label(
-    editor: &TimelineEditor,
-    item: &TimelineItem,
-    address: &PropertyAddress,
-) -> Option<String> {
-    let property = editor.property_schema(address)?;
-    let element_index = address.element_id.and_then(|id| {
-        item.property_overrides(address.effect_id)?
-            .resolve(property)
-            .element_index(id)
-    });
-    let label = element_index.map_or_else(
-        || property.label().to_owned(),
-        |index| format!("{} {}", property.label(), index + 1),
-    );
-    Some(match property.configuration_label(address.scalar_index) {
-        Some(scalar_label) => format!("{label} {scalar_label}"),
-        None => label,
-    })
-}
-
-/// Shared insertion choices for the timeline and both curve-editor menus.
-pub(crate) fn animation_stop_add_menu(
-    menu: PopupMenu,
-    enabled: bool,
-    window: &mut Window,
-    cx: &mut Context<PopupMenu>,
-    on_add: impl Fn(StopValueSource, &mut App) + 'static,
-) -> PopupMenu {
-    let on_add = Rc::new(on_add);
-    menu.submenu_with_icon_with_disabled(
-        Some(Icon::new(IconName::Plus)),
-        t!("curve.add_stop").to_string(),
-        !enabled,
-        window,
-        cx,
-        move |menu, _, _| {
-            [
-                (StopValueSource::Previous, "curve.stop_from_previous"),
-                (StopValueSource::Next, "curve.stop_from_next"),
-            ]
-            .into_iter()
-            .fold(menu, |menu, (source, label)| {
-                let on_add = on_add.clone();
-                menu.menu_handler(t!(label).to_string(), move |_, cx| on_add(source, cx))
-            })
-        },
-    )
 }

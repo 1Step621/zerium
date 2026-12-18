@@ -7,18 +7,14 @@ use gpui::{Div, SharedString, div, prelude::*, px};
 use rust_i18n::t;
 
 use crate::ui::panels::property_inspector::{
-    control::{Control, ControlMeta},
+    control::{ControlMeta, ScalarControl},
     rows::RenderCtx,
 };
 
 #[derive(Clone, Copy)]
-pub(in crate::ui::panels::property_inspector) enum AnimationLabelWidth {
+pub(crate) enum AnimationLabelWidth {
     Content,
     Fill,
-}
-
-fn animation_address_is_focused(common: &ControlMeta, ctx: &RenderCtx) -> bool {
-    ctx.animation_address.as_ref() == Some(&common.target)
 }
 
 fn focused_animation_label(
@@ -29,21 +25,20 @@ fn focused_animation_label(
     id: SharedString,
 ) -> gpui::AnyElement {
     let target = common.target.clone();
-    let focused = animation_address_is_focused(common, ctx);
+    let focused = ctx.animation_address.as_ref() == Some(&common.target);
     let inspector = ctx.inspector.clone();
     let menu_inspector = ctx.inspector.clone();
     let menu_target = common.target.clone();
     animation_label_base(label.into(), width, focused, ctx)
         .id(id)
-        .when(common.animatable, |this| {
+        .when(common.animation.is_supported(), |this| {
             this.context_menu(move |menu, _, cx| {
                 menu_inspector.update(cx, |inspector, cx| {
-                    let menu = inspector.animation_timing_menu(menu, menu_target.clone(), cx);
-                    inspector.property_reset_menu(menu.separator(), menu_target.clone(), cx)
+                    inspector.animation_timing_menu(menu, menu_target.clone(), cx)
                 })
             })
         })
-        .when(common.animation_enabled, |this| {
+        .when(common.animation.is_enabled(), |this| {
             this.cursor_pointer().on_click(move |_, _, cx| {
                 inspector.update(cx, |inspector, cx| {
                     inspector.select_animation(&target, cx);
@@ -53,7 +48,7 @@ fn focused_animation_label(
         .into_any_element()
 }
 
-pub(in crate::ui::panels::property_inspector) fn animation_label_base(
+pub(crate) fn animation_label_base(
     label: SharedString,
     width: AnimationLabelWidth,
     focused: bool,
@@ -84,7 +79,7 @@ pub(in crate::ui::panels::property_inspector) fn animation_label_base(
     }
 }
 
-pub(in crate::ui::panels::property_inspector) fn animation_property_label(
+pub(crate) fn animation_property_label(
     label: impl Into<SharedString>,
     common: &ControlMeta,
     ctx: &RenderCtx,
@@ -98,7 +93,7 @@ pub(in crate::ui::panels::property_inspector) fn animation_property_label(
     )
 }
 
-pub(in crate::ui::panels::property_inspector) fn animation_scalar_label(
+pub(crate) fn animation_scalar_label(
     common: &ControlMeta,
     ctx: &RenderCtx,
 ) -> Option<gpui::AnyElement> {
@@ -113,17 +108,15 @@ pub(in crate::ui::panels::property_inspector) fn animation_scalar_label(
     })
 }
 
-pub(in crate::ui::panels::property_inspector) fn animation_container_label(
+pub(crate) fn animation_container_label(
     label: impl Into<SharedString>,
-    children: &[Control],
+    children: &[ScalarControl],
     ctx: &RenderCtx,
     width: AnimationLabelWidth,
     id: SharedString,
 ) -> gpui::AnyElement {
-    if let [child] = children
-        && let Some(common) = child.common()
-    {
-        return focused_animation_label(label, common, ctx, width, id);
+    if let [child] = children {
+        return focused_animation_label(label, &child.meta, ctx, width, id);
     }
     let focused = children
         .iter()
@@ -133,28 +126,17 @@ pub(in crate::ui::panels::property_inspector) fn animation_container_label(
         .into_any_element()
 }
 
-pub(in crate::ui::panels::property_inspector) fn control_contains_focused_animation(
-    control: &Control,
-    ctx: &RenderCtx,
-) -> bool {
-    control
-        .common()
-        .is_some_and(|common| animation_address_is_focused(common, ctx))
-        || control
-            .children()
-            .any(|child| control_contains_focused_animation(child, ctx))
+pub(crate) fn control_contains_focused_animation(control: &ScalarControl, ctx: &RenderCtx) -> bool {
+    ctx.animation_address.as_ref() == Some(&control.meta.target)
 }
 
-pub(in crate::ui::panels::property_inspector) fn animation_toggle(
-    common: &ControlMeta,
-    ctx: &RenderCtx,
-) -> Option<Button> {
-    if !common.animatable || common.is_bound() {
+pub(crate) fn animation_toggle(common: &ControlMeta, ctx: &RenderCtx) -> Option<Button> {
+    if !common.animation.is_supported() || common.is_bound() {
         return None;
     }
     let target = common.target.clone();
     let inspector = ctx.inspector.clone();
-    let enabled = common.animation_enabled;
+    let enabled = common.animation.is_enabled();
     let tooltip = if enabled {
         t!("rows.unanimate")
     } else {
@@ -168,8 +150,8 @@ pub(in crate::ui::panels::property_inspector) fn animation_toggle(
             .ghost()
             .selected(enabled)
             .tooltip(tooltip)
-            .tab_stop(!common.read_only)
-            .when(!common.read_only, |button| {
+            .tab_stop(!common.animation.is_read_only())
+            .when(!common.animation.is_read_only(), |button| {
                 button.on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     inspector.update(cx, |inspector, cx| {
@@ -180,7 +162,7 @@ pub(in crate::ui::panels::property_inspector) fn animation_toggle(
     )
 }
 
-pub(in crate::ui::panels::property_inspector) fn animation_value_inputs(
+pub(crate) fn animation_value_inputs(
     inputs: impl IntoIterator<Item = gpui::AnyElement>,
     foreground: gpui::Hsla,
 ) -> Option<gpui::AnyElement> {

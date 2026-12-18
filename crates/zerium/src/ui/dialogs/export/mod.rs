@@ -1,72 +1,47 @@
-//! Export controller wiring; dialogs and background jobs have separate modules.
+//! Export summary, destination draft, and overwrite confirmation.
 mod dialog;
-mod job;
 
 use gpui::{Context, Entity, Subscription, Task};
+use zerium_core::project::TimelineEditor;
 
 use crate::{
-    app::{
-        project::{ProjectOperation, ProjectSession, ProjectSessionId},
-        rendering::RenderRuntime,
-    },
+    app::{export::controller::ExportController, project::ProjectSession},
     ui::workspace::notifications::UiNotifications,
 };
-use zerium_core::timeline::TimelineEditor;
 
-use self::job::ExportJob;
-
-enum ExportState {
-    Idle,
-    ChoosingDestination {
-        operation: ProjectOperation,
-        _task: Task<()>,
-    },
-    Running {
-        job: ExportJob,
-        _task: Task<()>,
-    },
-}
-
-pub(crate) struct ExportController {
+pub(crate) struct ExportDialog {
     editor: Entity<TimelineEditor>,
-    render_runtime: Entity<RenderRuntime>,
+    export: Entity<ExportController>,
     session: Entity<ProjectSession>,
-    session_id: ProjectSessionId,
     notifications: Entity<UiNotifications>,
-    state: ExportState,
+    destination_task: Option<Task<()>>,
     _session_subscription: Subscription,
 }
 
-impl ExportController {
-    fn is_busy(&self) -> bool {
-        !matches!(self.state, ExportState::Idle)
-    }
-
+impl ExportDialog {
     pub(crate) fn new(
         editor: Entity<TimelineEditor>,
-        render_runtime: Entity<RenderRuntime>,
+        export: Entity<ExportController>,
         session: Entity<ProjectSession>,
         notifications: Entity<UiNotifications>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let session_id = session.read(cx).id();
-        let session_subscription = cx.observe(&session, |this, _, cx| {
-            let session_id = this.session.read(cx).id();
-            if session_id != this.session_id {
-                this.cancel(cx);
-                this.session_id = session_id;
-                this.state = ExportState::Idle;
+        let mut session_id = session.read(cx).id();
+        let subscription = cx.observe(&session, move |this, session, cx| {
+            let next = session.read(cx).id();
+            if next != session_id {
+                session_id = next;
+                this.destination_task = None;
+                cx.notify();
             }
-            cx.notify();
         });
         Self {
             editor,
-            render_runtime,
+            export,
             session,
-            session_id,
             notifications,
-            state: ExportState::Idle,
-            _session_subscription: session_subscription,
+            destination_task: None,
+            _session_subscription: subscription,
         }
     }
 }

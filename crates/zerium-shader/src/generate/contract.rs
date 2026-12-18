@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
-use wesl::syntax::ModulePath;
 
+use wesl::syntax::ModulePath;
 use zerium_core::plugin::{PluginError, PluginManifest, PropertyLayout, validate_wgsl_identifier};
 
 #[derive(Clone, Copy)]
@@ -10,9 +10,9 @@ pub(crate) enum PropertyScope {
 }
 
 pub(crate) struct ShaderContract<'a> {
-    pub scope: PropertyScope,
-    pub layout: &'a PropertyLayout,
-    pub input_ids: Vec<String>,
+    pub(crate) scope: PropertyScope,
+    pub(crate) layout: &'a PropertyLayout,
+    pub(crate) input_ids: Vec<String>,
 }
 
 pub(crate) fn shader_contracts(
@@ -78,7 +78,7 @@ fn insert_contract<'a>(
     validate_wgsl_identifier("generated entity module", module)?;
 
     if contracts.contains_key(module) {
-        return Err(PluginError::invalid_definition(format!(
+        return Err(PluginError::InvalidDefinition(format!(
             "item and effect share generated entity ID '{module}'; use distinct IDs"
         )));
     }

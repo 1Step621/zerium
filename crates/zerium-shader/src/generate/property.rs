@@ -1,57 +1,70 @@
-use super::contract::PropertyScope;
-
 use zerium_core::{
-    plugin::{PropertyLayout, abi_size, scalar_abi_size},
-    property::{PropertyDefinition, PropertySchema, ScalarPropertyType, ValueSchema},
+    plugin::{PropertyLayout, PropertyLayoutField, ShaderScalar},
+    property::PropertySchema,
 };
+
+use crate::generate::contract::PropertyScope;
 
 struct Field<'a> {
     schema: &'a PropertySchema,
-    offset: usize,
+    layout: &'a PropertyLayoutField,
     tuple_name: Option<String>,
 }
 
 impl Field<'_> {
-    fn is_array(&self) -> bool {
-        self.schema.array().is_some()
+    fn type_name(&self) -> String {
+        self.tuple_name
+            .clone()
+            .unwrap_or_else(|| scalar_type_name(self.layout.components()[0].ty).to_owned())
     }
 
-    fn type_name(&self) -> String {
-        value_type_name(self.schema.value_schema(), self.tuple_name.as_deref())
+    fn expression(&self, mut emit: impl FnMut(ShaderScalar, usize) -> String) -> String {
+        let mut values = self
+            .layout
+            .components()
+            .iter()
+            .map(|component| emit(component.ty, component.offset));
+        match &self.tuple_name {
+            Some(name) => format!("{name}({})", values.collect::<Vec<_>>().join(", ")),
+            None => values.next().expect("shader field has a component"),
+        }
     }
 
     fn load(&self, raw: &str, offset: &str) -> String {
-        value_load(
-            self.schema.value_schema(),
-            self.tuple_name.as_deref(),
-            raw,
-            offset,
-        )
+        self.expression(|ty, relative| {
+            if relative == 0 {
+                scalar_load(ty, raw, offset)
+            } else {
+                scalar_load(ty, raw, &format!("{offset} + {relative}u"))
+            }
+        })
     }
 
     fn zero(&self) -> String {
-        value_zero(self.schema.value_schema(), self.tuple_name.as_deref())
+        self.expression(|ty, _| scalar_zero(ty).to_owned())
     }
 }
 
-pub(super) fn interface(layout: &PropertyLayout, scope: PropertyScope) -> String {
+pub(crate) fn interface(layout: &PropertyLayout, scope: PropertyScope) -> String {
     let fields = layout
         .fields()
+        .into_iter()
         .enumerate()
-        .map(|(index, (schema, offset))| Field {
+        .map(|(index, (schema, layout))| Field {
             schema,
-            offset,
+            layout,
             tuple_name: schema
-                .value_schema()
-                .tuple()
-                .map(|_| format!("ZeriumPropsTuple{index}")),
+                .is_tuple()
+                .then(|| format!("ZeriumPropsTuple{index}")),
         })
         .collect::<Vec<_>>();
     if fields.is_empty() {
         return String::new();
     }
 
-    let stores_raw = fields.iter().any(Field::is_array);
+    let stores_raw = fields
+        .iter()
+        .any(|field| field.schema.array_bounds().is_some());
     let (raw_module, raw_load_function, arguments, raw_arguments) = match scope {
         PropertyScope::Item => (
             "item",
@@ -89,19 +102,15 @@ import package::generated::_internal::{raw_module}::{raw_load_function};
 
 fn append_tuple_structs(source: &mut String, fields: &[Field<'_>]) {
     for field in fields {
-        let value_type = field.schema.value_schema();
-        let (ValueSchema::Tuple(tuple), Some(tuple_name)) = (value_type, &field.tuple_name) else {
+        let Some(tuple_name) = &field.tuple_name else {
             continue;
         };
         source.push_str(&format!("struct {tuple_name} {{\n"));
-        for (index, scalar_type) in tuple
-            .iter()
-            .enumerate()
-            .filter(|(_, scalar)| scalar.ty.is_shader_value())
-        {
+        for component in field.layout.components() {
             source.push_str(&format!(
-                "    v{index}: {},\n",
-                scalar_type_name(&scalar_type.ty)
+                "    v{}: {},\n",
+                component.index,
+                scalar_type_name(component.ty)
             ));
         }
         source.push_str("}\n\n");
@@ -114,7 +123,7 @@ fn append_props_struct(source: &mut String, fields: &[Field<'_>], stores_raw: bo
         source.push_str("    _raw: ZeriumRawProps,\n");
     }
     for field in fields {
-        if field.is_array() {
+        if field.schema.array_bounds().is_some() {
             source.push_str(&format!("    {}_len: u32,\n", field.schema.id()));
         } else {
             source.push_str(&format!(
@@ -144,10 +153,10 @@ fn append_props_function(
         loads.push("raw".to_owned());
     }
     for field in fields {
-        let load = if field.is_array() {
-            format!("read_u32(raw, {}u)", field.offset + 4)
+        let load = if field.schema.array_bounds().is_some() {
+            format!("read_u32(raw, {}u)", field.layout.offset() + 4)
         } else {
-            field.load("raw", &format!("{}u", field.offset))
+            field.load("raw", &format!("{}u", field.layout.offset()))
         };
         loads.push(load);
     }
@@ -160,13 +169,9 @@ fn append_props_function(
 
 fn append_array_accessors(source: &mut String, fields: &[Field<'_>]) {
     for field in fields {
-        let PropertyDefinition::Array {
-            element: element_type,
-            ..
-        } = field.schema.definition()
-        else {
+        if field.schema.array_bounds().is_none() {
             continue;
-        };
+        }
         source.push_str(&format!(
             "\nfn get_{id}(properties: ZeriumProps, index: u32) -> {ty} {{\n",
             id = field.schema.id(),
@@ -179,8 +184,8 @@ fn append_array_accessors(source: &mut String, fields: &[Field<'_>]) {
         ));
         source.push_str(&format!(
             "    let byte_offset = read_u32(properties._raw, {}u) + index * {}u;\n",
-            field.offset,
-            abi_size(element_type),
+            field.layout.offset(),
+            field.layout.stride(),
         ));
         source.push_str(&format!(
             "    return {};\n}}\n",
@@ -189,98 +194,37 @@ fn append_array_accessors(source: &mut String, fields: &[Field<'_>]) {
     }
 }
 
-fn scalar_type_name(ty: &ScalarPropertyType) -> &'static str {
+fn scalar_type_name(ty: ShaderScalar) -> &'static str {
     match ty {
-        ScalarPropertyType::File | ScalarPropertyType::String => {
-            unreachable!("CPU-only properties have no shader representation")
-        }
-        ScalarPropertyType::F32 => "f32",
-        ScalarPropertyType::I32 => "i32",
-        ScalarPropertyType::U32 | ScalarPropertyType::Enum(_) => "u32",
-        ScalarPropertyType::Bool => "bool",
-        ScalarPropertyType::Color => "vec4<f32>",
+        ShaderScalar::F32 => "f32",
+        ShaderScalar::I32 => "i32",
+        ShaderScalar::U32 => "u32",
+        ShaderScalar::Bool => "bool",
+        ShaderScalar::Color => "vec4<f32>",
     }
 }
 
-fn value_type_name(ty: &ValueSchema, tuple_name: Option<&str>) -> String {
+fn scalar_zero(ty: ShaderScalar) -> &'static str {
     match ty {
-        ValueSchema::Scalar(scalar) => scalar_type_name(&scalar.ty).to_owned(),
-        ValueSchema::Tuple(_) => tuple_name
-            .expect("tuple fields have a generated shader type")
-            .to_owned(),
+        ShaderScalar::F32 => "0.0",
+        ShaderScalar::I32 => "0i",
+        ShaderScalar::U32 => "0u",
+        ShaderScalar::Bool => "false",
+        ShaderScalar::Color => "vec4(0.0)",
     }
 }
 
-fn scalar_zero(ty: &ScalarPropertyType) -> &'static str {
+fn scalar_load(ty: ShaderScalar, raw: &str, offset: &str) -> String {
     match ty {
-        ScalarPropertyType::File | ScalarPropertyType::String => {
-            unreachable!("CPU-only properties have no shader representation")
-        }
-        ScalarPropertyType::F32 => "0.0",
-        ScalarPropertyType::I32 => "0i",
-        ScalarPropertyType::U32 | ScalarPropertyType::Enum(_) => "0u",
-        ScalarPropertyType::Bool => "false",
-        ScalarPropertyType::Color => "vec4(0.0)",
-    }
-}
-
-fn value_zero(ty: &ValueSchema, tuple_name: Option<&str>) -> String {
-    match ty {
-        ValueSchema::Scalar(scalar) => scalar_zero(&scalar.ty).to_owned(),
-        ValueSchema::Tuple(tuple) => format!(
-            "{}({})",
-            tuple_name.expect("tuple fields have a generated shader type"),
-            tuple
-                .iter()
-                .filter(|scalar| scalar.ty.is_shader_value())
-                .map(|scalar| scalar_zero(&scalar.ty))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
-}
-
-fn scalar_load(ty: &ScalarPropertyType, raw: &str, offset: &str) -> String {
-    match ty {
-        ScalarPropertyType::File | ScalarPropertyType::String => {
-            unreachable!("CPU-only properties have no shader representation")
-        }
-        ScalarPropertyType::F32 => format!("read_f32({raw}, {offset})"),
-        ScalarPropertyType::I32 => format!("read_i32({raw}, {offset})"),
-        ScalarPropertyType::U32 | ScalarPropertyType::Enum(_) => {
+        ShaderScalar::F32 => format!("read_f32({raw}, {offset})"),
+        ShaderScalar::I32 => format!("read_i32({raw}, {offset})"),
+        ShaderScalar::U32 => {
             format!("read_u32({raw}, {offset})")
         }
-        ScalarPropertyType::Bool => format!("read_bool({raw}, {offset})"),
-        ScalarPropertyType::Color => format!(
+        ShaderScalar::Bool => format!("read_bool({raw}, {offset})"),
+        ShaderScalar::Color => format!(
             "vec4(read_f32({raw}, {offset}), read_f32({raw}, {offset} + 4u), \
              read_f32({raw}, {offset} + 8u), read_f32({raw}, {offset} + 12u))"
         ),
-    }
-}
-
-fn value_load(ty: &ValueSchema, tuple_name: Option<&str>, raw: &str, offset: &str) -> String {
-    match ty {
-        ValueSchema::Scalar(scalar) => scalar_load(&scalar.ty, raw, offset),
-        ValueSchema::Tuple(tuple) => {
-            let mut byte_offset = 0;
-            let scalars = tuple
-                .iter()
-                .filter(|scalar| scalar.ty.is_shader_value())
-                .map(|scalar_type| {
-                    let load_offset = if byte_offset == 0 {
-                        offset.to_owned()
-                    } else {
-                        format!("{offset} + {byte_offset}u")
-                    };
-                    byte_offset += scalar_abi_size(&scalar_type.ty);
-                    scalar_load(&scalar_type.ty, raw, &load_offset)
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!(
-                "{}({scalars})",
-                tuple_name.expect("tuple fields have a generated shader type")
-            )
-        }
     }
 }

@@ -3,9 +3,11 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
-use super::validation::{PropertyReferences, is_f32_pair};
 use crate::{
-    plugin::PluginError,
+    plugin::{
+        PluginError,
+        schema::validation::{PropertyReferences, is_f32_pair},
+    },
     property::{PropertySchema, ScalarPropertyType},
 };
 
@@ -20,11 +22,6 @@ pub enum EditorCapability {
         property: String,
         position: String,
         origin: Option<String>,
-    },
-    AspectLock {
-        property: String,
-        #[serde(default)]
-        default: bool,
     },
     Points {
         property: String,
@@ -50,17 +47,9 @@ impl EditorCapability {
         match self {
             Self::Position { .. } => "position",
             Self::Size { .. } => "size",
-            Self::AspectLock { .. } => "aspect_lock",
             Self::Points { .. } => "points",
             Self::Spline { .. } => "spline",
             Self::Label { .. } => "label",
-        }
-    }
-
-    pub(in crate::plugin) fn aspect_lock(&self) -> Option<(&str, bool)> {
-        match self {
-            Self::AspectLock { property, default } => Some((property, *default)),
-            _ => None,
         }
     }
 
@@ -73,7 +62,7 @@ impl EditorCapability {
         if let Self::Label { .. } = self
             && owner != "item"
         {
-            return Err(PluginError::invalid_definition(format!(
+            return Err(PluginError::InvalidDefinition(format!(
                 "{} editor is only supported for items",
                 self.kind()
             )));
@@ -86,17 +75,14 @@ impl EditorCapability {
         };
         let points = |property: &str, position: &str, size: &str| {
             references.check(property, "an array of two-f32 tuples", |property| {
-                property
-                    .array()
-                    .is_some_and(|array| is_f32_pair(array.element))
+                property.array_bounds().is_some() && is_f32_pair(property)
             })?;
             references.pair(position)?;
             references.pair(size).map(|_| ())
         };
         match self {
-            Self::Position { property } | Self::AspectLock { property, .. } => {
-                references.pair(property).map(|_| ())
-            }
+            Self::Position { property } => references.pair(property).map(|_| ()),
+
             Self::Size {
                 property,
                 position,
@@ -131,13 +117,20 @@ impl EditorCapability {
                     .map(|_| ())
             }
             Self::Label { property } => references
-                .scalar(property, ScalarPropertyType::String)
+                .check(property, "a string or file value", |property| {
+                    property.single_scalar().is_some_and(|scalar| {
+                        matches!(
+                            scalar.ty(),
+                            ScalarPropertyType::String | ScalarPropertyType::File
+                        )
+                    })
+                })
                 .map(|_| ()),
         }
     }
 }
 
-pub(in crate::plugin) fn validate_editors(
+pub(crate) fn validate_editors(
     owner: &str,
     id: &str,
     properties: &[PropertySchema],
@@ -148,7 +141,7 @@ pub(in crate::plugin) fn validate_editors(
         editor.validate(owner, id, properties)?;
         let kind = editor.kind();
         if !kinds.insert(kind) {
-            return Err(PluginError::invalid_definition(format!(
+            return Err(PluginError::InvalidDefinition(format!(
                 "{owner} '{id}' has duplicate {kind} editors"
             )));
         }

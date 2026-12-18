@@ -88,10 +88,9 @@
     "itemPlayback": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["source", "source_start", "source_duration", "playback_speed", "end_behavior"],
+      "required": ["source", "source_start", "playback_speed", "end_behavior"],
       "properties": {
         "source_start": { "$ref": "#/$defs/wgslId" },
-        "source_duration": { "$ref": "#/$defs/wgslId" },
         "playback_speed": { "$ref": "#/$defs/wgslId" },
         "end_behavior": { "$ref": "#/$defs/wgslId" },
         "source": {
@@ -152,16 +151,6 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["type", "property"],
-          "properties": {
-            "type": { "const": "aspect_lock" },
-            "property": { "$ref": "#/$defs/wgslId" },
-            "default": { "type": "boolean", "default": false }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
           "required": ["type", "property", "position", "size"],
           "properties": {
             "type": { "const": "points" },
@@ -198,7 +187,10 @@
           "required": ["type", "property"],
           "properties": {
             "type": { "const": "label" },
-            "property": { "$ref": "#/$defs/wgslId" }
+            "property": {
+              "$ref": "#/$defs/wgslId",
+              "description": "Standalone string or file property used as the item label. Files use the filename without its extension."
+            }
           }
         }
       ]
@@ -218,14 +210,6 @@
         {
           "contains": {
             "properties": { "type": { "const": "size" } },
-            "required": ["type"]
-          },
-          "minContains": 0,
-          "maxContains": 1
-        },
-        {
-          "contains": {
-            "properties": { "type": { "const": "aspect_lock" } },
             "required": ["type"]
           },
           "minContains": 0,
@@ -264,10 +248,11 @@
           "required": ["id", "label"],
           "properties": {
             "id": { "$ref": "#/$defs/wgslId" },
-            "label": { "$ref": "#/$defs/localizedText" }
+            "label": { "$ref": "#/$defs/localizedText" },
+            "array": { "$ref": "#/$defs/array" }
           }
         },
-        { "oneOf": [{ "$ref": "#/$defs/value" }, { "$ref": "#/$defs/array" }] }
+        { "oneOf": [{ "$ref": "#/$defs/scalar" }, { "$ref": "#/$defs/tuple" }] }
       ],
       "unevaluatedProperties": false
     },
@@ -469,9 +454,7 @@
         "unit": { "type": "string" },
         "step": { "type": "number", "exclusiveMinimum": 0 },
         "drag_step": { "type": "number", "exclusiveMinimum": 0 },
-        "visible": { "type": "boolean" },
-        "multiline": { "type": "boolean" },
-        "editor": { "enum": ["font_family"] },
+        "editor": { "enum": ["multi_line", "font_family"] },
         "directory": { "type": "boolean" },
         "extensions": {
           "type": "array",
@@ -626,10 +609,9 @@
     },
     "tuple": {
       "type": "object",
-      "required": ["type", "elements"],
+      "required": ["tuple"],
       "properties": {
-        "type": { "const": "tuple" },
-        "elements": {
+        "tuple": {
           "type": "array",
           "minItems": 2,
           "maxItems": 64,
@@ -639,9 +621,6 @@
           }
         }
       }
-    },
-    "value": {
-      "oneOf": [{ "$ref": "#/$defs/scalar" }, { "$ref": "#/$defs/tuple" }]
     },
     "textureInput": {
       "oneOf": [
@@ -775,6 +754,20 @@
     },
     "scalarSettings": {
       "type": "object",
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "enum": ["f32", "i32", "u32"] } } },
+          "else": { "properties": { "constraints": false } }
+        },
+        {
+          "if": { "properties": { "type": { "enum": ["f32", "i32", "u32", "color"] } } },
+          "else": { "properties": { "animatable": false } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "string" } } },
+          "else": { "properties": { "ui": { "properties": { "editor": false } } } }
+        }
+      ],
       "properties": {
         "scene_bindable": { "type": "boolean", "default": true },
         "animatable": { "type": "boolean", "default": false },
@@ -784,21 +777,30 @@
     },
     "array": {
       "type": "object",
-      "required": ["type", "element", "max_items", "default"],
+      "additionalProperties": false,
+      "required": ["max_items", "default"],
+      "if": {
+        "required": ["min_items"],
+        "properties": { "min_items": { "const": 0 } }
+      },
+      "else": {
+        "properties": { "default": { "minItems": 1 } }
+      },
       "properties": {
-        "type": { "const": "array" },
-        "element": {
-          "allOf": [{ "$ref": "#/$defs/value" }],
-          "unevaluatedProperties": false
-        },
         "min_items": {
           "type": "integer",
           "minimum": 0,
           "maximum": 1000000,
-          "default": 0
+          "default": 1,
+          "description": "Minimum element count. Set to zero to allow an empty array."
         },
         "max_items": { "type": "integer", "minimum": 1, "maximum": 1000000 },
-        "default": { "type": "array" }
+        "default": {
+          "type": "array",
+          "maxItems": 1000000,
+          "description": "Initial elements in order. For each tuple, list the component values in declaration order.",
+          "items": { "type": ["number", "boolean", "string", "null", "array"] }
+        }
       }
     }
   }

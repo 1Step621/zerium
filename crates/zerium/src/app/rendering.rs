@@ -1,14 +1,16 @@
 //! Device ownership and render sessions for preview and export.
+use std::sync::Arc;
+
+use zerium_shader::ValidatedPluginShaders;
+
 use crate::engine::{
     GpuContext,
     processing::visual::{RenderDevice, RenderError, RenderSession},
 };
-use std::sync::Arc;
-use zerium_shader::ValidatedPluginShaders;
 
 /// Shared rendering resources used by preview and export.
 pub(crate) struct RenderRuntime {
-    preview: Option<Result<Arc<RenderSession>, String>>,
+    preview: Option<Result<Arc<RenderSession>, RenderError>>,
     export_device: Option<Arc<RenderDevice>>,
     plugin_shaders: ValidatedPluginShaders,
 }
@@ -26,7 +28,7 @@ impl RenderRuntime {
         &mut self,
         renderer: Result<Arc<RenderSession>, RenderError>,
     ) {
-        self.preview = Some(renderer.map_err(|error| error.to_string()));
+        self.preview = Some(renderer);
     }
 
     pub(crate) fn clear_preview_session(&mut self) {
@@ -40,16 +42,27 @@ impl RenderRuntime {
             .cloned()
     }
 
-    pub(crate) fn error(&self) -> Option<&str> {
+    pub(crate) fn error(&self) -> Option<&RenderError> {
         self.preview
             .as_ref()
             .and_then(|result| result.as_ref().err())
-            .map(String::as_str)
     }
 
     /// Creates the dedicated export device lazily, then gives each export an
     /// independent mutable rendering session.
     pub(crate) fn export_session(&mut self) -> Result<RenderSession, RenderError> {
+        match self.dedicated_export_session() {
+            Ok(renderer) => Ok(renderer),
+            Err(error) => {
+                log::warn!("dedicated export device unavailable, sharing preview device: {error}");
+                self.preview_session()
+                    .map(|renderer| renderer.fork())
+                    .ok_or(error)
+            }
+        }
+    }
+
+    fn dedicated_export_session(&mut self) -> Result<RenderSession, RenderError> {
         let device = match self
             .export_device
             .as_ref()

@@ -1,17 +1,18 @@
-//! Declarative plugin contracts and their semantic validation.
-use self::validation::{validate_logical_id, validate_unique_ids, validate_wgsl_identifier};
-use super::{EffectSchema, ItemSchema, PluginError};
+//! Plugin contracts and their semantic validation.
+use std::{collections::BTreeSet, sync::Arc};
+
 use serde::Deserialize;
-use std::sync::Arc;
 
-pub(super) mod bounds;
-pub(super) mod capability;
-pub(super) mod editor;
-pub(super) mod effect;
-pub(super) mod item;
-pub(super) mod validation;
+use self::validation::{validate_logical_id, validate_unique_ids, validate_wgsl_identifier};
+use crate::plugin::{EffectSchema, ItemSchema, PluginError};
 
-const SUPPORTED_API_VERSION: u32 = 1;
+pub(crate) mod bounds;
+pub(crate) mod capability;
+pub(crate) mod editor;
+pub(crate) mod effect;
+pub(crate) mod item;
+mod persistence;
+pub(crate) mod validation;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginManifest {
@@ -20,45 +21,12 @@ pub struct PluginManifest {
     effects: Vec<Arc<EffectSchema>>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawPluginManifest {
-    #[serde(rename = "$schema")]
-    schema: Option<String>,
-    api_version: u32,
-    id: String,
-    #[serde(default)]
-    items: Vec<ItemSchema>,
-    #[serde(default)]
-    effects: Vec<EffectSchema>,
-}
-
 impl PluginManifest {
-    pub fn from_json(source: &str) -> Result<Self, PluginError> {
-        let raw = serde_json::from_str::<RawPluginManifest>(source).map_err(|error| {
-            PluginError::invalid_manifest(format!("invalid plugin manifest: {error}"), error)
-        })?;
-        if raw.api_version != SUPPORTED_API_VERSION {
-            return Err(PluginError::invalid_definition(format!(
-                "unsupported plugin API version {}; expected {SUPPORTED_API_VERSION}",
-                raw.api_version
-            )));
-        }
-        let _schema = raw.schema;
-        let manifest = Self {
-            id: raw.id,
-            items: raw.items.into_iter().map(Arc::new).collect(),
-            effects: raw.effects.into_iter().map(Arc::new).collect(),
-        };
-        manifest.validate()?;
-        Ok(manifest)
-    }
-
     fn validate(&self) -> Result<(), PluginError> {
         validate_logical_id("plugin", &self.id)?;
         if self.items.is_empty() && self.effects.is_empty() {
-            return Err(PluginError::invalid_definition(
-                "plugin must define at least one item or effect",
+            return Err(PluginError::InvalidDefinition(
+                "plugin must define at least one item or effect".into(),
             ));
         }
 
@@ -71,35 +39,29 @@ impl PluginManifest {
         &self.id
     }
 
-    pub fn items(&self) -> impl ExactSizeIterator<Item = &ItemSchema> {
-        self.items.iter().map(Arc::as_ref)
-    }
-
-    pub fn effects(&self) -> impl ExactSizeIterator<Item = &EffectSchema> {
-        self.effects.iter().map(Arc::as_ref)
-    }
-
-    pub(super) fn item_schemas(&self) -> &[Arc<ItemSchema>] {
+    pub fn items(&self) -> &[Arc<ItemSchema>] {
         &self.items
     }
 
-    pub(super) fn effect_schemas(&self) -> &[Arc<EffectSchema>] {
+    pub fn effects(&self) -> &[Arc<EffectSchema>] {
         &self.effects
     }
 
-    pub fn shader_modules(&self) -> impl Iterator<Item = &str> {
-        let item_modules = self
-            .items
-            .iter()
-            .filter_map(|schema| schema.render().map(|render| render.shader.module()));
-        let effect_modules = self.effects.iter().flat_map(|effect| {
-            effect
-                .render()
-                .passes
-                .iter()
-                .filter_map(|pass| pass.shader_module())
-        });
-        item_modules.chain(effect_modules)
+    pub fn shader_modules(&self) -> BTreeSet<&str> {
+        let mut modules = BTreeSet::new();
+        for item in self.items() {
+            if let Some(render) = item.render() {
+                modules.insert(render.shader().module());
+            }
+        }
+        for effect in self.effects() {
+            for pass in effect.render().passes() {
+                if let Some(module) = pass.shader_module() {
+                    modules.insert(module);
+                }
+            }
+        }
+        modules
     }
 }
 
@@ -126,7 +88,7 @@ impl ShaderSchema {
         &self.fragment_entry
     }
 
-    pub(super) fn validate(&self, owner_kind: &str, owner_id: &str) -> Result<(), PluginError> {
+    pub(crate) fn validate(&self, owner_kind: &str, owner_id: &str) -> Result<(), PluginError> {
         validate_shader_module(owner_kind, owner_id, &self.module)?;
         validate_wgsl_identifier("vertex entry point", &self.vertex_entry)?;
         validate_wgsl_identifier("fragment entry point", &self.fragment_entry)?;
@@ -134,13 +96,13 @@ impl ShaderSchema {
     }
 }
 
-pub(super) fn validate_shader_module(
+pub(crate) fn validate_shader_module(
     owner_kind: &str,
     owner_id: &str,
     module: &str,
 ) -> Result<(), PluginError> {
     if module.split("::").next() == Some("generated") {
-        return Err(PluginError::invalid_definition(format!(
+        return Err(PluginError::InvalidDefinition(format!(
             "{owner_kind} '{owner_id}' uses reserved shader module '{module}'"
         )));
     }

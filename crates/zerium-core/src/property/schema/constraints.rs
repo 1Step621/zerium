@@ -1,7 +1,8 @@
-//! Scalar constraints for property defaults, edits, and bindings.
+//! Numeric range validation, membership, and clamping.
 
-use crate::property::{PropertyError, PropertyValue, ScalarPropertyType};
 use serde::{Deserialize, Serialize};
+
+use crate::property::{ScalarPropertyType, ScalarValue, SchemaError};
 
 /// Numeric wire bounds use f64 so every i32/u32 endpoint is represented exactly.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -15,193 +16,59 @@ pub struct PropertyConstraints {
 
 impl PropertyConstraints {
     pub fn is_default(&self) -> bool {
-        self == &Self::default()
+        self.min.is_none() && self.max.is_none()
     }
 
-    pub fn from_bounds(min: Option<f64>, max: Option<f64>) -> Self {
-        Self { min, max }
+    pub(super) fn contains(&self, value: &ScalarValue) -> bool {
+        self.is_default() || self.constrain(value).as_ref() == Some(value)
     }
 
-    pub(crate) fn allows(&self, value: &PropertyValue) -> bool {
-        match value {
-            PropertyValue::F32(value) => self.allows_number(f64::from(*value)),
-            PropertyValue::I32(value) => self.allows_number(f64::from(*value)),
-            PropertyValue::U32(value) => self.allows_number(f64::from(*value)),
-            PropertyValue::Tuple(_) | PropertyValue::Array(_) => false,
-            PropertyValue::Color(values) => values
-                .iter()
-                .all(|value| self.allows_number(f64::from(*value))),
-            PropertyValue::File(_)
-            | PropertyValue::Bool(_)
-            | PropertyValue::String(_)
-            | PropertyValue::Enum(_) => self.min.is_none() && self.max.is_none(),
-        }
-    }
+    /// The limits in the property's numeric type, returned as f64.
+    /// Float limits round to f32 precision. Integer limits round inward.
+    pub fn bounds(&self, ty: &ScalarPropertyType) -> Option<(f64, f64)> {
+        let (native_min, native_max) = ty.native_bounds()?;
+        let min = self.min.unwrap_or(native_min);
+        let max = self.max.unwrap_or(native_max);
 
-    fn allows_number(&self, value: f64) -> bool {
-        value.is_finite()
-            && !self.min.is_some_and(|min| value < min)
-            && !self.max.is_some_and(|max| value > max)
-    }
-
-    /// The representable numeric interval inside the declared wire bounds.
-    pub fn numeric_bounds(&self, ty: &ScalarPropertyType) -> Option<(f64, f64)> {
-        if !self.bounds_valid() {
-            return None;
-        }
-        let (native_min, native_max) = match ty {
-            ScalarPropertyType::F32 | ScalarPropertyType::Color => {
-                if self
-                    .min
-                    .into_iter()
-                    .chain(self.max)
-                    .any(|value| value.abs() > f64::from(f32::MAX))
-                {
-                    return None;
-                }
-                (f64::from(f32::MIN), f64::from(f32::MAX))
+        if let ScalarPropertyType::F32 = ty {
+            if !(native_min <= min && min <= max && max <= native_max) {
+                return None;
             }
-            ScalarPropertyType::I32 => (f64::from(i32::MIN), f64::from(i32::MAX)),
-            ScalarPropertyType::U32 => (0., f64::from(u32::MAX)),
+            Some((f64::from(min as f32), f64::from(max as f32)))
+        } else {
+            if !min.is_finite() || !max.is_finite() {
+                return None;
+            }
+            let min = min.max(native_min).ceil();
+            let max = max.min(native_max).floor();
+            if min > max {
+                return None;
+            }
+            Some((min, max))
+        }
+    }
+
+    /// Apply the bounds using the numeric type of `value`.
+    /// An unconstrained value is returned unchanged.
+    pub fn constrain(&self, value: &ScalarValue) -> Option<ScalarValue> {
+        if self.is_default() {
+            return Some(value.clone());
+        }
+        let ty = match value {
+            ScalarValue::F32(number) if number.is_finite() => ScalarPropertyType::F32,
+            ScalarValue::I32(_) => ScalarPropertyType::I32,
+            ScalarValue::U32(_) => ScalarPropertyType::U32,
             _ => return None,
         };
-        let min = self.min.unwrap_or(native_min).max(native_min);
-        let max = self.max.unwrap_or(native_max).min(native_max);
-        let (min, max) = match ty {
-            ScalarPropertyType::F32 | ScalarPropertyType::Color => {
-                let lower = min as f32;
-                let upper = max as f32;
-                (
-                    f64::from(if f64::from(lower) < min {
-                        lower.next_up()
-                    } else {
-                        lower
-                    }),
-                    f64::from(if f64::from(upper) > max {
-                        upper.next_down()
-                    } else {
-                        upper
-                    }),
-                )
-            }
-            _ => (min.ceil(), max.floor()),
-        };
-        (min <= max).then_some((min, max))
+        let (min, max) = self.bounds(&ty)?;
+        ty.value_from_number(value.as_number()?.clamp(min, max))
     }
 
-    pub fn clamp_value(&self, value: &PropertyValue) -> Option<PropertyValue> {
-        match value {
-            PropertyValue::F32(value) => {
-                self.clamp_number(f64::from(*value), ScalarPropertyType::F32)
-            }
-            PropertyValue::I32(value) => {
-                self.clamp_number(f64::from(*value), ScalarPropertyType::I32)
-            }
-            PropertyValue::U32(value) => {
-                self.clamp_number(f64::from(*value), ScalarPropertyType::U32)
-            }
-            PropertyValue::Tuple(_) | PropertyValue::Array(_) => None,
-            PropertyValue::Color(values) => {
-                if !values.iter().all(|value| value.is_finite()) {
-                    return None;
-                }
-                let (min, max) = self.numeric_bounds(&ScalarPropertyType::Color)?;
-                Some(PropertyValue::Color(
-                    values.map(|value| f64::from(value).clamp(min, max) as f32),
-                ))
-            }
-            PropertyValue::File(_)
-            | PropertyValue::Enum(_)
-            | PropertyValue::Bool(_)
-            | PropertyValue::String(_)
-                if self.allows(value) =>
-            {
-                Some(value.clone())
-            }
-            _ => None,
+    pub(crate) fn validate(&self, ty: &ScalarPropertyType) -> Result<(), SchemaError> {
+        if self.is_default() || self.bounds(ty).is_some() {
+            Ok(())
+        } else {
+            Err(SchemaError::InvalidConstraints)
         }
-    }
-
-    fn clamp_number(&self, value: f64, ty: ScalarPropertyType) -> Option<PropertyValue> {
-        if !value.is_finite() {
-            return None;
-        }
-        let (min, max) = self.numeric_bounds(&ty)?;
-        ty.value_from_number(value.clamp(min, max))
-    }
-
-    pub(crate) fn validate(
-        &self,
-        owner_kind: &str,
-        owner_id: &str,
-        property_id: &str,
-        ty: &ScalarPropertyType,
-        default: Option<&PropertyValue>,
-    ) -> Result<(), PropertyError> {
-        let invalid = || {
-            PropertyError::invalid_definition(format!(
-                "{owner_kind} '{owner_id}' property '{property_id}' has invalid constraints"
-            ))
-        };
-        if !self.bounds_valid()
-            || ((self.min.is_some() || self.max.is_some()) && self.numeric_bounds(ty).is_none())
-        {
-            return Err(invalid());
-        }
-        if default.is_some_and(|default| ty.allows(default) && !self.allows(default)) {
-            return Err(PropertyError::invalid_definition(format!(
-                "{owner_kind} '{owner_id}' property '{property_id}' default violates its constraints"
-            )));
-        }
-        Ok(())
-    }
-
-    fn bounds_valid(&self) -> bool {
-        let min = self.min;
-        let max = self.max;
-        min.is_none_or(f64::is_finite)
-            && max.is_none_or(f64::is_finite)
-            && !matches!((min, max), (Some(min), Some(max)) if min > max)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct NumericSettings {
-    default: PropertyValue,
-    constraints: PropertyConstraints,
-}
-
-impl NumericSettings {
-    /// Validate typed defaults and evaluation bounds without changing the default.
-    /// Bounds may exclude it; consumers apply them when evaluating an argument.
-    pub fn from_values(
-        default: PropertyValue,
-        min: Option<PropertyValue>,
-        max: Option<PropertyValue>,
-    ) -> Option<Self> {
-        let ty = match &default {
-            PropertyValue::F32(_) => ScalarPropertyType::F32,
-            PropertyValue::I32(_) => ScalarPropertyType::I32,
-            PropertyValue::U32(_) => ScalarPropertyType::U32,
-            _ => return None,
-        };
-        if !ty.allows(&default)
-            || min.as_ref().is_some_and(|value| !ty.allows(value))
-            || max.as_ref().is_some_and(|value| !ty.allows(value))
-        {
-            return None;
-        }
-        let constraints = PropertyConstraints::from_bounds(
-            min.as_ref().and_then(PropertyValue::numeric_scalar),
-            max.as_ref().and_then(PropertyValue::numeric_scalar),
-        );
-        constraints.bounds_valid().then_some(Self {
-            default,
-            constraints,
-        })
-    }
-
-    pub(crate) fn into_parts(self) -> (PropertyValue, PropertyConstraints) {
-        (self.default, self.constraints)
     }
 }

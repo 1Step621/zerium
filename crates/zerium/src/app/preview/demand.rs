@@ -1,29 +1,18 @@
 //! Demand, cache selection and publication policy, independent of decoder threads.
-use super::PreviewFrameStatus;
-use crate::engine::input::{
-    DecodeStreamKey, DecodedFrame, MediaError, MediaFrameRequest, RasterSize, VisualFrame,
-};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
-    time::Duration,
 };
-use zerium_core::media::{MediaAsset, MediaKind};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct FrameSequence {
-    source: MediaAsset,
-    size: RasterSize,
-}
+use zerium_core::{media::MediaKind, time::Time};
 
-impl FrameSequence {
-    fn from_request(request: &MediaFrameRequest) -> Self {
-        Self {
-            source: request.asset.clone(),
-            size: request.size,
-        }
-    }
-}
+use crate::{
+    app::preview::PreviewFrameStatus,
+    engine::{
+        input::{DecodedFrame, FrameRequest, FrameSource, MediaError, VisualFrame},
+        processing::visual::DecodeStreamKey,
+    },
+};
 
 enum FrameFailure {
     /// A completed decode returned no interval covering the requested time.
@@ -31,17 +20,17 @@ enum FrameFailure {
     Decode(MediaError),
 }
 
-pub(super) struct FrameDemand {
-    ready_frames: HashMap<FrameSequence, Vec<DecodedFrame>>,
-    requested_frames: HashMap<DecodeStreamKey, Vec<MediaFrameRequest>>,
-    last_presented_frames: HashMap<MediaFrameRequest, Arc<VisualFrame>>,
-    failed_frames: HashMap<(FrameSequence, Duration), FrameFailure>,
+pub(crate) struct FrameDemand {
+    ready_frames: HashMap<FrameSource, Vec<DecodedFrame>>,
+    requested_frames: HashMap<DecodeStreamKey, Vec<FrameRequest>>,
+    last_presented_frames: HashMap<DecodeStreamKey, HashMap<FrameRequest, Arc<VisualFrame>>>,
+    failed_frames: HashMap<FrameRequest, FrameFailure>,
     notifications: Vec<String>,
     revision: u64,
 }
 
 impl FrameDemand {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             ready_frames: HashMap::new(),
             requested_frames: HashMap::new(),
@@ -52,45 +41,47 @@ impl FrameDemand {
         }
     }
 
-    pub(super) fn begin_frame_demand(&mut self) {
+    pub(crate) fn begin_frame_demand(&mut self) {
         self.requested_frames.clear();
     }
 
-    pub(super) fn request_frame(
+    pub(crate) fn request_frame(
         &mut self,
-        request: &MediaFrameRequest,
+        stream: DecodeStreamKey,
+        request: FrameRequest,
     ) -> Option<Arc<VisualFrame>> {
-        let stream = &request.stream;
         let requests = self.requested_frames.entry(stream.clone()).or_default();
-        if !requests.contains(request) {
+        if !requests.contains(&request) {
             requests.push(request.clone());
         }
-        let sequence = FrameSequence::from_request(request);
-        let Some((_, ready)) = self.frame_candidate(&sequence, request.presentation_time) else {
-            if self.last_presented_frames.remove(request).is_some() {
+        let frame = self
+            .frame_candidate(&request)
+            .map(|(_, ready)| ready.frame.clone());
+        let presented = self.last_presented_frames.entry(stream).or_default();
+        let Some(frame) = frame else {
+            if presented.remove(&request).is_some() {
                 self.revision = self.revision.saturating_add(1);
             }
             return None;
         };
-        let frame = ready.frame.clone();
-        let key = request.clone();
-        let changed = self
-            .last_presented_frames
-            .get(&key)
+        let changed = presented
+            .get(&request)
             .is_none_or(|presented| !Arc::ptr_eq(presented, &frame));
-        self.last_presented_frames.insert(key, frame.clone());
+        presented.insert(request, frame.clone());
         if changed {
             self.revision = self.revision.saturating_add(1);
         }
         Some(frame)
     }
 
-    pub(super) fn needs_redraw(&self) -> bool {
-        self.requested_frames.values().any(|requests| {
+    pub(crate) fn needs_redraw(&self) -> bool {
+        self.requested_frames.iter().any(|(stream, requests)| {
             requests.iter().any(|request| {
-                let sequence = FrameSequence::from_request(request);
-                let presented = self.last_presented_frames.get(request);
-                match self.frame_candidate(&sequence, request.presentation_time) {
+                let presented = self
+                    .last_presented_frames
+                    .get(stream)
+                    .and_then(|frames| frames.get(request));
+                match self.frame_candidate(request) {
                     Some((_, ready)) => {
                         presented.is_none_or(|presented| !Arc::ptr_eq(presented, &ready.frame))
                     }
@@ -100,41 +91,40 @@ impl FrameDemand {
         })
     }
 
-    fn frame_for(&self, sequence: &FrameSequence, time: Duration) -> Option<&DecodedFrame> {
-        self.ready_frames.get(sequence)?.iter().min_by_key(|ready| {
+    fn frame_for(&self, request: &FrameRequest) -> Option<(&FrameSource, &DecodedFrame)> {
+        let (source, frames) = self.ready_frames.get_key_value(&request.source)?;
+        let time = request.time;
+        let ready = frames.iter().min_by_key(|ready| {
             (
                 !ready.covers(time),
-                ready.presentation_time.abs_diff(time),
+                (ready.presentation_time - time).abs(),
                 ready.presentation_time,
             )
-        })
+        })?;
+        Some((source, ready))
     }
 
-    fn frame_candidate(
-        &self,
-        sequence: &FrameSequence,
-        time: Duration,
-    ) -> Option<(&FrameSequence, &DecodedFrame)> {
-        if let Some((candidate, _)) = self.ready_frames.get_key_value(sequence)
-            && let Some(ready) = self.frame_for(candidate, time)
-        {
-            return Some((candidate, ready));
+    fn frame_candidate(&self, request: &FrameRequest) -> Option<(&FrameSource, &DecodedFrame)> {
+        if let Some(ready) = self.frame_for(request) {
+            return Some(ready);
         }
-        let MediaKind::Image { .. } = sequence.source.kind else {
+        let source = &request.source;
+        let time = request.time;
+        let MediaKind::Image { .. } = source.asset.kind else {
             return None;
         };
         // A still image remains usable while its new raster size is prepared.
         // Decode scheduling still requires an exact size through frame_for().
         self.ready_frames
             .iter()
-            .filter(|(candidate, _)| candidate.source == sequence.source)
+            .filter(|(candidate, _)| candidate.asset == source.asset)
             .flat_map(|(candidate, frames)| frames.iter().map(move |ready| (candidate, ready)))
             .min_by_key(|(candidate, ready)| {
                 (
                     !ready.covers(time),
-                    ready.presentation_time.abs_diff(time),
-                    u64::from(candidate.size.max_width.abs_diff(sequence.size.max_width))
-                        + u64::from(candidate.size.max_height.abs_diff(sequence.size.max_height)),
+                    (ready.presentation_time - time).abs(),
+                    u64::from(candidate.size.max_width.abs_diff(source.size.max_width))
+                        + u64::from(candidate.size.max_height.abs_diff(source.size.max_height)),
                     candidate.size.max_width,
                     candidate.size.max_height,
                 )
@@ -144,12 +134,9 @@ impl FrameDemand {
     fn retain_demanded_frames(&mut self) {
         // Keep only the candidate for each visible request, including a fallback
         // while decoding. Temporal effects can demand several times per stream.
-        let mut retained = HashMap::<FrameSequence, HashSet<Duration>>::new();
+        let mut retained = HashMap::<FrameSource, HashSet<Time>>::new();
         for request in self.requested_frames.values().flatten() {
-            let sequence = FrameSequence::from_request(request);
-            if let Some((candidate, ready)) =
-                self.frame_candidate(&sequence, request.presentation_time)
-            {
+            if let Some((candidate, ready)) = self.frame_candidate(request) {
                 retained
                     .entry(candidate.clone())
                     .or_default()
@@ -165,52 +152,43 @@ impl FrameDemand {
         });
     }
 
-    pub(super) fn finish(&mut self) -> HashSet<DecodeStreamKey> {
+    pub(crate) fn finish(&mut self) -> HashSet<DecodeStreamKey> {
         let active_streams = self
             .requested_frames
             .keys()
             .cloned()
             .collect::<HashSet<_>>();
-        self.last_presented_frames.retain(|request, _| {
-            self.requested_frames
-                .get(&request.stream)
-                .is_some_and(|requests| requests.contains(request))
+        self.last_presented_frames.retain(|stream, frames| {
+            let Some(requests) = self.requested_frames.get(stream) else {
+                return false;
+            };
+            frames.retain(|request, _| requests.contains(request));
+            !frames.is_empty()
         });
         let wanted = self
             .requested_frames
             .values()
             .flatten()
-            .map(|request| {
-                (
-                    FrameSequence::from_request(request),
-                    request.presentation_time,
-                )
-            })
             .collect::<HashSet<_>>();
         self.failed_frames.retain(|key, _| wanted.contains(key));
         for requests in self.requested_frames.values_mut() {
-            requests.sort_by_key(|request| request.presentation_time);
+            requests.sort_by_key(|request| request.time);
         }
 
         self.retain_demanded_frames();
         active_streams
     }
 
-    pub(super) fn snapshot(&mut self) -> PreviewFrameStatus {
+    pub(crate) fn snapshot(&mut self) -> PreviewFrameStatus {
         // Derive status from current demand. Another source succeeding must not
         // clear this source's failure, and unused failures must leave the UI.
         let error = self
             .requested_frames
             .values()
             .flatten()
-            .filter_map(|request| {
-                match self.failed_frames.get(&(
-                    FrameSequence::from_request(request),
-                    request.presentation_time,
-                )) {
-                    Some(FrameFailure::Decode(error)) => Some(error.to_string()),
-                    _ => None,
-                }
+            .filter_map(|request| match self.failed_frames.get(request) {
+                Some(FrameFailure::Decode(error)) => Some(error.to_string()),
+                _ => None,
             })
             // Keep the displayed message deterministic when multiple sources fail.
             .min();
@@ -221,58 +199,53 @@ impl FrameDemand {
         }
     }
 
-    pub(super) fn next_request(&self, stream: &DecodeStreamKey) -> Option<MediaFrameRequest> {
+    pub(crate) fn next_request(&self, stream: &DecodeStreamKey) -> Option<FrameRequest> {
         self.requested_frames
             .get(stream)
             .and_then(|requests| {
                 requests.iter().find(|request| {
-                    let sequence = FrameSequence::from_request(request);
                     !self
-                        .frame_for(&sequence, request.presentation_time)
-                        .is_some_and(|ready| ready.covers(request.presentation_time))
-                        && !self
-                            .failed_frames
-                            .contains_key(&(sequence, request.presentation_time))
+                        .frame_for(request)
+                        .is_some_and(|(_, ready)| ready.covers(request.time))
+                        && !self.failed_frames.contains_key(*request)
                 })
             })
             .cloned()
     }
 
-    pub(super) fn publish(
+    pub(crate) fn publish(
         &mut self,
-        request: MediaFrameRequest,
+        stream: &DecodeStreamKey,
+        request: FrameRequest,
         result: Result<DecodedFrame, MediaError>,
     ) {
-        let sequence = FrameSequence::from_request(&request);
-        let presentation_time = request.presentation_time;
         let current = self
             .requested_frames
-            .get(&request.stream)
+            .get(stream)
             .is_some_and(|requests| requests.contains(&request));
         match result {
             Err(MediaError::Cancelled) => {}
             Ok(decoded) => {
-                let covers = decoded.covers(presentation_time);
+                let covers = decoded.covers(request.time);
                 // Streams share ready pixels. One decoded interval can satisfy
                 // several failed source times, not just this worker's request.
-                self.failed_frames.retain(|(failed_sequence, time), _| {
-                    *failed_sequence != sequence || !decoded.covers(*time)
+                self.failed_frames.retain(|failed, _| {
+                    failed.source != request.source || !decoded.covers(failed.time)
                 });
-                let frames = self.ready_frames.entry(sequence.clone()).or_default();
+                let frames = self.ready_frames.entry(request.source.clone()).or_default();
                 frames.retain(|ready| ready.presentation_time != decoded.presentation_time);
                 frames.push(decoded);
                 self.retain_demanded_frames();
                 if !covers {
-                    self.failed_frames
-                        .insert((sequence, presentation_time), FrameFailure::NoCoverage);
+                    self.failed_frames.insert(request, FrameFailure::NoCoverage);
                 }
             }
             Err(error) => {
                 // Another stream may already have supplied the requested image
                 // while this worker was decoding. A late failure cannot undo it.
                 if self
-                    .frame_for(&sequence, presentation_time)
-                    .is_some_and(|ready| ready.covers(presentation_time))
+                    .frame_for(&request)
+                    .is_some_and(|(_, ready)| ready.covers(request.time))
                 {
                     return;
                 }
@@ -281,12 +254,12 @@ impl FrameDemand {
                         .push(format!("Failed to load media frame: {error}"));
                 }
                 self.failed_frames
-                    .insert((sequence, presentation_time), FrameFailure::Decode(error));
+                    .insert(request, FrameFailure::Decode(error));
             }
         }
     }
 
-    pub(super) fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.ready_frames.clear();
         self.requested_frames.clear();
         self.last_presented_frames.clear();

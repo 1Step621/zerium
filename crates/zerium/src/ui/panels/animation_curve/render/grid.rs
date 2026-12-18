@@ -1,36 +1,30 @@
+use super::CurveGrid;
 use crate::ui::panels::animation_curve::*;
 
 impl AnimationCurveEditor {
-    pub(in crate::ui::panels::animation_curve) fn time_grid(
-        &self,
-        selected: &SelectedCurve,
-        beat_guide: BeatGuide,
-    ) -> CurveGrid {
+    pub(super) fn time_grid(&self, selected: &SelectedCurve, beat_guide: BeatGuide) -> CurveGrid {
         let frame_rate = selected.frame_rate;
-        let start = f64::from(selected.start_seconds);
-        let duration = f64::from(selected.duration_seconds).max(f64::EPSILON);
+        let start = selected.axis_start;
+        let duration = Time::from_frame(selected.segment_duration, selected.frame_rate);
         let end = start + duration;
-        let pixels_per_second = self.graph_pixels_per_second(selected.duration_seconds);
-        let to_normalized = |seconds: f64| ((seconds - start) / duration) as f32;
-        // Repeat labels use crate::ui::panels::animation_curve::render::grid::pattern time; guides retain their timeline origin.
+        let pixels_per_second = self.graph_pixels_per_second(duration);
+        let to_normalized = |time: Time| ((time - start) / duration) as f32;
+        // Repeat labels use pattern time; guides retain their timeline origin.
         let timeline_start = selected
             .clock
-            .key_time_at(selected.source_stop_frames[selected.source_segment])
-            .seconds(frame_rate);
+            .key_time_at(selected.source_stop_frames[selected.source_segment]);
         let timeline_ticks = |grid: time_grid::Grid| {
             grid.visible_times(timeline_start, timeline_start + duration)
-                .into_iter()
-                .map(|seconds| ((seconds - timeline_start) / duration) as f32)
+                .map(|frame| ((frame - timeline_start) / duration) as f32)
                 .filter(|progress| (0. ..=1.).contains(progress))
                 .collect()
         };
 
         CurveGrid {
-            ruler_ticks: time_grid::Grid::seconds(pixels_per_second)
+            ruler_ticks: time_grid::Grid::ruler(pixels_per_second)
                 .visible_times(start, end)
-                .into_iter()
-                .filter(|seconds| (start..=end).contains(seconds))
-                .map(|seconds| (seconds, to_normalized(seconds)))
+                .filter(|frame| (start..=end).contains(frame))
+                .map(|frame| (time_grid::format_timestamp(frame), to_normalized(frame)))
                 .collect(),
             frame_ticks: timeline_ticks(time_grid::Grid::frames(pixels_per_second, frame_rate)),
             beat_ticks: timeline_ticks(time_grid::Grid::beats(
@@ -38,16 +32,12 @@ impl AnimationCurveEditor {
                 beat_guide,
                 frame_rate,
             )),
-            values: Vec::new(),
+            values: value_grid(selected.value_min, selected.value_max),
         }
     }
 }
 
-pub(in crate::ui::panels::animation_curve) fn normalized_value(
-    value: f64,
-    minimum: f64,
-    maximum: f64,
-) -> f32 {
+pub(super) fn normalized_value(value: f64, minimum: f64, maximum: f64) -> f32 {
     ((value - minimum) / (maximum - minimum)) as f32
 }
 
@@ -67,10 +57,7 @@ fn nice_value_step(range: f64) -> f64 {
     nice_fraction * magnitude
 }
 
-pub(in crate::ui::panels::animation_curve) fn value_grid(
-    minimum: f64,
-    maximum: f64,
-) -> Vec<(f64, f32)> {
+fn value_grid(minimum: f64, maximum: f64) -> Vec<(f64, f32)> {
     let range = maximum - minimum;
     if range == 0. {
         return vec![(minimum, 0.5)];

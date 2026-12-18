@@ -1,13 +1,15 @@
 //! Build deterministic host and property interfaces from validated core schemas.
 
-use crate::ShaderError;
-use contract::{ShaderContract, image_module, property_module};
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
+
+use contract::{ShaderContract, image_module, property_module};
 use wesl::syntax::ModulePath;
+
+use crate::ShaderError;
 
 pub(crate) mod contract;
 mod image;
@@ -20,8 +22,16 @@ pub(crate) const MANIFEST_FINGERPRINT: &str = "manifest.fingerprint";
 const UTIL_INTERFACE: &str = include_str!("wesl/util.wesl");
 
 pub(crate) struct GeneratedModule {
-    pub path: ModulePath,
-    pub source: String,
+    pub(crate) path: ModulePath,
+    pub(crate) source: String,
+}
+
+struct StagingDirectory(PathBuf);
+
+impl Drop for StagingDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 pub(crate) fn generated_modules(
@@ -129,15 +139,20 @@ pub(crate) fn fingerprint(modules: &[GeneratedModule]) -> String {
 pub(crate) fn install(root: &Path, modules: &[GeneratedModule]) -> Result<PathBuf, ShaderError> {
     let staging = root.join(format!(".{GENERATED_DIR}.tmp-{}", std::process::id()));
     if staging.exists() {
-        fs::remove_dir_all(&staging).map_err(|error| ShaderError::io("clear", &staging, error))?;
+        fs::remove_dir_all(&staging).map_err(|error| ShaderError::Io {
+            action: "clear",
+            path: staging.clone(),
+            source: error,
+        })?;
     }
-    fs::create_dir(&staging).map_err(|error| ShaderError::io("create", &staging, error))?;
-    let result =
-        write_generated(&staging, modules).and_then(|()| install_generated(root, &staging));
-    if let Err(error) = result {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(error);
-    }
+    fs::create_dir(&staging).map_err(|error| ShaderError::Io {
+        action: "create",
+        path: staging.clone(),
+        source: error,
+    })?;
+    let staging = StagingDirectory(staging);
+    write_generated(&staging.0, modules)?;
+    install_generated(root, &staging.0)?;
     Ok(root.join(GENERATED_DIR))
 }
 
@@ -164,24 +179,35 @@ fn install_generated(root: &Path, staging: &Path) -> Result<(), ShaderError> {
     let generated = root.join(GENERATED_DIR);
     let backup = root.join(format!(".{GENERATED_DIR}.old-{}", std::process::id()));
     if backup.exists() {
-        fs::remove_dir_all(&backup).map_err(|error| ShaderError::io("clear", &backup, error))?;
+        fs::remove_dir_all(&backup).map_err(|error| ShaderError::Io {
+            action: "clear",
+            path: backup.clone(),
+            source: error,
+        })?;
     }
     if generated.exists() {
-        fs::rename(&generated, &backup)
-            .map_err(|error| ShaderError::io("prepare generated directory", &generated, error))?;
+        fs::rename(&generated, &backup).map_err(|error| ShaderError::Io {
+            action: "prepare generated directory",
+            path: generated.clone(),
+            source: error,
+        })?;
     }
     if let Err(error) = fs::rename(staging, &generated) {
         if backup.exists() {
             let _ = fs::rename(&backup, &generated);
         }
-        return Err(ShaderError::io(
-            "install generated directory",
-            &generated,
-            error,
-        ));
+        return Err(ShaderError::Io {
+            action: "install generated directory",
+            path: generated,
+            source: error,
+        });
     }
     if backup.exists() {
-        fs::remove_dir_all(&backup).map_err(|error| ShaderError::io("remove", &backup, error))?;
+        fs::remove_dir_all(&backup).map_err(|error| ShaderError::Io {
+            action: "remove",
+            path: backup.clone(),
+            source: error,
+        })?;
     }
     Ok(())
 }
@@ -189,8 +215,15 @@ fn install_generated(root: &Path, staging: &Path) -> Result<(), ShaderError> {
 fn write(generated: &Path, name: &Path, source: &str) -> Result<(), ShaderError> {
     let path = generated.join(name);
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| ShaderError::io("create", parent, error))?;
+        fs::create_dir_all(parent).map_err(|error| ShaderError::Io {
+            action: "create",
+            path: parent.to_owned(),
+            source: error,
+        })?;
     }
-    fs::write(&path, format!("{}\n", source.trim_end()))
-        .map_err(|error| ShaderError::io("write", &path, error))
+    fs::write(&path, format!("{}\n", source.trim_end())).map_err(|error| ShaderError::Io {
+        action: "write",
+        path: path.clone(),
+        source: error,
+    })
 }

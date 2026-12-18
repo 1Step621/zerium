@@ -1,12 +1,16 @@
 //! Rhai programs returning logical output rectangles.
-use rhai::{Array, Dynamic, Engine, Map, Scope};
-use serde::Deserialize;
 use std::collections::BTreeMap;
 
+use rhai::{Array, Dynamic, Engine, Map, Scope};
+use serde::Deserialize;
+
 use crate::{
-    plugin::PluginError,
-    property::{PropertySchema, PropertyValues},
-    script::{Script, number, to_dynamic},
+    plugin::{
+        BoundsError, PluginError,
+        script::{Script, number, to_dynamic},
+    },
+    project::SampledProperties,
+    property::PropertyCoord,
 };
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -16,48 +20,29 @@ pub struct OutputBoundsSchema {
 }
 
 impl OutputBoundsSchema {
-    pub fn evaluate(&self, scope: &mut Scope<'_>) -> Result<[[f64; 2]; 2], String> {
+    pub fn evaluate(&self, scope: &mut Scope<'_>) -> Result<[[f64; 2]; 2], BoundsError> {
         let value = self.script.evaluate(scope)?;
-        let bounds = value
-            .try_cast::<Map>()
-            .ok_or("Bounds must return a map with min and max arrays")?;
-        let min = numbers::<2>(bounds.get("min").ok_or("Bounds must contain min")?)?;
-        let max = numbers::<2>(bounds.get("max").ok_or("Bounds must contain max")?)?;
+        let bounds = value.try_cast::<Map>().ok_or(BoundsError::ExpectedMap)?;
+        let min = numbers::<2>(
+            bounds
+                .get("min")
+                .ok_or(BoundsError::MissingField { field: "min" })?,
+        )?;
+        let max = numbers::<2>(
+            bounds
+                .get("max")
+                .ok_or(BoundsError::MissingField { field: "max" })?,
+        )?;
         if (0..2).any(|axis| min[axis] > max[axis]) {
-            return Err("Bounds minimum must not exceed maximum".to_owned());
+            return Err(BoundsError::InvertedBounds);
         }
         Ok([min, max])
     }
 
-    pub(in crate::plugin) fn validate(
-        &self,
-        owner: &str,
-        id: &str,
-        properties: &[PropertySchema],
-        inputs: &[crate::plugin::TextureInput],
-        overrides: &BTreeMap<String, f64>,
-    ) -> Result<(), PluginError> {
-        let defaults = PropertyValues::from_properties(properties);
-        let mut rectangles = ["input", "source", "viewport"]
-            .into_iter()
-            .map(|name| (name.to_owned(), [-960., -540.], [960., 540.]))
-            .collect::<Vec<_>>();
-        rectangles.extend(
-            inputs
-                .iter()
-                .map(|input| (format!("images::{}", input.id()), [-1., -1.], [1., 1.])),
-        );
-        let mut scope = program_context(
-            rectangles
-                .iter()
-                .map(|(name, min, max)| (name.as_str(), *min, *max)),
-            &defaults,
-            overrides,
-        );
-        self.evaluate(&mut scope).map(|_| ()).map_err(|error| {
-            PluginError::invalid_definition(format!(
-                "{owner} '{id}' bounds program is invalid: {error}"
-            ))
+    pub(crate) fn validate(&self, owner: &str, id: &str) -> Result<(), PluginError> {
+        self.script.validate().map_err(|error| PluginError::Bounds {
+            owner: format!("{owner} '{id}'"),
+            source: error.into(),
         })
     }
 }
@@ -75,7 +60,7 @@ fn point(x: f64, y: f64) -> Dynamic {
 
 pub fn program_context<'a>(
     rectangles: impl IntoIterator<Item = (&'a str, [f64; 2], [f64; 2])>,
-    values: &PropertyValues,
+    values: &SampledProperties,
     overrides: &BTreeMap<String, f64>,
 ) -> Scope<'static> {
     let mut scope = Scope::new();
@@ -101,13 +86,7 @@ pub fn program_context<'a>(
         }
     }
     scope.push_constant("images", images);
-    scope.push_constant(
-        "p",
-        values
-            .iter()
-            .map(|(id, value)| (id.into(), to_dynamic(value)))
-            .collect::<Map>(),
-    );
+    scope.push_constant("p", values.clone());
     scope.push_constant(
         "o",
         overrides
@@ -119,6 +98,45 @@ pub fn program_context<'a>(
 }
 
 pub(crate) fn register_functions(engine: &mut Engine) {
+    type ScriptResult<T> = Result<T, Box<rhai::EvalAltResult>>;
+
+    fn index(value: rhai::INT) -> ScriptResult<usize> {
+        usize::try_from(value).map_err(|_| "property index is out of range".into())
+    }
+
+    engine.register_type_with_name::<SampledProperties>("Properties");
+    engine.register_fn(
+        "get",
+        |values: &mut SampledProperties, id: &str| -> ScriptResult<Dynamic> {
+            values
+                .get(id)
+                .map(to_dynamic)
+                .ok_or_else(|| format!("missing scalar property '{id}'").into())
+        },
+    );
+    engine.register_fn(
+        "get",
+        |values: &mut SampledProperties,
+         id: &str,
+         element: rhai::INT,
+         component: rhai::INT|
+         -> ScriptResult<Dynamic> {
+            let coord = PropertyCoord::new(index(element)?, index(component)?);
+            values
+                .get_at(id, coord)
+                .map(to_dynamic)
+                .ok_or_else(|| format!("missing scalar at '{id}' {coord:?}").into())
+        },
+    );
+    engine.register_fn(
+        "array_len",
+        |values: &mut SampledProperties, id: &str| -> ScriptResult<rhai::INT> {
+            values
+                .array_len(id)
+                .and_then(|length| rhai::INT::try_from(length).ok())
+                .ok_or_else(|| format!("missing array property '{id}'").into())
+        },
+    );
     engine.register_fn(
         "projected_rect",
         |min: Dynamic,
@@ -128,22 +146,29 @@ pub(crate) fn register_functions(engine: &mut Engine) {
          focal: Dynamic,
          near: Dynamic|
          -> Result<Map, Box<rhai::EvalAltResult>> {
-            projected_rect(&[min, max, rotation, center, focal, near])
-                .map(|[min, max]| {
-                    [
-                        (
-                            "min".into(),
-                            Dynamic::from_array(min.into_iter().map(Dynamic::from_float).collect()),
-                        ),
-                        (
-                            "max".into(),
-                            Dynamic::from_array(max.into_iter().map(Dynamic::from_float).collect()),
-                        ),
-                    ]
-                    .into_iter()
-                    .collect()
-                })
-                .map_err(Into::into)
+            projected_rect(
+                numbers(&min).map_err(|error| error.to_string())?,
+                numbers(&max).map_err(|error| error.to_string())?,
+                numbers(&rotation).map_err(|error| error.to_string())?,
+                numbers(&center).map_err(|error| error.to_string())?,
+                number(&focal).map_err(|error| error.to_string())?,
+                number(&near).map_err(|error| error.to_string())?,
+            )
+            .map(|[min, max]| {
+                [
+                    (
+                        "min".into(),
+                        Dynamic::from_array(min.into_iter().map(Dynamic::from_float).collect()),
+                    ),
+                    (
+                        "max".into(),
+                        Dynamic::from_array(max.into_iter().map(Dynamic::from_float).collect()),
+                    ),
+                ]
+                .into_iter()
+                .collect()
+            })
+            .map_err(|error| error.to_string().into())
         },
     );
     engine.register_fn(
@@ -152,9 +177,9 @@ pub(crate) fn register_functions(engine: &mut Engine) {
          size: Dynamic,
          origin: Dynamic|
          -> Result<f64, Box<rhai::EvalAltResult>> {
-            let position = number(&position)?;
-            let size = number(&size)?;
-            let origin = number(&origin)?;
+            let position = number(&position).map_err(|error| error.to_string())?;
+            let size = number(&size).map_err(|error| error.to_string())?;
+            let origin = number(&origin).map_err(|error| error.to_string())?;
             if !(0. ..=2.).contains(&origin) || origin.fract() != 0. {
                 return Err("placement origin must be an integer in 0..=2".into());
             }
@@ -163,17 +188,16 @@ pub(crate) fn register_functions(engine: &mut Engine) {
     );
 }
 
-fn invalid(message: &str) -> String {
-    format!("projected rectangle: {message}")
-}
-
-fn numbers<const N: usize>(value: &Dynamic) -> Result<[f64; N], String> {
+fn numbers<const N: usize>(value: &Dynamic) -> Result<[f64; N], BoundsError> {
     let values = value
         .clone()
         .try_cast::<Array>()
-        .ok_or("Expected an array")?;
+        .ok_or(BoundsError::ExpectedArray)?;
     if values.len() != N {
-        return Err(format!("Expected {N} components"));
+        return Err(BoundsError::ComponentCount {
+            expected: N,
+            actual: values.len(),
+        });
     }
     let mut result = [0.; N];
     for (output, input) in result.iter_mut().zip(&values) {
@@ -182,22 +206,21 @@ fn numbers<const N: usize>(value: &Dynamic) -> Result<[f64; N], String> {
     Ok(result)
 }
 
-fn projected_rect(arguments: &[Dynamic; 6]) -> Result<[[f64; 2]; 2], String> {
-    let min: [f64; 2] = numbers(&arguments[0])?;
-    let max: [f64; 2] = numbers(&arguments[1])?;
-    let rotation: [f64; 3] = numbers(&arguments[2])?;
-    let center: [f64; 2] = numbers(&arguments[3])?;
-    let focal = crate::script::number(&arguments[4])?;
-    let near_ratio = crate::script::number(&arguments[5])?;
+fn projected_rect(
+    min: [f64; 2],
+    max: [f64; 2],
+    rotation: [f64; 3],
+    center: [f64; 2],
+    focal: f64,
+    near_ratio: f64,
+) -> Result<[[f64; 2]; 2], BoundsError> {
     let near = focal * near_ratio;
     if (0..2).any(|axis| min[axis] > max[axis]) {
-        return Err(invalid("minimum must not exceed maximum"));
+        return Err(BoundsError::ProjectionOrder);
     }
 
     if focal <= 0.0 || near_ratio <= 0.0 || !near.is_finite() || near <= 0.0 {
-        return Err(invalid(
-            "focal length and near depth must be finite and positive",
-        ));
+        return Err(BoundsError::InvalidDepth);
     }
 
     let [(sx, cx), (sy, cy), (sz, cz)] = rotation.map(|angle| angle.to_radians().sin_cos());
@@ -222,16 +245,16 @@ fn projected_rect(arguments: &[Dynamic; 6]) -> Result<[[f64; 2]; 2], String> {
     });
 
     if vertices.iter().flatten().any(|value| !value.is_finite()) {
-        return Err(invalid("rotated vertices must be finite"));
+        return Err(BoundsError::NonFiniteVertices);
     }
 
     let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
     let mut visible = false;
-    let mut include = |vertex: [f64; 3]| -> Result<(), String> {
+    let mut include = |vertex: [f64; 3]| -> Result<(), BoundsError> {
         for axis in 0..2 {
             let position = center[axis] + (focal / vertex[2]) * vertex[axis];
             if !position.is_finite() {
-                return Err(invalid("projected bounds must be finite"));
+                return Err(BoundsError::NonFiniteProjection);
             }
 
             bounds[0][axis] = bounds[0][axis].min(position);
@@ -247,7 +270,7 @@ fn projected_rect(arguments: &[Dynamic; 6]) -> Result<[[f64; 2]; 2], String> {
         if (previous[2] >= near) != (current[2] >= near) {
             let depth_delta = current[2] - previous[2];
             if !depth_delta.is_finite() {
-                return Err(invalid("clipped edge depth must be finite"));
+                return Err(BoundsError::NonFiniteEdge);
             }
 
             let fraction = (near - previous[2]) / depth_delta;

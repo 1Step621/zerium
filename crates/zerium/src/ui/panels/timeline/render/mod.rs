@@ -1,65 +1,59 @@
 //! Timeline pane composition and per-frame render state.
-pub(super) mod ruler;
-pub(super) use self::{
+pub(crate) mod ruler;
+pub(crate) use self::{
     item::timeline_item,
     layer::{layer_row, timeline_track},
 };
-use super::{
-    Timeline,
-    interaction::{
-        drop::FileDropTarget,
-        item::{MoveTimelineItem, ResizeTimelineItem},
-        keyframe::MoveAnimationStop,
-        stretch::StretchPointDrag,
+use crate::ui::components::MouseReleaseExt as _;
+use crate::ui::{
+    components::operation_hints::Hint,
+    panels::timeline::{
+        Timeline, TimelineRow, TimelineRows,
+        dope_sheet::{StopKeys, animation_row},
+        interaction::drop::FileDropTarget,
+        timeline_grid,
+        viewport::TimelineViewport,
     },
-    timeline_grid,
-    viewport::TimelineViewport,
 };
-use crate::ui::workspace::operation_hints::Hint;
 mod capture;
 mod item;
 mod layer;
 mod playhead;
 
-use rust_i18n::t;
 use std::{collections::HashSet, rc::Rc};
 
 use ::ui::{
     ActiveTheme as _, IconName, Sizable as _, ThemeColor,
     button::{Button, ButtonVariants as _},
 };
-use gpui::{
-    Context, CursorStyle, DragMoveEvent, Entity, MouseButton, MouseUpEvent, Render, Window, div,
-    prelude::*, px, uniform_list,
-};
-
-use zerium_core::timeline::{
-    Frame, FrameRate, ItemId, LayerId, PropertyAddress, TimelineEditor, TimelineItem,
+use gpui::{Context, Entity, MouseButton, Render, Window, div, prelude::*, px, uniform_list};
+use rust_i18n::t;
+use zerium_core::{
+    project::{ItemId, LayerId, ScalarAddress, TimelineEditor},
+    time::Frame,
 };
 
 use self::ruler::TimelineGrid;
 
 #[derive(Clone)]
-pub(super) struct LayerRenderState {
-    pub(super) editor: Entity<TimelineEditor>,
-    pub(super) expanded_layers: Rc<HashSet<LayerId>>,
-    pub(super) selected_stops: Rc<super::dope_sheet::StopKeys>,
-    pub(super) focused_animation: Option<(PropertyAddress, usize)>,
-    pub(super) context_menu_open: bool,
-    pub(super) stop_insertion: Option<(PropertyAddress, Frame)>,
-    pub(super) colors: ThemeColor,
-    pub(super) viewport: TimelineViewport,
-    pub(super) viewport_width: f32,
-    pub(super) frame_rate: FrameRate,
-    pub(super) selected_item_ids: Rc<HashSet<ItemId>>,
-    pub(super) selected_items: Rc<[TimelineItem]>,
-    pub(super) hidden_layers: Rc<HashSet<LayerId>>,
-    pub(super) file_drop_target: Option<FileDropTarget>,
-    pub(super) grid: TimelineGrid,
+pub(crate) struct LayerRenderState {
+    pub(crate) editor: Entity<TimelineEditor>,
+    pub(crate) expanded_layers: Rc<HashSet<LayerId>>,
+    pub(crate) selected_stops: Rc<StopKeys>,
+    pub(crate) focused_animation: Option<(ScalarAddress, usize)>,
+    pub(crate) context_menu_open: bool,
+    pub(crate) stop_insertion: Option<(ScalarAddress, Frame)>,
+    pub(crate) colors: ThemeColor,
+    pub(crate) viewport: TimelineViewport,
+    pub(crate) viewport_width: f32,
+    pub(crate) selected_item_ids: Rc<HashSet<ItemId>>,
+    pub(crate) hidden_layers: Rc<HashSet<LayerId>>,
+    pub(crate) file_drop_target: Option<FileDropTarget>,
+    pub(crate) grid: TimelineGrid,
 }
 
 impl LayerRenderState {
-    pub(super) fn layer_background(&self, layer: usize) -> gpui::Hsla {
+    pub(crate) fn layer_background(&self, layer: usize) -> gpui::Hsla {
         if layer.is_multiple_of(2) {
             self.colors.background
         } else {
@@ -68,29 +62,29 @@ impl LayerRenderState {
     }
 }
 
-pub(super) struct TimelineItemRenderData {
-    pub(super) item: TimelineItem,
-    pub(super) label: String,
-}
-
-pub(super) fn navigation_hints() -> Vec<Hint> {
-    vec![
+fn scroll_hints() -> [Hint; 2] {
+    [
         Hint::gesture(
-            "hints.right_drag",
-            "hints.marquee_selection",
-            gpui::Modifiers::default(),
-        ),
-        Hint::gesture(
-            "hints.scroll",
-            "hints.zoom_time",
+            rust_i18n::t!("hints.scroll").to_string(),
+            rust_i18n::t!("hints.zoom_time").to_string(),
             gpui::Modifiers::control(),
         ),
         Hint::gesture(
-            "hints.scroll",
-            "hints.scroll_layers",
+            rust_i18n::t!("hints.scroll").to_string(),
+            rust_i18n::t!("hints.scroll_layers").to_string(),
             gpui::Modifiers::alt(),
         ),
     ]
+}
+
+pub(super) fn navigation_hints() -> Vec<Hint> {
+    let mut hints = vec![Hint::gesture(
+        rust_i18n::t!("hints.right_drag").to_string(),
+        rust_i18n::t!("hints.marquee_selection").to_string(),
+        gpui::Modifiers::default(),
+    )];
+    hints.extend(scroll_hints());
+    hints
 }
 
 impl Render for Timeline {
@@ -103,30 +97,19 @@ impl Render for Timeline {
         let rows = self.rows.clone();
         let colors = cx.theme().colors;
         let viewport_width = self.track_viewport_width(window);
-        let (
-            frame_rate,
-            playhead,
-            playhead_seconds,
-            selected_item_ids,
-            selected_items,
-            hidden_layers,
-            active_scene_is_empty,
-        ) = {
+        let (frame_rate, playhead, selected_item_ids, hidden_layers, active_scene_is_empty) = {
             let editor = self.editor.read(cx);
-            let selected_items: Rc<[TimelineItem]> = editor.selected_items().into();
             (
                 editor.frame_rate(),
                 editor.playhead(),
-                editor.playhead_seconds(),
-                Rc::new(selected_items.iter().map(|item| item.id).collect()),
-                selected_items,
-                Rc::new(editor.hidden_layer_ids().collect()),
+                Rc::new(editor.selected_item_ids().into_iter().collect()),
+                Rc::new(editor.hidden_layer_ids().clone()),
                 editor.active_scene_id() != editor.main_scene_id()
                     && editor.active_scene().is_empty(),
             )
         };
-        self.viewport
-            .follow_playhead(playhead, viewport_width, frame_rate);
+        self.viewport.update_frame_rate(frame_rate);
+        self.viewport.follow_playhead(playhead, viewport_width);
         let grid = timeline_grid(
             self.viewport,
             viewport_width,
@@ -158,9 +141,7 @@ impl Render for Timeline {
             colors,
             viewport: self.viewport,
             viewport_width,
-            frame_rate,
             selected_item_ids,
-            selected_items,
             hidden_layers,
             file_drop_target: self.file_drop_target,
             grid,
@@ -168,7 +149,7 @@ impl Render for Timeline {
         let capture_ranges = self.capture_ranges(colors, cx);
         let stretch_overlay = self.stretch_overlay(colors, viewport_width, cx);
         let playhead_overlay = playhead::playhead_overlay(
-            self.viewport.x_at_seconds(playhead_seconds),
+            self.viewport.x_at_frame(playhead),
             viewport_width,
             colors.primary,
         );
@@ -187,7 +168,7 @@ impl Render for Timeline {
             .relative()
             .track_focus(&self.focus_handle)
             .on_modifiers_changed(cx.listener(|this, _, window, cx| {
-                this.refresh_item_move(window, cx);
+                this.refresh_drag(window, cx);
                 cx.notify();
             }))
             .capture_any_mouse_down(move |_, window, cx| {
@@ -199,10 +180,8 @@ impl Render for Timeline {
             .overflow_hidden()
             .on_mouse_move(
                 cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
-                    if event.pressed_button != Some(MouseButton::Left)
-                        && this.animation_drag.take().is_some()
-                    {
-                        cx.notify();
+                    if event.pressed_button != Some(MouseButton::Left) && this.drag.is_some() {
+                        this.finish_pointer_drag(cx);
                     }
                     this.update_playhead_scrub(event, window, cx);
                 }),
@@ -217,8 +196,8 @@ impl Render for Timeline {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape"
-                    && let Some(selection) = &mut this.stop_selection
+                if let ("escape", Some(selection)) =
+                    (event.keystroke.key.as_str(), &mut this.stop_selection)
                     && !selection.keys.is_empty()
                 {
                     selection.keys.clear();
@@ -227,62 +206,8 @@ impl Render for Timeline {
                 }
             }))
             .on_click(cx.listener(Self::clear_selection_on_double_click))
-            .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                if event.button == MouseButton::Left {
-                    if this.animation_drag.take().is_some() {
-                        cx.notify();
-                    }
-                    this.finish_playhead_scrub(cx);
-                    this.finish_item_move(cx);
-                }
-            }))
-            .on_drag_move(cx.listener(
-                |this, event: &DragMoveEvent<MoveTimelineItem>, window, cx| {
-                    let drag = event.drag(cx).clone();
-                    cx.notify();
-                    cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
-                    this.move_item_from_pointer(
-                        &drag,
-                        f32::from(event.event.position.x),
-                        f32::from(event.event.position.y),
-                        event.event.modifiers,
-                        cx,
-                    );
-                },
-            ))
-            .on_drag_move(cx.listener(
-                |this, event: &DragMoveEvent<ResizeTimelineItem>, window, cx| {
-                    let drag = event.drag(cx).clone();
-                    cx.notify();
-                    this.resize_item_from_pointer(
-                        &drag,
-                        f32::from(event.event.position.x),
-                        event.event.modifiers.alt,
-                        window,
-                        cx,
-                    );
-                },
-            ))
-            .on_drag_move(cx.listener(
-                |this, event: &DragMoveEvent<MoveAnimationStop>, window, cx| {
-                    let drag = event.drag(cx).clone();
-                    cx.set_active_drag_cursor_style(CursorStyle::ResizeLeftRight, window);
-                    this.move_animation_stop_from_pointer(
-                        &drag,
-                        f32::from(event.event.position.x),
-                        event.event.modifiers.alt,
-                        window,
-                        cx,
-                    );
-                },
-            ))
-            .on_drag_move(cx.listener(
-                |this, event: &DragMoveEvent<StretchPointDrag>, window, cx| {
-                    let drag = event.drag(cx).clone();
-                    cx.set_active_drag_cursor_style(CursorStyle::ResizeLeftRight, window);
-                    this.move_stretch_point(&drag, &event.event, window, cx);
-                },
-            ))
+            .on_left_release(cx, Self::finish_pointer_drag)
+            .on_drag_move(cx.listener(Self::drag_moved))
             .bg(colors.background)
             .text_color(colors.foreground)
             .child(ruler)
@@ -291,39 +216,9 @@ impl Render for Timeline {
                     "timeline-layers",
                     row_count,
                     move |visible_range, _window, cx| {
-                        timeline.update(cx, |timeline, cx| {
+                        timeline.update(cx, |_, cx| {
                             visible_range
-                                .map(|row_index| {
-                                    let layer_index = match rows.row(row_index) {
-                                        super::TimelineRow::Property(row) => {
-                                            let last_in_layer =
-                                                rows.row(row_index + 1).layer() != row.layer;
-                                            return super::dope_sheet::animation_row(
-                                                row,
-                                                last_in_layer,
-                                                &row_state,
-                                                cx,
-                                            );
-                                        }
-                                        super::TimelineRow::Layer(layer) => layer.get() as usize,
-                                    };
-                                    let items = {
-                                        let editor = timeline.editor.read(cx);
-                                        editor
-                                            .items_on_layer(LayerId::new(layer_index as u64))
-                                            .into_iter()
-                                            .map(|item| {
-                                                let label =
-                                                    editor.item_label(item.id).unwrap_or_else(
-                                                        || t!("timeline.unknown_item").to_string(),
-                                                    );
-                                                TimelineItemRenderData { item, label }
-                                            })
-                                            .collect()
-                                    };
-                                    layer_row(layer_index, row_state.clone(), items, cx)
-                                        .into_any_element()
-                                })
+                                .map(|index| render_row(index, &rows, &row_state, cx))
                                 .collect::<Vec<_>>()
                         })
                     },
@@ -395,4 +290,20 @@ impl Render for Timeline {
                 )
             })
     }
+}
+
+fn render_row(
+    row_index: usize,
+    rows: &TimelineRows,
+    state: &LayerRenderState,
+    cx: &mut Context<Timeline>,
+) -> gpui::AnyElement {
+    let layer_index = match rows.row(row_index) {
+        TimelineRow::Property(row) => {
+            let last_in_layer = rows.row(row_index + 1).layer() != row.layer;
+            return animation_row(row, last_in_layer, state, cx);
+        }
+        TimelineRow::Layer(layer) => layer.get() as usize,
+    };
+    layer_row(layer_index, state, cx).into_any_element()
 }
