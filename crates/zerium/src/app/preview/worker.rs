@@ -85,15 +85,13 @@ impl DecodeWorker {
             None
         }
     }
-}
 
-impl Drop for DecodeWorker {
-    fn drop(&mut self) {
-        // Closing the request channel releases the decoder on its own thread.
-        // Cancellation never joins a live worker on the UI thread.
-        if let Some(active) = &self.active {
+    pub(super) fn stop(self) -> std::thread::JoinHandle<()> {
+        if let Some(active) = self.active {
             active.cancel.store(true, Ordering::Release);
         }
+        drop(self.requests);
+        self.handle
     }
 }
 

@@ -28,6 +28,7 @@ pub(crate) struct PreviewFrameScheduler {
     uploader: Option<Arc<VideoFrameUploader>>,
     demand: FrameDemand,
     workers: HashMap<DecodeStreamKey, DecodeWorker>,
+    stopping: Vec<std::thread::JoinHandle<()>>,
     next_generation: u64,
     events: UnboundedSender<PreviewFrameEvent>,
 }
@@ -42,6 +43,7 @@ impl PreviewFrameScheduler {
                 uploader: uploader.map(Arc::new),
                 demand: FrameDemand::new(),
                 workers: HashMap::new(),
+                stopping: Vec::new(),
                 next_generation: 0,
                 events,
             },
@@ -67,19 +69,18 @@ impl PreviewFrameScheduler {
 
     pub(crate) fn finish_frame_demand(&mut self) -> PreviewFrameStatus {
         let active = self.demand.finish();
-        self.workers.retain(|stream, _| active.contains(stream));
-        let stopped = self
+        self.stopping.retain(|thread| !thread.is_finished());
+        for (stream, mut worker) in self
             .workers
-            .iter()
-            .filter(|(_, worker)| worker.is_finished())
-            .map(|(stream, _)| stream.clone())
-            .collect::<Vec<_>>();
-        for stream in stopped {
-            let mut worker = self.workers.remove(&stream).expect("stopped worker");
-            if let Some(request) = worker.unfinished_request() {
+            .extract_if(|stream, worker| !active.contains(stream) || worker.is_finished())
+        {
+            if active.contains(&stream)
+                && let Some(request) = worker.unfinished_request()
+            {
                 self.demand
                     .publish(&stream, request, Err(MediaError::WorkerStopped));
             }
+            self.stopping.push(worker.stop());
         }
         for stream in active {
             self.decode_stream_if_needed(&stream);
@@ -99,7 +100,7 @@ impl PreviewFrameScheduler {
             .and_then(|worker| worker.complete(generation))
         {
             if matches!(result, Err(MediaError::WorkerStopped)) {
-                self.workers.remove(&stream);
+                self.stop_worker(&stream);
             }
             self.demand.publish(&stream, request, result);
             self.decode_stream_if_needed(&stream);
@@ -142,19 +143,43 @@ impl PreviewFrameScheduler {
             }
         };
         if !worker.decode(generation, requested.clone()) {
-            self.workers.remove(stream);
+            self.stop_worker(stream);
             self.demand
                 .publish(stream, requested, Err(MediaError::WorkerStopped));
         }
     }
 
+    fn stop_worker(&mut self, stream: &DecodeStreamKey) {
+        if let Some(worker) = self.workers.remove(stream) {
+            self.stopping.push(worker.stop());
+        }
+    }
+
+    fn stop_all(&mut self) {
+        self.stopping
+            .extend(self.workers.drain().map(|(_, worker)| worker.stop()));
+    }
+
     pub(crate) fn reset(&mut self) {
-        self.workers.clear();
+        self.stop_all();
         self.demand.reset();
     }
 
     pub(crate) fn set_uploader(&mut self, uploader: Option<VideoFrameUploader>) {
         self.reset();
         self.uploader = uploader.map(Arc::new);
+    }
+}
+
+impl Drop for PreviewFrameScheduler {
+    fn drop(&mut self) {
+        // Seeking and resetting must stay non-blocking. At shutdown, let every
+        // decoder release its GPU resources before the driver is unloaded.
+        self.stop_all();
+        for thread in self.stopping.drain(..) {
+            if thread.join().is_err() {
+                log::warn!("Preview decode worker panicked during shutdown");
+            }
+        }
     }
 }
