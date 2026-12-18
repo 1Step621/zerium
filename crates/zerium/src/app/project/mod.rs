@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 
 pub(crate) use editor::TimelineEditorEntityExt;
 pub(crate) use file::validate_scene_file;
-use gpui::{App, AppContext as _, Context, Entity, PathPromptOptions, Task, Window};
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Context, Entity, PathPromptOptions, Task, Window,
+};
 use rust_i18n::t;
 pub(crate) use session::{
     ProjectActivity, ProjectOperation, ProjectSession, ProjectSessionEntityExt, ProjectSessionId,
@@ -39,6 +41,14 @@ enum OpenMode {
 enum PendingProjectChange {
     New,
     Open(PathBuf, Box<LoadedProject>),
+}
+
+#[derive(Clone, Copy)]
+enum SaveRequest {
+    Save,
+    SaveAs,
+    SaveAndExit(AnyWindowHandle),
+    Scene(SceneId),
 }
 
 #[derive(Clone, Copy)]
@@ -120,15 +130,11 @@ impl ProjectController {
     }
 
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
-        self.save_to(
-            SaveDocument::Project,
-            self.session.read(cx).path().map(Path::to_path_buf),
-            cx,
-        );
+        self.save_to(SaveRequest::Save, cx);
     }
 
     pub(crate) fn save_as(&mut self, cx: &mut Context<Self>) {
-        self.save_to(SaveDocument::Project, None, cx);
+        self.save_to(SaveRequest::SaveAs, cx);
     }
 
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -364,14 +370,21 @@ impl ProjectController {
 
     pub(crate) fn save_scene_file(&mut self, cx: &mut Context<Self>) {
         let root = self.editor.read(cx).active_scene_id();
-        self.save_to(SaveDocument::Scene(root), None, cx);
+        self.save_to(SaveRequest::Scene(root), cx);
     }
 
-    fn save_to(&mut self, document: SaveDocument, path: Option<PathBuf>, cx: &mut Context<Self>) {
+    fn save_to(&mut self, request: SaveRequest, cx: &mut Context<Self>) {
         let Some(operation) = self.begin_operation(ProjectActivity::Save, cx) else {
             return;
         };
         let current_path = self.session.read(cx).path().map(Path::to_path_buf);
+        let (document, path) = match request {
+            SaveRequest::Save | SaveRequest::SaveAndExit(_) => {
+                (SaveDocument::Project, current_path.clone())
+            }
+            SaveRequest::SaveAs => (SaveDocument::Project, None),
+            SaveRequest::Scene(root) => (SaveDocument::Scene(root), None),
+        };
         let editor = self.editor.read(cx);
         let suggested_name = match document {
             SaveDocument::Project => current_path
@@ -466,6 +479,21 @@ impl ProjectController {
                                     cx.notify();
                                 });
                             }
+                            if let SaveRequest::SaveAndExit(handle) = request {
+                                // The editor can change while the snapshot is being written.
+                                // Recheck the normal close guards after releasing this update.
+                                let project = cx.entity();
+                                cx.defer(move |cx| {
+                                    let _ = handle.update(cx, |_, window, cx| {
+                                        if project.update(cx, |project, cx| {
+                                            project.should_close(window, cx)
+                                        }) {
+                                            window.remove_window();
+                                        }
+                                    });
+                                });
+                                return;
+                            }
                             let name = path
                                 .file_name()
                                 .map(|name| name.to_string_lossy())
@@ -514,7 +542,12 @@ impl ProjectController {
             return true;
         }
 
-        project_dialog::confirm_exit(window, cx);
+        let project = cx.entity();
+        project_dialog::confirm_exit(window, cx, move |window, cx| {
+            project.update(cx, |project, cx| {
+                project.save_to(SaveRequest::SaveAndExit(window.window_handle()), cx)
+            });
+        });
         false
     }
 }

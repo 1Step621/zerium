@@ -4,6 +4,7 @@ mod settings;
 
 use ::ui::{
     ContextModal as _, StyledExt as _,
+    button::{Button, ButtonVariants as _},
     modal::{Modal, ModalButtonProps},
 };
 use gpui::{App, Entity, Window, div, prelude::*};
@@ -127,52 +128,76 @@ pub(crate) fn confirm_discard(
     cx: &mut App,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) {
-    discard_dialog(
-        t!("project.discard").to_string(),
-        t!("project.discard_prompt").to_string(),
-        on_confirm,
-        window,
-        cx,
-    );
-}
-
-pub(crate) fn confirm_exit(window: &mut Window, cx: &mut App) {
-    discard_dialog(
-        t!("project.discard_exit").to_string(),
-        t!("project.discard_exit_prompt").to_string(),
-        |window, cx| window.defer(cx, |window, _| window.remove_window()),
-        window,
-        cx,
-    );
-}
-
-fn discard_dialog(
-    button: String,
-    prompt: String,
-    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) {
     let on_confirm = std::rc::Rc::new(on_confirm);
     window.open_modal(cx, move |modal: Modal, _, _| {
         let on_confirm = on_confirm.clone();
-        modal
-            .title(
-                div()
-                    .font_family(crate::ui::theme::FONT_FAMILY)
-                    .font_normal()
-                    .child(t!("project.unsaved_changes").to_string()),
-            )
-            .confirm()
-            .button_props(
-                ModalButtonProps::default()
-                    .ok_text(button.clone())
-                    .cancel_text(t!("common.cancel").to_string()),
-            )
+        unsaved_dialog(modal, t!("project.discard").to_string())
             .on_ok(move |_, window, cx| {
                 on_confirm(window, cx);
                 true
             })
-            .child(prompt.clone())
+            .child(t!("project.discard_prompt").to_string())
     });
+}
+
+pub(crate) fn confirm_exit(
+    window: &mut Window,
+    cx: &mut App,
+    save_and_exit: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let save_and_exit = std::rc::Rc::new(save_and_exit);
+    window.open_modal(cx, move |modal: Modal, _, _| {
+        let save_and_exit = save_and_exit.clone();
+        unsaved_dialog(modal, t!("project.save_exit").to_string())
+            .width(gpui::px(520.))
+            .on_ok(move |_, window, cx| {
+                save_and_exit(window, cx);
+                true
+            })
+            .footer(|ok, cancel, window, cx| {
+                vec![
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            Button::new("discard-exit")
+                                .text()
+                                .h_8()
+                                .label(t!("project.discard_exit").to_string())
+                                .on_click(|_, window, cx| {
+                                    window.close_modal(cx);
+                                    window.defer(cx, |window, _| window.remove_window());
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(cancel(window, cx))
+                                .child(ok(window, cx)),
+                        ),
+                ]
+            })
+            .child(t!("project.exit_prompt").to_string())
+    });
+}
+
+fn unsaved_dialog(modal: Modal, button: String) -> Modal {
+    modal
+        .title(
+            div()
+                .font_family(crate::ui::theme::FONT_FAMILY)
+                .font_normal()
+                .child(t!("project.unsaved_changes").to_string()),
+        )
+        .confirm()
+        .button_props(
+            ModalButtonProps::default()
+                .ok_text(button)
+                .cancel_text(t!("common.cancel").to_string()),
+        )
 }
