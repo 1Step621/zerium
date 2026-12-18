@@ -4,7 +4,7 @@ use crate::project::{
     persistence::{ProjectError, migration::Migration},
 };
 
-pub(crate) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
+pub(super) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
     let file = &mut migration.file;
     file.insert(
         "export_settings".into(),
@@ -15,6 +15,5 @@ pub(crate) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError>
             }
         })?,
     );
-    migration.format_version = 7;
     Ok(())
 }

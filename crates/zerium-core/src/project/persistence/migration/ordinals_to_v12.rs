@@ -1,4 +1,4 @@
-//! Convert ordinal IDs and owner-local values from project versions 1–9.
+//! Convert ordinal IDs and owner-local values from legacy projects and scenes.
 
 use std::collections::HashMap;
 
@@ -12,10 +12,10 @@ use crate::{
         EffectInstanceId, ItemId, Scalar,
         animation::ScalarTrack,
         persistence::{
-            ProjectError,
+            DocumentKind, ProjectError,
             migration::{
                 Migration, element_defaults, invalid_format,
-                v12::{LegacyCoord, argument_schema},
+                rows_to_v12::{LegacyCoord, argument_schema},
             },
             properties::{StoredOwner, StoredProperties, property_error},
         },
@@ -26,7 +26,7 @@ use crate::{
 
 pub(super) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
     let file = &mut migration.file;
-    let project_id = migrate_project_ids(file)?;
+    let project_id = migrate_project_ids(file, migration.kind)?;
     let playback_rate = frame_rate(file)?;
     let scenes = entries(file.get_mut("scenes"), "scenes")?;
     let legacy = LegacyDocument {
@@ -53,7 +53,9 @@ struct LegacyDocument<'a> {
 impl LegacyDocument<'_> {
     fn migrate_scene(&self, scene: &mut Value) -> Result<(), ProjectError> {
         let scene = object_mut(scene, "scene")?;
-        scene.insert("hidden_layers".into(), Value::Array(Vec::new()));
+        scene
+            .entry("hidden_layers")
+            .or_insert_with(|| Value::Array(Vec::new()));
         let scene_id = scene_uuid(self.project_id, scene.get("id"))?;
         scene.insert("id".into(), Value::String(scene_id.to_string()));
         let mut bindings = Bindings::new();
@@ -169,7 +171,7 @@ fn migrate_owner(
     schemas: &[PropertySchema],
     bindings: &mut Bindings,
 ) -> Result<StoredOwner, ProjectError> {
-    owner.insert("hidden".into(), Value::Bool(false));
+    owner.entry("hidden").or_insert(Value::Bool(false));
     owner.remove("aspect_ratio");
     for animation in entries(owner.get_mut("animations"), "animations")? {
         migrate_track(animation)?;
@@ -339,11 +341,20 @@ fn component_at<'a>(
         .get_mut(coord.component_index)
 }
 
-fn migrate_project_ids(file: &mut Map<String, Value>) -> Result<Uuid, ProjectError> {
+fn migrate_project_ids(
+    file: &mut Map<String, Value>,
+    kind: DocumentKind,
+) -> Result<Uuid, ProjectError> {
     let project = take_legacy_project_id(file)?;
-    let scene = scene_uuid(project, file.get("main_scene"))?;
-    file.insert("project_id".into(), Value::String(project.to_string()));
-    file.insert("main_scene".into(), Value::String(scene.to_string()));
+    let root = match kind {
+        DocumentKind::Project => {
+            file.insert("project_id".into(), Value::String(project.to_string()));
+            "main_scene"
+        }
+        DocumentKind::Scene => "root_scene",
+    };
+    let scene = scene_uuid(project, file.get(root))?;
+    file.insert(root.into(), Value::String(scene.to_string()));
     Ok(project)
 }
 

@@ -2,7 +2,7 @@
 use std::collections::{HashMap, hash_map::Entry};
 
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::{
     plugin::PluginRegistry,
@@ -11,7 +11,7 @@ use crate::{
         persistence::{
             ProjectError,
             items::{ProjectEffect, ProjectItemKind, body_schemas},
-            migration::{element_defaults, entries, invalid_format},
+            migration::{Migration, element_defaults, entries, invalid_format},
             properties::{StoredProperties, invalid, property_error, unknown},
         },
     },
@@ -24,11 +24,14 @@ pub(super) enum RowPolicy {
     Complete,
 }
 
-pub(super) fn document(
-    file: &mut Map<String, Value>,
-    plugins: &PluginRegistry,
-    policy: RowPolicy,
-) -> Result<(), ProjectError> {
+pub(super) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
+    let file = &mut migration.file;
+    let plugins = migration.plugins;
+    let policy = if migration.version == 10 {
+        RowPolicy::RepairGaps
+    } else {
+        RowPolicy::Complete
+    };
     let scenes = entries(file.get_mut("scenes"), "scenes")?;
     let mut arguments = HashMap::new();
     for scene in scenes.iter_mut() {
@@ -55,6 +58,7 @@ pub(super) fn document(
 }
 
 pub(super) fn argument_schema(source: &mut Value) -> Result<PropertySchema, ProjectError> {
+    super::v13_to_v14::normalize_editor(&mut source["schema"])?;
     let schema = source
         .get_mut("schema")
         .and_then(Value::as_object_mut)

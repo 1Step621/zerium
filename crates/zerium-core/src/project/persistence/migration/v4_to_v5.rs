@@ -3,8 +3,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Migration,
-    v3::{plugin_item_ids, retime_animations, visit_items},
-    v10::{duration_for_span, frame_rate, source_duration_property},
+    ordinals_to_v12::{duration_for_span, frame_rate, source_duration_property},
+    v2_to_v5::{plugin_item_ids, retime_animations, visit_items},
 };
 use crate::{
     media::TimeMapping,
@@ -28,14 +28,12 @@ struct SourceClock {
     speed: f32,
 }
 
-pub(crate) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
+pub(super) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
     let rate = frame_rate(&migration.file)?;
     let plugins = migration.plugins;
     visit_items(&mut migration.file, |item| {
         migrate_item(item, plugins, rate)
-    })?;
-    migration.format_version = 5;
-    Ok(())
+    })
 }
 
 fn migrate_item(

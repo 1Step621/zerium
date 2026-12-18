@@ -1,6 +1,6 @@
 //! Freeze older capture-range animation at its first authored key.
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::{
     plugin::{PluginRegistry, TextureInput},
@@ -9,7 +9,7 @@ use crate::{
         persistence::{
             ProjectError,
             items::{ProjectEffect, ProjectItemKind},
-            migration::{entries, invalid_format},
+            migration::{Migration, entries, invalid_format},
             properties::{StoredOwner, StoredProperties, invalid},
         },
     },
@@ -17,10 +17,9 @@ use crate::{
     time::Frame,
 };
 
-pub(super) fn document(
-    file: &mut Map<String, Value>,
-    plugins: &PluginRegistry,
-) -> Result<(), ProjectError> {
+pub(super) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
+    let file = &mut migration.file;
+    let plugins = migration.plugins;
     for scene in entries(file.get_mut("scenes"), "scenes")? {
         items(scene.get_mut("items"), plugins)?;
     }

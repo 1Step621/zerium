@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::project::persistence::{ProjectError, migration::Migration};
 
-pub(crate) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
+pub(super) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
     let file = &mut migration.file;
     let items = file
         .remove("items")
@@ -36,6 +36,5 @@ pub(crate) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError>
         "items": items,
     }));
     file.insert("main_scene".into(), Value::from(main_scene));
-    migration.format_version = 6;
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! Version 3 → 5: keep authored playback properties and discard derived state.
+//! Versions 2–3 → 5: keep authored playback properties and discard derived state.
 use serde_json::{Map, Value};
 
 use crate::{
@@ -7,14 +7,12 @@ use crate::{
     time::{Frame, FrameRate},
 };
 
-pub(crate) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
+pub(super) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
     let file = &mut migration.file;
     let plugins = migration.plugins;
-    let rate = super::v10::frame_rate(file)?;
+    let rate = super::ordinals_to_v12::frame_rate(file)?;
     file.remove("media_cache");
-    visit_items(file, |item| migrate_item(item, plugins, rate))?;
-    migration.format_version = 5;
-    Ok(())
+    visit_items(file, |item| migrate_item(item, plugins, rate))
 }
 
 pub(super) fn visit_items(
@@ -67,8 +65,9 @@ fn migrate_item(
             .ok_or_else(|| ProjectError::InvalidData("Item plugin not found".into()))?;
         if schema.playback().is_some() {
             let source_duration_property =
-                super::v10::source_duration_property(plugin_id, item_id)?;
-            let duration = super::v10::duration(item, &schema, source_duration_property, rate)?;
+                super::ordinals_to_v12::source_duration_property(plugin_id, item_id)?;
+            let duration =
+                super::ordinals_to_v12::duration(item, &schema, source_duration_property, rate)?;
             retime_animations(item, old_duration, duration)?;
             item.remove("duration");
         }

@@ -1,15 +1,15 @@
 //! Convert old documents and clipboard data to the current representation.
-mod v1;
-mod v10;
-mod v12;
-mod v13;
-mod v14;
-mod v3;
-mod v4;
-mod v5;
-mod v6;
-mod v7;
-mod v8;
+mod ordinals_to_v12;
+mod rows_to_v12;
+mod v12_to_v13;
+mod v13_to_v14;
+mod v1_to_v2;
+mod v2_to_v5;
+mod v4_to_v5;
+mod v5_to_v6;
+mod v6_to_v7;
+mod v7_to_v8;
+mod v8_to_v9;
 
 use std::collections::HashMap;
 
@@ -37,57 +37,28 @@ pub(super) fn document<'a>(
         kind,
         format_version,
     } = serde_json::from_str(source).map_err(invalid_format)?;
-    match (kind, format_version) {
-        (_, FORMAT_VERSION) => return Ok((kind, CurrentJson::Text(source))),
-        (DocumentKind::Project, 1..=13) | (DocumentKind::Scene, 10..=13) => {}
-        (_, version) => {
-            return Err(ProjectError::UnsupportedFormat(format!(
-                "Unsupported file format (version {version})"
-            )));
-        }
+    if format_version == FORMAT_VERSION {
+        return Ok((kind, CurrentJson::Text(source)));
+    }
+    let first_version = match kind {
+        DocumentKind::Project => 1,
+        DocumentKind::Scene => 10,
     };
+    if !(first_version..FORMAT_VERSION).contains(&format_version) {
+        return Err(unsupported_version(format_version));
+    }
+
     let mut migration = Migration {
-        format_version,
+        kind,
+        version: format_version,
         file: serde_json::from_str(source).map_err(invalid_format)?,
         plugins,
     };
-    // v1, v10 and v12 decode argument schemas while migrating other fields.
-    v14::normalize_argument_editors(&mut migration.file)?;
-    if format_version < 10 {
-        migration.file.remove("format_version");
-        if migration.format_version <= 1 {
-            v1::migrate(&mut migration)?;
-        }
-        // v2's only step cleared the derived media cache, which v3 removes.
-        if migration.format_version <= 3 {
-            v3::migrate(&mut migration)?;
-        }
-        if migration.format_version <= 4 {
-            v4::migrate(&mut migration)?;
-        }
-        if migration.format_version <= 5 {
-            v5::migrate(&mut migration)?;
-        }
-        if migration.format_version <= 6 {
-            v6::migrate(&mut migration)?;
-        }
-        if migration.format_version <= 7 {
-            v7::migrate(&mut migration)?;
-        }
-        if migration.format_version <= 8 {
-            v8::migrate(&mut migration)?;
-        }
-        v10::migrate(&mut migration)?;
-    } else if format_version < 12 {
-        let policy = if format_version == 11 {
-            v12::RowPolicy::Complete
-        } else {
-            v12::RowPolicy::RepairGaps
-        };
-        v12::document(&mut migration.file, plugins, policy)?;
-    }
-    if format_version < 13 {
-        v13::document(&mut migration.file, plugins)?;
+    migration.file.remove("format_version");
+    while migration.version != FORMAT_VERSION {
+        let (next, migrate) = migration.next_step()?;
+        migrate(&mut migration)?;
+        migration.version = next;
     }
     migration
         .file
@@ -109,8 +80,8 @@ pub(super) fn clipboard<'a>(
     let policy = match header.format.as_str() {
         TIMELINE_CLIPBOARD_FORMAT => return Ok(CurrentJson::Text(source)),
         "zerium/timeline-items/v10" => None,
-        "zerium/timeline-items/v9" => Some(v12::RowPolicy::Complete),
-        "zerium/timeline-items/v8" => Some(v12::RowPolicy::RepairGaps),
+        "zerium/timeline-items/v9" => Some(rows_to_v12::RowPolicy::Complete),
+        "zerium/timeline-items/v8" => Some(rows_to_v12::RowPolicy::RepairGaps),
         _ => {
             return Err(ProjectError::UnsupportedFormat(
                 "Unsupported clipboard format".into(),
@@ -119,9 +90,9 @@ pub(super) fn clipboard<'a>(
     };
     let mut file: Map<String, Value> = serde_json::from_str(source).map_err(invalid_clipboard)?;
     if let Some(policy) = policy {
-        v12::items(file.get_mut("items"), plugins, arguments, policy)?;
+        rows_to_v12::items(file.get_mut("items"), plugins, arguments, policy)?;
     }
-    v13::items(file.get_mut("items"), plugins)?;
+    v12_to_v13::items(file.get_mut("items"), plugins)?;
     file.insert("format".into(), Value::from(TIMELINE_CLIPBOARD_FORMAT));
     Ok(CurrentJson::Value(Value::Object(file)))
 }
@@ -147,12 +118,39 @@ fn entries<'a>(value: Option<&'a mut Value>, field: &str) -> Result<&'a mut [Val
         .ok_or_else(|| ProjectError::InvalidData(format!("Invalid legacy {field}")))
 }
 
-/// Migration state; the version advances with the document, including steps that
-/// skip an intermediate format. Serialize it back into the file only at the end.
 struct Migration<'a> {
-    format_version: u32,
+    kind: DocumentKind,
+    version: u32,
     file: Map<String, Value>,
     plugins: &'a PluginRegistry,
+}
+
+type Step = fn(&mut Migration<'_>) -> Result<(), ProjectError>;
+
+impl Migration<'_> {
+    fn next_step(&self) -> Result<(u32, Step), ProjectError> {
+        Ok(match self.version {
+            1 => (2, v1_to_v2::migrate),
+            // v2 only cleared the derived cache that v3 removes.
+            2 | 3 => (5, v2_to_v5::migrate),
+            4 => (5, v4_to_v5::migrate),
+            5 => (6, v5_to_v6::migrate),
+            6 => (7, v6_to_v7::migrate),
+            7 => (8, v7_to_v8::migrate),
+            8 => (9, v8_to_v9::migrate),
+            // Both v10 layouts exist. The ordinal layout still splits the project ID.
+            9 => (12, ordinals_to_v12::migrate),
+            10 if self.file.contains_key("project_high") => (12, ordinals_to_v12::migrate),
+            10 | 11 => (12, rows_to_v12::migrate),
+            12 => (13, v12_to_v13::migrate),
+            13 => (14, v13_to_v14::migrate),
+            version => return Err(unsupported_version(version)),
+        })
+    }
+}
+
+fn unsupported_version(version: u32) -> ProjectError {
+    ProjectError::UnsupportedFormat(format!("Unsupported file format (version {version})"))
 }
 
 #[derive(Deserialize)]
