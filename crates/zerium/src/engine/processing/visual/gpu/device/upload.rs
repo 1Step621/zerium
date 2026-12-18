@@ -7,7 +7,10 @@ use crate::engine::{
         RenderError,
         gpu::{
             INPUT_FRAME_FORMAT, SCENE_FORMAT,
-            device::{RenderDevice, video::YuvUpload},
+            device::{
+                RenderDevice,
+                video::{VideoTarget, YuvUpload},
+            },
         },
     },
 };
@@ -131,6 +134,10 @@ impl RenderDevice {
                 extent,
             ),
             FrameData::Video(video) => {
+                let target = VideoTarget {
+                    texture,
+                    geometry: video.geometry,
+                };
                 match video
                     .gpu_planes(&self.gpu.device)
                     .map_err(|error| RenderError::Backend(error.to_string()))?
@@ -140,7 +147,7 @@ impl RenderDevice {
                         &self.gpu.queue,
                         planes,
                         format,
-                        texture,
+                        target,
                     ),
                     None => {
                         let mapped = video
@@ -149,7 +156,7 @@ impl RenderDevice {
                         let pixels = mapped
                             .pixels()
                             .map_err(|e| RenderError::Backend(e.to_string()))?;
-                        self.write_pixels(texture, extent, pixels, yuv_upload);
+                        self.write_pixels(target, pixels, yuv_upload);
                     }
                 }
                 video.store_linear_texture(&self.gpu.device, texture);
@@ -160,28 +167,24 @@ impl RenderDevice {
 
     fn write_pixels(
         &self,
-        texture: &wgpu::Texture,
-        extent: wgpu::Extent3d,
+        target: VideoTarget<'_>,
         pixels: VideoPixels<'_>,
         yuv_upload: &mut Option<YuvUpload>,
     ) {
         match pixels {
             VideoPixels::Rgba { plane, color } => {
                 self.rgba_upload
-                    .convert(&self.gpu.device, &self.gpu.queue, plane, color, texture);
+                    .convert(&self.gpu.device, &self.gpu.queue, plane, color, target);
             }
             VideoPixels::Yuv { format, planes } => {
+                let [width, height] = target.geometry.plane_size;
                 let pipeline = &self.yuv_upload;
                 if yuv_upload
                     .as_ref()
-                    .is_none_or(|upload| !upload.matches(extent.width, extent.height, &format))
+                    .is_none_or(|upload| !upload.matches(width, height, &format))
                 {
-                    *yuv_upload = Some(pipeline.create_upload(
-                        &self.gpu.device,
-                        extent.width,
-                        extent.height,
-                        &format,
-                    ));
+                    *yuv_upload =
+                        Some(pipeline.create_upload(&self.gpu.device, target.geometry, &format));
                 }
                 pipeline.convert(
                     &self.gpu.device,
@@ -189,7 +192,7 @@ impl RenderDevice {
                     yuv_upload.as_ref().expect("YUV upload exists"),
                     &format,
                     &planes,
-                    texture,
+                    target,
                 );
             }
         }

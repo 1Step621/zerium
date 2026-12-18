@@ -86,7 +86,12 @@ are RGBA16Float; presentation uses RGBA8 sRGB. Export requests the scene-linear
 format directly, preserving precision and highlight values for its output transform.
 Video inputs decode their transfer function and transform their primaries into
 linear BT.709 in RGBA16Float. CPU and GPU decoding use the same color transform;
-PQ and HLG use the output transform's reference luminance. Images and text enter
+PQ and HLG use the output transform's reference luminance. Each render session
+has a fixed output dynamic range. For SDR, the native frame pass maps HDR video
+luminance with the Reinhard curve and reduces out-of-gamut chroma toward gray
+before premultiplication and compositing. SDR layers and HDR exports bypass
+this step. The shared upload retains the original linear highlights.
+Images and text enter
 as straight sRGB. Raster downscaling filters linear, premultiplied color a row at
 a time, without retaining a float copy of the source image.
 Item effects run before blending into the parent; scene-instance effects run

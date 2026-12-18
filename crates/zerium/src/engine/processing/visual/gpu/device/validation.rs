@@ -1,6 +1,6 @@
 //! Validate scene inputs against the shared device before allocating session resources.
 use crate::engine::{
-    input::VisualFrame,
+    input::{FrameData, VisualFrame},
     processing::visual::{
         RenderError, RenderScene,
         gpu::device::{EffectPipeline, RenderDevice},
@@ -82,10 +82,14 @@ impl RenderDevice {
             .validate()
             .map_err(|error| RenderError::Backend(error.to_string()))?;
         let limit = self.gpu.device.limits().max_texture_dimension_2d;
-        if frame.width > limit || frame.height > limit {
+        // A small crop can still require full-sized upload textures.
+        let [width, height] = match &frame.data {
+            FrameData::Video(video) => video.geometry.plane_size,
+            FrameData::Rgba(_) => [frame.width, frame.height],
+        };
+        if width > limit || height > limit {
             return Err(RenderError::ResourceLimit(format!(
-                "frame size {}x{} exceeds GPU limit {limit}",
-                frame.width, frame.height,
+                "frame size {width}x{height} exceeds GPU limit {limit}",
             )));
         }
         Ok(wgpu::Extent3d {

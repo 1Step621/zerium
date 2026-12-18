@@ -17,7 +17,7 @@ use zerium_core::time::{Frame, FrameRate, Time};
 use crate::engine::{
     GpuContext,
     input::{
-        DecodedFrame, FrameData, MediaError, VideoFrame, VisualFrame,
+        DecodedFrame, MediaError, VideoFrame, VisualFrame,
         visual::video::decoder::gstreamer::VideoInput, yuv_format,
     },
 };
@@ -90,7 +90,7 @@ impl GpuVideoDecoder {
             }
             match self.frames.try_recv() {
                 Ok(frame) => {
-                    if let Some(frame) = self.frame(frame)? {
+                    if let Some(frame) = self.frame(frame, input.orientation)? {
                         return Ok(Some(frame));
                     }
                     continue;
@@ -222,6 +222,7 @@ impl GpuVideoDecoder {
     fn frame(
         &mut self,
         output: OutputFrame<VideoTexture>,
+        orientation: video::VideoOrientationMethod,
     ) -> Result<Option<DecodedFrame>, MediaError> {
         let sample_id = output
             .metadata
@@ -268,19 +269,11 @@ impl GpuVideoDecoder {
             .map_err(|error| MediaError::External(error.to_string()))?;
         let format = yuv_format(&info, [2, 2], 8)
             .ok_or_else(|| MediaError::External("Unsupported GPU video color metadata".into()))?;
+        let frame = VideoFrame::from_gpu(info, &self.gpu.device, output.data, format, orientation);
         Ok(Some(DecodedFrame {
             presentation_time: sample.presentation_time,
             end_time: sample.presentation_time + sample.duration,
-            frame: Arc::new(VisualFrame {
-                width,
-                height,
-                data: FrameData::Video(Arc::new(VideoFrame::from_gpu(
-                    info,
-                    &self.gpu.device,
-                    output.data,
-                    format,
-                ))),
-            }),
+            frame: Arc::new(VisualFrame::video(frame)),
         }))
     }
 }

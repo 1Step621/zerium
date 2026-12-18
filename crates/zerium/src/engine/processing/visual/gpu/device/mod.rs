@@ -106,29 +106,36 @@ impl RenderDevice {
             ..Default::default()
         });
         let frame_source = include_str!("wgsl/frame.wgsl");
-        WgslModule::parse("zerium.frame_image", frame_source)?.validate_render(
-            "zerium.frame_image",
-            "vertex_main",
-            "fragment_main",
-            &BTreeMap::new(),
-        )?;
+        let frame_shader = WgslModule::parse("zerium.frame_image", frame_source)?;
+        for entry in ["fragment_main", "hdr_to_sdr"] {
+            frame_shader.validate_render(
+                "zerium.frame_image",
+                "vertex_main",
+                entry,
+                &BTreeMap::new(),
+            )?;
+        }
         let frame_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("zerium-frame-image-shader"),
             source: wgpu::ShaderSource::Wgsl(frame_source.into()),
         });
-        let frame_pipeline = raster_pipeline(
-            device,
-            &layouts.frame_pipeline,
-            &frame_module,
-            ["vertex_main", "fragment_main"],
-            wgpu::ColorTargetState {
-                format: SCENE_FORMAT,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            },
-            "zerium-frame-image-pipeline",
-            &[],
-        );
+        let frame_pipeline = |entry, label| {
+            raster_pipeline(
+                device,
+                &layouts.frame_pipeline,
+                &frame_module,
+                ["vertex_main", entry],
+                wgpu::ColorTargetState {
+                    format: SCENE_FORMAT,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                },
+                label,
+                &[],
+            )
+        };
+        let hdr_to_sdr_pipeline = frame_pipeline("hdr_to_sdr", "zerium-hdr-to-sdr");
+        let frame_pipeline = frame_pipeline("fragment_main", "zerium-frame-image-pipeline");
         let rgba_upload = RgbaUploadPipeline::new(device)?;
         let yuv_upload = YuvUploadPipeline::new(device)?;
         let video_planes = VideoPlanePipeline::new(device)?;
@@ -188,6 +195,7 @@ impl RenderDevice {
             blend_pipeline,
             output_pipeline,
             frame_pipeline,
+            hdr_to_sdr_pipeline,
             sampler,
             rgba_upload,
             yuv_upload,
@@ -250,6 +258,7 @@ pub(crate) struct RenderDevice {
     blend_pipeline: wgpu::RenderPipeline,
     output_pipeline: wgpu::RenderPipeline,
     frame_pipeline: wgpu::RenderPipeline,
+    hdr_to_sdr_pipeline: wgpu::RenderPipeline,
     pub(crate) sampler: wgpu::Sampler,
     rgba_upload: RgbaUploadPipeline,
     yuv_upload: YuvUploadPipeline,

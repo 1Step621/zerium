@@ -1,11 +1,12 @@
 //! Device ownership and render sessions for preview and export.
 use std::sync::Arc;
 
+use zerium_core::project::{ExportColorSpace, ExportContainer, ExportSettings};
 use zerium_shader::ValidatedPluginShaders;
 
 use crate::engine::{
     GpuContext,
-    processing::visual::{RenderDevice, RenderError, RenderSession},
+    processing::visual::{OutputRange, RenderDevice, RenderError, RenderSession},
 };
 
 /// Shared rendering resources used by preview and export.
@@ -50,19 +51,30 @@ impl RenderRuntime {
 
     /// Creates the dedicated export device lazily, then gives each export an
     /// independent mutable rendering session.
-    pub(crate) fn export_session(&mut self) -> Result<RenderSession, RenderError> {
-        match self.dedicated_export_session() {
+    pub(crate) fn export_session(
+        &mut self,
+        settings: &ExportSettings,
+    ) -> Result<RenderSession, RenderError> {
+        let range = match (settings.container, settings.color.space) {
+            (ExportContainer::Gif, _) => OutputRange::Sdr,
+            (_, ExportColorSpace::Bt2100Pq | ExportColorSpace::Bt2100Hlg) => OutputRange::Hdr,
+            _ => OutputRange::Sdr,
+        };
+        match self.dedicated_export_session(range) {
             Ok(renderer) => Ok(renderer),
             Err(error) => {
                 log::warn!("dedicated export device unavailable, sharing preview device: {error}");
                 self.preview_session()
-                    .map(|renderer| renderer.fork())
+                    .map(|renderer| renderer.fork_for_output(range))
                     .ok_or(error)
             }
         }
     }
 
-    fn dedicated_export_session(&mut self) -> Result<RenderSession, RenderError> {
+    fn dedicated_export_session(
+        &mut self,
+        range: OutputRange,
+    ) -> Result<RenderSession, RenderError> {
         let device = match self
             .export_device
             .as_ref()
@@ -75,7 +87,7 @@ impl RenderRuntime {
                 device
             }
         };
-        Ok(device.create_session())
+        Ok(device.create_session(range))
     }
 
     pub(crate) fn create_preview_session(
@@ -83,6 +95,6 @@ impl RenderRuntime {
         surface: &gpui::WgpuSurfaceHandle,
     ) -> Result<Arc<RenderSession>, RenderError> {
         let device = RenderDevice::create(GpuContext::from_surface(surface), &self.plugin_shaders)?;
-        Ok(Arc::new(device.create_session()))
+        Ok(Arc::new(device.create_session(OutputRange::Sdr)))
     }
 }

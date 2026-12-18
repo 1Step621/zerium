@@ -9,7 +9,11 @@ use crate::engine::input::MediaError;
 
 mod color;
 mod decoder;
+mod geometry;
+
 pub(crate) use color::{ColorConversion as VideoColorConversion, VideoColor};
+pub(crate) use geometry::VideoGeometry;
+pub(in crate::engine::input) use geometry::VideoLayout;
 
 pub(super) use decoder::VideoDecodeSession;
 
@@ -17,6 +21,7 @@ pub(super) use decoder::VideoDecodeSession;
 /// Conversion releases the decoder's output once the GPU has finished reading it.
 pub(crate) struct VideoFrame {
     info: video::VideoInfo,
+    pub(crate) geometry: VideoGeometry,
     storage: Mutex<FrameStorage>,
 }
 
@@ -50,24 +55,37 @@ impl PartialEq for VideoFrame {
 impl Eq for VideoFrame {}
 
 impl VideoFrame {
-    pub(crate) fn dimensions(&self) -> [u32; 2] {
-        [self.info.width(), self.info.height()]
+    pub(crate) fn is_hdr(&self) -> bool {
+        use video::VideoTransferFunction as Transfer;
+        matches!(
+            self.info.colorimetry().transfer(),
+            Transfer::AribStdB67 | Transfer::Smpte2084
+        )
     }
 
-    pub(crate) fn from_cpu(info: video::VideoInfo, buffer: gst::Buffer) -> Self {
-        Self {
+    fn from_cpu(
+        info: video::VideoInfo,
+        buffer: gst::Buffer,
+        orientation: video::VideoOrientationMethod,
+    ) -> Result<Self, MediaError> {
+        let geometry =
+            VideoGeometry::new(info.width(), info.height(), orientation).with_crop(&buffer)?;
+        Ok(Self {
             info,
+            geometry,
             storage: Mutex::new(FrameStorage::Cpu(buffer)),
-        }
+        })
     }
 
-    pub(crate) fn from_gpu(
+    fn from_gpu(
         info: video::VideoInfo,
         device: &wgpu::Device,
         planes: gpu_video::VideoTexture,
         format: YuvFormat,
+        orientation: video::VideoOrientationMethod,
     ) -> Self {
         Self {
+            geometry: VideoGeometry::new(info.width(), info.height(), orientation),
             info,
             storage: Mutex::new(FrameStorage::GpuPlanes {
                 device: device.clone(),

@@ -57,13 +57,11 @@ pub(super) fn configure_video_decoders(bin: &gst::Bin) {
 }
 
 pub(super) fn file_uri(path: &Path) -> Result<url::Url, MediaError> {
-    let path = if path.is_absolute() {
-        path.to_owned()
-    } else {
-        std::env::current_dir()
-            .map_err(|error| MediaError::External(error.to_string()))?
-            .join(path)
-    };
+    // File stream IDs include a hash of the URI. Use the same canonical
+    // path for discovery and decoding, including symlinked imports.
+    let path = path
+        .canonicalize()
+        .map_err(|error| MediaError::External(error.to_string()))?;
     url::Url::from_file_path(path)
         .map_err(|_| MediaError::InvalidInput("Invalid media path".into()))
 }

@@ -5,11 +5,59 @@ use wgpu::util::DeviceExt;
 use zerium_shader::WgslModule;
 
 use crate::engine::{
-    input::{PixelPlane, VideoColor, YuvFormat},
+    input::{
+        PixelPlane, VideoColor, VideoColorConversion, VideoGeometry, YuvConversion, YuvFormat,
+    },
     processing::visual::{
         RenderError, RenderSize, SCENE_FORMAT, gpu::device::shaders::raster_pipeline, texture_2d,
     },
 };
+
+// Only the upload pipeline packs geometry and color into a single uniform.
+// WGSL uniform rows are aligned to 16 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SourceTransform {
+    rows: [[f32; 4]; 2],
+}
+
+impl From<VideoGeometry> for SourceTransform {
+    fn from(geometry: VideoGeometry) -> Self {
+        Self {
+            rows: geometry
+                .source_transform()
+                .map(|[x, y, offset]| [x, y, offset, 0.]),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct YuvInput {
+    transform: SourceTransform,
+    conversion: YuvConversion,
+}
+
+impl YuvInput {
+    fn new(geometry: VideoGeometry, format: &YuvFormat) -> Self {
+        Self {
+            transform: geometry.into(),
+            conversion: format.conversion(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct RgbaInput {
+    transform: SourceTransform,
+    color: VideoColorConversion,
+}
+
+pub(super) struct VideoTarget<'a> {
+    pub(super) texture: &'a wgpu::Texture,
+    pub(super) geometry: VideoGeometry,
+}
 
 pub(crate) struct YuvUploadPipeline(VideoConversionPipeline);
 
@@ -33,10 +81,10 @@ impl YuvUploadPipeline {
     pub(crate) fn create_upload(
         &self,
         device: &wgpu::Device,
-        width: u32,
-        height: u32,
+        geometry: VideoGeometry,
         yuv: &YuvFormat,
     ) -> YuvUpload {
+        let [width, height] = geometry.plane_size;
         let format = if yuv.bit_depth > 8 {
             wgpu::TextureFormat::R16Uint
         } else {
@@ -56,7 +104,7 @@ impl YuvUploadPipeline {
             std::array::from_fn(|plane| planes[plane].create_view(&Default::default()));
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("zerium-yuv-input-conversion"),
-            contents: bytemuck::bytes_of(&yuv.conversion()),
+            contents: bytemuck::bytes_of(&YuvInput::new(geometry, yuv)),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let binding = self.0.binding(device, views.iter(), &uniform, yuv.color);
@@ -69,14 +117,14 @@ impl YuvUploadPipeline {
         }
     }
 
-    pub(crate) fn convert(
+    pub(super) fn convert(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         upload: &YuvUpload,
         yuv: &YuvFormat,
         planes: &[PixelPlane<'_>; 3],
-        output: &wgpu::Texture,
+        output: VideoTarget<'_>,
     ) {
         for (plane, texture) in upload.planes.iter().enumerate() {
             let size = texture.size();
@@ -96,8 +144,13 @@ impl YuvUploadPipeline {
                 size,
             );
         }
-        queue.write_buffer(&upload.uniform, 0, bytemuck::bytes_of(&yuv.conversion()));
-        self.0.submit(device, queue, &upload.binding, output);
+        queue.write_buffer(
+            &upload.uniform,
+            0,
+            bytemuck::bytes_of(&YuvInput::new(output.geometry, yuv)),
+        );
+        self.0
+            .submit(device, queue, &upload.binding, output.texture);
     }
 }
 
@@ -119,22 +172,22 @@ impl VideoPlanePipeline {
         )?))
     }
 
-    pub(crate) fn convert(
+    pub(super) fn convert(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         planes: gpu_video::VideoTexture,
         format: YuvFormat,
-        target: &wgpu::Texture,
+        target: VideoTarget<'_>,
     ) {
         let views = planes.planes().map(|plane| plane.create_view(None));
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("zerium-gpu-video-color"),
-            contents: bytemuck::bytes_of(&format.conversion()),
+            contents: bytemuck::bytes_of(&YuvInput::new(target.geometry, &format)),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let binding = self.0.binding(device, views.iter(), &uniform, format.color);
-        self.0.submit(device, queue, &binding, target);
+        self.0.submit(device, queue, &binding, target.texture);
         queue.on_submitted_work_done(move || drop(planes));
     }
 }
@@ -149,7 +202,7 @@ struct VideoConversionPipeline {
 
 impl VideoConversionPipeline {
     fn new(device: &wgpu::Device, label: &str, shader: &str) -> Result<Self, RenderError> {
-        let shader = format!("{}\n{shader}", include_str!("wgsl/video_color.wgsl"));
+        let shader = format!("{}\n{shader}", include_str!("wgsl/video_input.wgsl"));
         WgslModule::parse(label, shader.as_str())?.validate_render(
             label,
             "vertex_main",
@@ -267,20 +320,18 @@ impl RgbaUploadPipeline {
         )?))
     }
 
-    pub(crate) fn convert(
+    pub(super) fn convert(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         plane: PixelPlane<'_>,
         color: VideoColor,
-        output: &wgpu::Texture,
+        output: VideoTarget<'_>,
     ) {
+        let [width, height] = output.geometry.plane_size;
         let source = texture_2d(
             device,
-            RenderSize {
-                width: output.width(),
-                height: output.height(),
-            },
+            RenderSize { width, height },
             wgpu::TextureFormat::Rgba8Unorm,
             wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
             "zerium-rgba-video",
@@ -291,17 +342,20 @@ impl RgbaUploadPipeline {
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(plane.stride),
-                rows_per_image: Some(output.height()),
+                rows_per_image: Some(height),
             },
-            output.size(),
+            source.size(),
         );
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("zerium-rgba-video-color"),
-            contents: bytemuck::bytes_of(&color.conversion()),
+            contents: bytemuck::bytes_of(&RgbaInput {
+                transform: output.geometry.into(),
+                color: color.conversion(),
+            }),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let view = source.create_view(&Default::default());
         let binding = self.0.binding(device, [&view], &uniform, color);
-        self.0.submit(device, queue, &binding, output);
+        self.0.submit(device, queue, &binding, output.texture);
     }
 }

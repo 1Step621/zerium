@@ -44,6 +44,7 @@ impl RenderDevice {
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
         bind_group: &wgpu::BindGroup,
+        tone_map: bool,
     ) {
         let mut pass = render_pass(
             encoder,
@@ -51,7 +52,11 @@ impl RenderDevice {
             wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
             "zerium-frame-image-pass",
         );
-        pass.set_pipeline(&self.frame_pipeline);
+        pass.set_pipeline(if tone_map {
+            &self.hdr_to_sdr_pipeline
+        } else {
+            &self.frame_pipeline
+        });
         pass.set_bind_group(0, bind_group, &[]);
         pass.draw(0..3, 0..1);
     }

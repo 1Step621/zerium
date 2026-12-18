@@ -30,7 +30,24 @@ presentation intervals. Directory revisions track image names, sizes, and
 modification times without changing authored intervals. See
 [Image sequences](../plugin/inputs.md#image-sequences) for ordering and input rules.
 
-H.264 uses `gpu-video` when available, with a GStreamer software fallback.
+[`StreamSelection`](../../crates/zerium/src/engine/input/stream_selection.rs)
+ranks audio and video tracks using GStreamer stream flags. Discovery caches
+the selected track ID for multi-track inputs and the video layout alongside
+the metadata. The probe and decoder use the same selection.
+
+[`VideoLayout`](../../crates/zerium/src/engine/input/visual/video/geometry.rs)
+computes square-pixel dimensions and retains GStreamer's orientation method.
+Interlaced or anamorphic inputs use GStreamer for deinterlacing and scaling.
+Other H.264 sources use `gpu-video` when available, with a GStreamer software fallback.
+
+`VideoGeometry` uses the same axes to determine the display size and map
+display pixels back to the visible rectangle in the decoded planes.
+The GPU upload pipeline combines this transform with the independent color
+conversion. RGBA, planar YUV and NV12 share the coordinate transform in
+[`video_input.wgsl`](../../crates/zerium/src/engine/processing/visual/gpu/device/wgsl/video_input.wgsl).
+Raster images and sequences apply EXIF orientation and convert embedded RGB
+ICC profiles to sRGB before resizing.
+
 `VideoDecodeSession` owns decoder lifetime and the fallback policy;
 `PlaybackCursor` selects presentation intervals, while `DecodeBackend` supplies
 frames and keyframe seeking. Adjacent pictures share one boundary at the next
@@ -189,8 +206,9 @@ The selected color standard, range, and precision determine conversion to NV12
 functions; BT.2100 PQ/HLG use BT.2020 primaries, a 203 cd/m² reference white, and
 for HLG a 1000 cd/m² reference display with system gamma 1.2. Colorimetry is passed
 to the encoder alongside the converted samples. HDR requires 10-bit output.
-These settings control export; the preview retains its existing sRGB presentation
-and media input decoding keeps its existing color handling.
+Preview, still images, GIFs and SDR video exports tone map HLG and PQ sources
+before compositing. HDR video exports retain the source highlights. Each export
+uses a separate render session even when it shares the preview GPU device.
 
 Vulkan Video on Linux/Windows and VideoToolbox on macOS support H.264/H.265
 with 8-bit BT.709 output and either range. Automatic selection falls back to

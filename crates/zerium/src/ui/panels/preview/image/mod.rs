@@ -8,6 +8,7 @@ use zerium_core::project::TimelineSnapshot;
 
 use crate::{
     app::export::{ExportedFrame, export_frame},
+    engine::processing::visual::OutputRange,
     ui::panels::preview::Preview,
 };
 
@@ -89,7 +90,7 @@ impl Preview {
                     None
                 };
                 cx.background_spawn(async move {
-                    export_frame(snapshot, renderer.fork(), output)
+                    export_frame(snapshot, renderer.fork_for_output(OutputRange::Sdr), output)
                         .map(Some)
                         .map_err(|error| error.to_string())
                 })

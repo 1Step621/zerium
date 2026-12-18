@@ -12,7 +12,7 @@ use self::{
 };
 use crate::engine::{
     GpuContext,
-    input::{DecodedFrame, MediaError},
+    input::{DecodedFrame, MediaError, discovery::video_stream},
 };
 
 mod gpu_video;
@@ -109,13 +109,16 @@ impl DecodeBackend {
         gpu: Option<&GpuContext>,
         cancelled: &AtomicBool,
     ) -> Result<Self, MediaError> {
-        match gpu {
+        let stream = video_stream(&asset.path)?;
+        // The native decoder produces coded planes only. GStreamer normalizes
+        // field order and non-square pixels before the shared orientation pass.
+        match gpu.filter(|_| !stream.layout.interlaced && !stream.layout.needs_scaling) {
             Some(gpu) => {
                 let decoder = GpuVideoDecoder::new(gpu)?;
-                let input = VideoInput::open(asset, VideoInputMode::H264, cancelled)?;
+                let input = VideoInput::open(asset, stream, VideoInputMode::H264, cancelled)?;
                 Ok(Self::Gpu { input, decoder })
             }
-            None => VideoInput::open(asset, VideoInputMode::Raw, cancelled).map(Self::Cpu),
+            None => VideoInput::open(asset, stream, VideoInputMode::Raw, cancelled).map(Self::Cpu),
         }
     }
 

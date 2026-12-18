@@ -11,6 +11,7 @@ use self::resources::{FrameResources, NodeResources, textures::TextureResources}
 use crate::engine::{
     GpuContext,
     color::srgb_to_linear,
+    input::FrameData,
     processing::visual::{
         gpu::{
             OUTPUT_FORMAT, SCENE_FORMAT,
@@ -36,10 +37,19 @@ mod cache;
 mod readback;
 mod resources;
 pub(crate) use self::resources::textures::VideoFrameUploader;
+
+/// A session keeps one output range for the lifetime of its surface cache.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputRange {
+    Sdr,
+    Hdr,
+}
+
 /// Mutable rendering session. Resource pools and uploaded-frame reuse are never
 /// shared between concurrent consumers.
 pub(crate) struct RenderSession {
     shared: Arc<RenderDevice>,
+    output_range: OutputRange,
     state: Mutex<RenderState>,
 }
 
@@ -53,9 +63,10 @@ struct RenderState {
 }
 
 impl RenderDevice {
-    pub(crate) fn create_session(self: &Arc<Self>) -> RenderSession {
+    pub(crate) fn create_session(self: &Arc<Self>, output_range: OutputRange) -> RenderSession {
         RenderSession {
             shared: self.clone(),
+            output_range,
             state: Mutex::new(RenderState::default()),
         }
     }
@@ -66,8 +77,8 @@ impl RenderSession {
         &self.shared.gpu
     }
 
-    pub(crate) fn fork(&self) -> Self {
-        self.shared.create_session()
+    pub(crate) fn fork_for_output(&self, range: OutputRange) -> Self {
+        self.shared.create_session(range)
     }
 }
 
@@ -278,8 +289,12 @@ impl RenderSession {
             height: frame.height,
         };
         let resources = self.take_node_resources(context.cache, size, 0);
+        // Adapt each HDR source before compositing. The cached upload stays
+        // scene-linear and can still supply the original highlights to HDR exports.
+        let tone_map = self.output_range == OutputRange::Sdr
+            && matches!(&frame.data, FrameData::Video(video) if video.is_hdr());
         self.shared
-            .encode_frame_pass(encoder, &resources.target, texture.binding());
+            .encode_frame_pass(encoder, &resources.target, texture.binding(), tone_map);
         Ok(LiveSurface::Rendered(RenderedSurface {
             bounds,
             rect: bounds,

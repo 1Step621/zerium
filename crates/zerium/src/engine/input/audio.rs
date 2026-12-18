@@ -136,8 +136,10 @@ impl AudioDecodeSession {
             .link(&pipeline.sink)
             .map_err(|error| MediaError::External(error.to_string()))?;
         let sink_pad = chain[0].static_pad("sink").unwrap();
+        let id = super::discovery::audio_stream_id(&self.asset.path)?;
         source.connect_pad_added(move |_, pad| {
             if !sink_pad.is_linked()
+                && id.matches(pad)
                 && pad.current_caps().is_some_and(|caps| {
                     caps.structure(0)
                         .is_some_and(|structure| structure.name() == "audio/x-raw")

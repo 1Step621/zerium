@@ -21,8 +21,10 @@ use crate::engine::{
 pub(super) mod image;
 mod video;
 
+pub(super) use self::video::VideoLayout;
 pub(crate) use self::video::{
-    PixelPlane, VideoColor, VideoFrame, VideoPixels, YuvFormat, yuv_format,
+    PixelPlane, VideoColor, VideoColorConversion, VideoFrame, VideoGeometry, VideoPixels,
+    YuvConversion, YuvFormat, yuv_format,
 };
 use self::{
     image::{RasterDecodeSession, SequenceDecodeSession, SvgDecodeSession},
@@ -227,6 +229,15 @@ pub(crate) enum FrameData {
 }
 
 impl VisualFrame {
+    fn video(frame: VideoFrame) -> Self {
+        let [width, height] = frame.geometry.display_size();
+        Self {
+            width,
+            height,
+            data: FrameData::Video(Arc::new(frame)),
+        }
+    }
+
     pub(crate) fn rgba(width: u32, height: u32, rgba: impl Into<Arc<[u8]>>) -> Self {
         Self {
             width,
@@ -243,7 +254,7 @@ impl VisualFrame {
             ));
         }
         if let FrameData::Video(video) = &self.data {
-            if video.dimensions() != [self.width, self.height] {
+            if video.geometry.display_size() != [self.width, self.height] {
                 return Err(MediaError::InvalidInput(
                     "Invalid decoded video dimensions".into(),
                 ));

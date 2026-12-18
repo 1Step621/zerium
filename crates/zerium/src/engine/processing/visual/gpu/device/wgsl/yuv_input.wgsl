@@ -1,23 +1,8 @@
-struct Conversion {
-    offset: vec4<f32>,
-    scale: vec4<f32>,
-    red: vec4<f32>,
-    green: vec4<f32>,
-    blue: vec4<f32>,
-    chroma: vec4<f32>,
-    color: VideoColor,
-};
 @group(0) @binding(0) var y_plane: texture_2d<u32>;
 @group(0) @binding(1) var u_plane: texture_2d<u32>;
 @group(0) @binding(2) var v_plane: texture_2d<u32>;
 @group(0) @binding(3) var<storage, read> color_lut: array<f32>;
-@group(0) @binding(4) var<uniform> conversion: Conversion;
-
-@vertex
-fn vertex_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    let positions = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
-    return vec4(positions[index], 0.0, 1.0);
-}
+@group(0) @binding(4) var<uniform> params: YuvInput;
 
 fn load_plane(plane: texture_2d<u32>, position: vec2<i32>) -> f32 {
     let limit = vec2<i32>(textureDimensions(plane)) - vec2(1);
@@ -36,13 +21,13 @@ fn sample_chroma(plane: texture_2d<u32>, position: vec2<f32>) -> f32 {
 
 @fragment
 fn fragment_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let chroma_position = (position.xy - conversion.chroma.zw) / conversion.chroma.xy;
+    let conversion = params.conversion;
+    let point = source_position(position.xy, params.transform);
+    let chroma_position = (point - conversion.chroma.zw) / conversion.chroma.xy;
     let samples = vec3(
-        load_plane(y_plane, vec2<i32>(position.xy)),
+        load_plane(y_plane, vec2<i32>(point)),
         sample_chroma(u_plane, chroma_position),
         sample_chroma(v_plane, chroma_position),
     );
-    let yuv = (samples - conversion.offset.xyz) * conversion.scale.xyz;
-    let rgb = vec3(dot(conversion.red.xyz, yuv), dot(conversion.green.xyz, yuv), dot(conversion.blue.xyz, yuv));
-    return vec4(scene_rgb(rgb, conversion.color), 1.0);
+    return yuv_to_scene(samples, conversion);
 }

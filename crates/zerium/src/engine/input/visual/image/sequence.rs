@@ -210,7 +210,7 @@ impl SequenceDecodeSession {
                     path.display()
                 )));
             }
-            rgba_frame(image.into_rgba8(), cancelled)
+            rgba_frame(image, cancelled)
         })?;
         let start = self.frame_time(index);
         let end = self.frame_time(index + 1);

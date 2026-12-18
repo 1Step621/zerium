@@ -11,6 +11,7 @@ mod audio;
 mod decode;
 mod discovery;
 mod metadata;
+mod stream_selection;
 mod visual;
 
 pub(crate) use self::{
@@ -18,8 +19,9 @@ pub(crate) use self::{
     metadata::{MediaReadings, prepare_import},
     visual::{
         DecodedFrame, FrameCache, FrameData, FrameRequest, FrameSource, PixelPlane,
-        RASTER_CACHE_BYTES, RasterSize, VideoColor, VideoFrame, VideoPixels, VisualDecodeSession,
-        VisualFrame, YuvFormat, yuv_format,
+        RASTER_CACHE_BYTES, RasterSize, VideoColor, VideoColorConversion, VideoFrame,
+        VideoGeometry, VideoPixels, VisualDecodeSession, VisualFrame, YuvConversion, YuvFormat,
+        yuv_format,
     },
 };
 use self::{

@@ -9456,6 +9456,7 @@ dependencies = [
  "half",
  "image",
  "log",
+ "moxcms",
  "mp4",
  "objc2-core-foundation",
  "objc2-core-video",

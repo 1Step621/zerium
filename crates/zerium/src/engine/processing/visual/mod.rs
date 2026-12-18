@@ -7,7 +7,7 @@ pub(crate) use self::{
     gpu::{
         SCENE_FORMAT,
         device::RenderDevice,
-        session::{RenderSession, VideoFrameUploader},
+        session::{OutputRange, RenderSession, VideoFrameUploader},
         texture_2d,
     },
     scene::{DecodeStreamKey, RenderError, RenderScene, RenderSize, SceneEvaluator},

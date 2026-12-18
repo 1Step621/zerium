@@ -8,15 +8,15 @@ use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_video as video;
 use zerium_core::{
-    media::{MediaAsset, MediaKind},
+    media::MediaAsset,
     time::{Frame, FrameRate, Time},
 };
 
 use crate::engine::{
     initialize_gstreamer,
     input::{
-        DecodePipeline, DecodedFrame, FrameData, MediaError, VideoFrame, VisualFrame,
-        configure_decode_source, configure_video_decoders, decode::presentation_time, file_uri,
+        DecodePipeline, DecodedFrame, MediaError, VideoFrame, VisualFrame, configure_decode_source,
+        configure_video_decoders, decode::presentation_time, discovery::VideoStream, file_uri,
     },
 };
 
@@ -28,11 +28,13 @@ pub(super) enum VideoInputMode {
 
 pub(super) struct VideoInput {
     pipeline: DecodePipeline,
+    pub(super) orientation: video::VideoOrientationMethod,
 }
 
 impl VideoInput {
     pub(super) fn open(
         asset: &MediaAsset,
+        stream: VideoStream,
         mode: VideoInputMode,
         cancelled: &AtomicBool,
     ) -> Result<Self, MediaError> {
@@ -53,10 +55,8 @@ impl VideoInput {
             .build()
             .map_err(|error| MediaError::External(error.to_string()))?;
         configure_decode_source(&source, gpu);
-        let (width, height) = match asset.kind {
-            MediaKind::Video { width, height, .. } if width > 0 && height > 0 => (width, height),
-            _ => return Err(MediaError::InvalidInput("Invalid video dimensions".into())),
-        };
+        let orientation = stream.layout.geometry.orientation;
+        let [width, height] = stream.layout.geometry.plane_size;
         let mut chain: Vec<gst::Element> = Vec::new();
         let mut caps = gst::Caps::builder("video/x-raw").features([] as [&str; 0]);
         if gpu {
@@ -79,8 +79,17 @@ impl VideoInput {
                 .field("stream-format", "byte-stream")
                 .field("alignment", "au");
         } else {
+            if stream.layout.interlaced {
+                chain.push(
+                    gst::ElementFactory::make("deinterlace")
+                        .property_from_str("fields", "auto")
+                        .build()
+                        .map_err(|error| MediaError::External(error.to_string()))?,
+                );
+            }
             chain.push(
                 gst::ElementFactory::make("videoconvertscale")
+                    .property("add-borders", false)
                     .build()
                     .map_err(|error| MediaError::External(error.to_string()))?,
             );
@@ -118,6 +127,9 @@ impl VideoInput {
         gst::Element::link_many(&chain).map_err(|error| MediaError::External(error.to_string()))?;
         let first = chain[0].downgrade();
         source.connect_pad_added(move |_, pad| {
+            if !stream.id.matches(pad) {
+                return;
+            }
             if !gpu
                 && pad
                     .current_caps()
@@ -159,13 +171,16 @@ impl VideoInput {
             .pull(true, Some(cancelled))?
             .ok_or_else(|| MediaError::External("Video contains no frames".into()))?;
         if !gpu {
-            Self::frame(sample)?;
+            Self::frame(sample, orientation)?;
         }
         pipeline
             .pipeline
             .set_state(gst::State::Playing)
             .map_err(|error| MediaError::External(error.to_string()))?;
-        Ok(Self { pipeline })
+        Ok(Self {
+            pipeline,
+            orientation,
+        })
     }
 
     pub(super) fn read_sample(
@@ -191,7 +206,10 @@ impl VideoInput {
             .map_err(|error| MediaError::External(error.to_string()))
     }
 
-    fn frame(sample: gst::Sample) -> Result<DecodedFrame, MediaError> {
+    fn frame(
+        sample: gst::Sample,
+        orientation: video::VideoOrientationMethod,
+    ) -> Result<DecodedFrame, MediaError> {
         let caps = sample
             .caps()
             .ok_or_else(|| MediaError::External("Video frame has no format".into()))?;
@@ -214,11 +232,7 @@ impl VideoInput {
                 Time::from_frame(Frame::ONE, rate)
             })
             .max(Time::from(Duration::from_nanos(1)));
-        let frame = VisualFrame {
-            width: info.width(),
-            height: info.height(),
-            data: FrameData::Video(Arc::new(VideoFrame::from_cpu(info, buffer))),
-        };
+        let frame = VisualFrame::video(VideoFrame::from_cpu(info, buffer, orientation)?);
         Ok(DecodedFrame {
             presentation_time,
             end_time: presentation_time + duration,
@@ -243,7 +257,7 @@ impl VideoInput {
             }) {
                 continue;
             }
-            return Self::frame(sample).map(Some);
+            return Self::frame(sample, self.orientation).map(Some);
         }
     }
 }

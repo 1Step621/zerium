@@ -56,7 +56,7 @@ pub(super) fn image_dimensions(path: &Path) -> Result<(u32, u32), MediaError> {
 pub(super) fn decode_image(
     path: &Path,
     cancelled: &AtomicBool,
-) -> Result<DynamicImage, MediaError> {
+) -> Result<image::RgbaImage, MediaError> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(MediaError::Cancelled);
     }
@@ -64,13 +64,53 @@ pub(super) fn decode_image(
     let orientation = decoder
         .orientation()
         .map_err(|error| MediaError::External(error.to_string()))?;
+    let profile = decoder.icc_profile().unwrap_or_else(|error| {
+        log::warn!(
+            "Ignoring unreadable ICC profile in {}: {error}",
+            path.display()
+        );
+        None
+    });
     let mut image = DynamicImage::from_decoder(decoder)
         .map_err(|error| MediaError::External(error.to_string()))?;
     if cancelled.load(Ordering::Relaxed) {
         return Err(MediaError::Cancelled);
     }
     image.apply_orientation(orientation);
+    let image = image.into_rgba8();
+    if let Some(profile) = profile {
+        match to_srgb(&image, &profile) {
+            Ok(Some(converted)) => return Ok(converted),
+            Ok(None) => (),
+            Err(error) => log::warn!(
+                "Ignoring invalid ICC profile in {}: {error}",
+                path.display()
+            ),
+        }
+    }
     Ok(image)
+}
+
+// The raster sampler expects sRGB. Convert before resizing, while leaving
+// alpha untouched. Only apply profiles that describe the decoded RGB samples.
+fn to_srgb(
+    image: &image::RgbaImage,
+    profile: &[u8],
+) -> Result<Option<image::RgbaImage>, moxcms::CmsError> {
+    use moxcms::{ColorProfile, DataColorSpace, Layout};
+    let source = ColorProfile::new_from_slice(profile)?;
+    if source.color_space != DataColorSpace::Rgb {
+        return Ok(None);
+    }
+    let transform = source.create_transform_8bit(
+        Layout::Rgba,
+        &ColorProfile::new_srgb(),
+        Layout::Rgba,
+        Default::default(),
+    )?;
+    let mut output = image::RgbaImage::new(image.width(), image.height());
+    transform.transform(image.as_raw(), output.as_mut())?;
+    Ok(Some(output))
 }
 
 pub(super) fn rgba_frame(
@@ -117,10 +157,9 @@ impl RasterDecodeSession {
             .ok_or_else(|| MediaError::InvalidInput("Invalid image dimensions".into()))?;
         let source = match &self.source {
             Some(source) => source,
-            None => self.source.insert(rgba_frame(
-                decode_image(&self.path, cancelled)?.into_rgba8(),
-                cancelled,
-            )?),
+            None => self
+                .source
+                .insert(rgba_frame(decode_image(&self.path, cancelled)?, cancelled)?),
         };
         if (source.width, source.height) == (width, height) {
             return Ok(source.clone());

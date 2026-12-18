@@ -101,10 +101,10 @@ impl ExportController {
         if self.job.is_some() {
             return;
         }
-        let renderer = match self
-            .render_runtime
-            .update(cx, |backend, _| backend.export_session())
-        {
+        let snapshot = self.editor.read(cx).snapshot();
+        let renderer = match self.render_runtime.update(cx, |backend, _| {
+            backend.export_session(snapshot.export_settings())
+        }) {
             Ok(renderer) => renderer,
             Err(_) => {
                 let message = t!("export.gpu_renderer_unavailable").to_string();
@@ -114,7 +114,6 @@ impl ExportController {
                 return;
             }
         };
-        let snapshot = self.editor.read(cx).snapshot();
         let session = self.session.clone();
         let operation = session.begin_operation(cx, ProjectActivity::Export);
         let cancelled = Arc::new(AtomicBool::new(false));

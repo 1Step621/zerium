@@ -9,7 +9,8 @@ use std::{
 use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_pbutils::{
-    Discoverer, DiscovererInfo, DiscovererResult, prelude::DiscovererStreamInfoExt,
+    Discoverer, DiscovererAudioInfo, DiscovererInfo, DiscovererResult, DiscovererVideoInfo,
+    prelude::DiscovererStreamInfoExt,
 };
 use zerium_core::{
     media::{MediaKind, MediaMetadata, MediaRevision, MediaTarget},
@@ -19,62 +20,102 @@ use zerium_core::{
 use crate::engine::input::{
     MediaError, configure_decode_source, configure_video_decoders, file_uri, initialize_gstreamer,
     read_file_revision,
+    stream_selection::{Selected, StreamId, StreamSelection},
+    visual::VideoLayout,
 };
+
+#[derive(Clone)]
+pub(super) struct VideoStream {
+    pub layout: VideoLayout,
+    pub id: StreamId,
+}
+
+#[derive(Clone)]
+struct Streams {
+    // A malformed video layout must not prevent importing the audio track.
+    video: Option<Result<VideoTrack, MediaError>>,
+    audio: Option<Selected<DiscovererAudioInfo>>,
+    duration: Time,
+}
+
+#[derive(Clone)]
+struct VideoTrack {
+    stream: VideoStream,
+    kind: MediaKind,
+}
+
+impl VideoTrack {
+    fn new(selected: Selected<DiscovererVideoInfo>, duration: Time) -> Result<Self, MediaError> {
+        let video = selected.info;
+        let layout = VideoLayout::new(&video)?;
+        let [width, height] = layout.geometry.display_size();
+        let rate = video.framerate();
+        let frame_rate = u32::try_from(rate.numer())
+            .ok()
+            .zip(u32::try_from(rate.denom()).ok())
+            .and_then(|(numerator, denominator)| FrameRate::new(numerator, denominator));
+
+        let kind = MediaKind::Video {
+            width,
+            height,
+            codec: video.caps().and_then(|caps| {
+                caps.structure(0)
+                    .map(|structure| structure.name().to_string())
+            }),
+            frame_rate,
+            // Discoverer can report 0/1 for variable-rate video and has no
+            // exact frame count. Preserve unknown cadence instead of failing
+            // discovery or inventing a constant frame rate.
+            frame_count: frame_rate
+                .map(|rate| duration.frames(rate).ceil().clamp(1., u64::MAX as f64) as u64),
+        };
+        Ok(Self {
+            stream: VideoStream {
+                layout,
+                id: selected.id,
+            },
+            kind,
+        })
+    }
+}
+
+pub(super) fn video_stream(path: &Path) -> Result<VideoStream, MediaError> {
+    discover(path)?
+        .video
+        .transpose()?
+        .map(|video| video.stream)
+        .ok_or_else(|| MediaError::InvalidInput("Missing video stream".into()))
+}
+
+pub(super) fn audio_stream_id(path: &Path) -> Result<StreamId, MediaError> {
+    discover(path)?
+        .audio
+        .map(|audio| audio.id)
+        .ok_or_else(|| MediaError::InvalidInput("Missing audio stream".into()))
+}
 
 pub(super) fn probe_streams(
     path: &Path,
     target: MediaTarget,
 ) -> Result<Option<MediaMetadata>, MediaError> {
-    let info = discover(path)?;
+    let Streams {
+        video,
+        audio,
+        duration,
+    } = discover(path)?;
     let kind = match target {
-        MediaTarget::Visual => {
-            let Some(video) = info
-                .video_streams()
-                .into_iter()
-                .find(|video| !video.is_image())
-            else {
-                return Ok(None);
-            };
-            let rate = video.framerate();
-            let frame_rate = u32::try_from(rate.numer())
-                .ok()
-                .zip(u32::try_from(rate.denom()).ok())
-                .and_then(|(numerator, denominator)| FrameRate::new(numerator, denominator));
-            let duration = duration(&info)?;
-            MediaKind::Video {
-                width: video.width(),
-                height: video.height(),
-                codec: video.caps().and_then(|caps| {
-                    caps.structure(0)
-                        .map(|structure| structure.name().to_string())
-                }),
-                frame_rate,
-                // Discoverer can report 0/1 for variable-rate video and has no
-                // exact frame count. Preserve unknown cadence instead of failing
-                // discovery or inventing a constant frame rate.
-                frame_count: frame_rate
-                    .map(|rate| duration.frames(rate).ceil().clamp(1., u64::MAX as f64) as u64),
-            }
-        }
-        MediaTarget::Audio => {
-            let Some(audio) = info.audio_streams().into_iter().next() else {
-                return Ok(None);
-            };
-            MediaKind::Audio {
-                channels: Some(audio.channels()).filter(|channels| *channels > 0),
-                sample_rate: Some(audio.sample_rate()).filter(|rate| *rate > 0),
-            }
-        }
+        MediaTarget::Visual => video.transpose()?.map(|video| video.kind),
+        MediaTarget::Audio => audio.map(|track| MediaKind::Audio {
+            channels: Some(track.info.channels()).filter(|channels| *channels > 0),
+            sample_rate: Some(track.info.sample_rate()).filter(|rate| *rate > 0),
+        }),
     };
-    Ok(Some(MediaMetadata {
-        duration: duration(&info)?,
-        kind,
-    }))
+    Ok(kind.map(|kind| MediaMetadata { duration, kind }))
 }
 
 const DISCOVERY_CACHE_ENTRIES: usize = 128;
 
-type Discovery = Arc<OnceLock<Result<DiscovererInfo, MediaError>>>;
+type Discovery = Arc<OnceLock<Result<Streams, MediaError>>>;
 
 struct CachedDiscovery {
     path: PathBuf,
@@ -82,7 +123,7 @@ struct CachedDiscovery {
     discovery: Discovery,
 }
 
-fn discover(path: &Path) -> Result<DiscovererInfo, MediaError> {
+fn discover(path: &Path) -> Result<Streams, MediaError> {
     initialize_gstreamer().map_err(|error| MediaError::External(error.to_string()))?;
     let path =
         std::fs::canonicalize(path).map_err(|error| MediaError::External(error.to_string()))?;
@@ -114,13 +155,16 @@ fn discover(path: &Path) -> Result<DiscovererInfo, MediaError> {
         let started = Instant::now();
         let discoverer = Discoverer::new(gst::ClockTime::from_seconds(10))
             .map_err(|error| MediaError::External(error.to_string()))?;
-        discoverer.connect_source_setup(|_, source| {
+        let preferences = StreamSelection::default();
+        let observer = preferences.clone();
+        discoverer.connect_source_setup(move |_, source| {
             // Discoverer owns the uridecodebin containing this URI source.
             // Metadata probing must not initialize a separate hardware decoder.
             if let Some(bin) = source
                 .parent()
                 .and_then(|parent| parent.downcast::<gst::Bin>().ok())
             {
+                observer.observe(&bin);
                 configure_decode_source(bin.upcast_ref(), false);
                 configure_video_decoders(&bin);
             }
@@ -140,7 +184,14 @@ fn discover(path: &Path) -> Result<DiscovererInfo, MediaError> {
             started.elapsed(),
             path.display()
         );
-        Ok(info)
+        let duration = duration(&info)?;
+        Ok(Streams {
+            video: preferences
+                .preferred(info.video_streams(), |v| !v.is_image())
+                .map(|track| VideoTrack::new(track, duration)),
+            audio: preferences.preferred(info.audio_streams(), |_| true),
+            duration,
+        })
     });
     match result {
         Ok(info) => Ok(info.clone()),
@@ -155,7 +206,7 @@ fn discover(path: &Path) -> Result<DiscovererInfo, MediaError> {
     }
 }
 
-fn duration(info: &gstreamer_pbutils::DiscovererInfo) -> Result<Time, MediaError> {
+fn duration(info: &DiscovererInfo) -> Result<Time, MediaError> {
     info.duration()
         .filter(|duration| !duration.is_zero())
         .map(|duration| Time::from(Duration::from_nanos(duration.nseconds())))
