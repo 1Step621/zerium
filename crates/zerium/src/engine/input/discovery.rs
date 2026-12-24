@@ -165,6 +165,7 @@ fn discover(path: &Path) -> Result<Streams, MediaError> {
                 .and_then(|parent| parent.downcast::<gst::Bin>().ok())
             {
                 observer.observe(&bin);
+                expose_metadata_tracks(&bin);
                 configure_decode_source(bin.upcast_ref(), false);
                 configure_video_decoders(&bin);
             }
@@ -204,6 +205,21 @@ fn discover(path: &Path) -> Result<Streams, MediaError> {
             Err(error.clone())
         }
     }
+}
+
+// Expose timed metadata (e.g. Sony rtmd) as-is. Looking for a decoder for
+// these tracks can turn an otherwise successful discovery into MissingPlugins.
+fn expose_metadata_tracks(bin: &gst::Bin) {
+    if gst::glib::subclass::SignalId::lookup("autoplug-continue", bin.type_()).is_none() {
+        return;
+    }
+    bin.connect("autoplug-continue", false, |values| {
+        let caps = values[2].get::<gst::Caps>().expect("stream caps");
+        let metadata = caps
+            .structure(0)
+            .is_some_and(|s| s.name().starts_with("meta/"));
+        Some((!metadata).to_value())
+    });
 }
 
 fn duration(info: &DiscovererInfo) -> Result<Time, MediaError> {
