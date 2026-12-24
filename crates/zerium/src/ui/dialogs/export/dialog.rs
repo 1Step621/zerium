@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 use ::ui::{
     ContextModal as _, Disableable as _, IconName, Sizable as _, StyledExt as _,
@@ -9,10 +12,10 @@ use gpui::{App, Context, Entity, Window, div, prelude::*};
 use rust_i18n::t;
 use zerium_core::{
     project::{AudioCodec, ExportColorRange, ExportContainer, ExportSettings},
-    time::Time,
+    time::{Frame, Time},
 };
 
-use super::{ExportDialog, resolution::ResolutionInput};
+use super::{ExportDialog, range::RangeInput, resolution::ResolutionInput};
 use crate::{
     app::{
         export::ExportTarget,
@@ -21,8 +24,38 @@ use crate::{
     ui::components::form::{form_dialog, form_fields, form_row},
 };
 
+#[derive(Clone)]
+struct ExportDraft {
+    destination: Entity<PathBuf>,
+    resolution: Entity<ResolutionInput>,
+    range: Option<Entity<RangeInput>>,
+}
+
+impl ExportDraft {
+    fn target(
+        &self,
+        settings: &ExportSettings,
+        end: Frame,
+        cx: &App,
+    ) -> Result<ExportTarget, String> {
+        Ok(ExportTarget {
+            path: self.destination.read(cx).clone(),
+            resolution: self.resolution.read(cx).value(settings, cx)?,
+            frames: match &self.range {
+                Some(input) => input.read(cx).value(cx)?,
+                None => Frame::ZERO..end,
+            },
+        })
+    }
+}
+
 impl ExportDialog {
-    pub(crate) fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_dialog(
+        &mut self,
+        selected: Option<Range<Frame>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.destination_task.is_some() || self.export.read(cx).progress().is_some() {
             return;
         }
@@ -33,9 +66,14 @@ impl ExportDialog {
         let duration_label = format_duration(Time::from_frame(frame_count, frame_rate));
         let frame_rate_label = format!("{:.2} fps", frame_rate.fps());
         let settings = editor.export_settings().clone();
-        let resolution = cx.new(|cx| ResolutionInput::new(resolution, &settings, window, cx));
         let output = self.output_path(cx);
-        let destination = cx.new(|_| output);
+        let draft = ExportDraft {
+            destination: cx.new(|_| output),
+            resolution: cx.new(|cx| ResolutionInput::new(resolution, &settings, window, cx)),
+            range: selected.map(|frames| {
+                cx.new(|cx| RangeInput::new(frames, frame_count, frame_rate, window, cx))
+            }),
+        };
         let format_label = if settings.container == ExportContainer::Gif {
             settings.container.to_string()
         } else {
@@ -46,17 +84,21 @@ impl ExportDialog {
         let session_id = self.session.read(cx).id();
         window.open_modal(cx, move |modal: Modal, window, cx| {
             let export = controller.read(cx);
-            let output = destination.read(cx).display().to_string();
+            let output = draft.destination.read(cx).display().to_string();
             let busy =
                 export.destination_task.is_some() || export.export.read(cx).progress().is_some();
             let destination_controller = controller.clone();
             let confirm_controller = controller.clone();
-            let confirm_destination = destination.clone();
-            let confirm_resolution = resolution.clone();
-            let destination_draft = destination.clone();
+            let confirm = draft.clone();
+            let destination_draft = draft.destination.clone();
             form_dialog(
                 modal,
-                t!("export.title").to_string(),
+                if draft.range.is_some() {
+                    t!("export.range_title")
+                } else {
+                    t!("export.title")
+                }
+                .to_string(),
                 crate::ui::theme::FONT_FAMILY,
                 window,
             )
@@ -77,18 +119,14 @@ impl ExportDialog {
                         return false;
                     }
                     let settings = controller.editor.read(cx).export_settings();
-                    let resolution = match confirm_resolution.read(cx).value(settings, cx) {
-                        Ok(size) => size,
+                    let target = match confirm.target(settings, frame_count, cx) {
+                        Ok(target) => target,
                         Err(error) => {
                             controller.notifications.update(cx, |notifications, cx| {
                                 notifications.push(error, cx);
                             });
                             return false;
                         }
-                    };
-                    let target = ExportTarget {
-                        path: confirm_destination.read(cx).clone(),
-                        resolution,
                     };
                     controller.request_export(target, window, cx)
                 })
@@ -128,19 +166,26 @@ impl ExportDialog {
                     )
                     .child(form_row(
                         t!("export.resolution").to_string(),
-                        resolution.clone(),
+                        draft.resolution.clone(),
                     ))
+                    .child(
+                        form_row(
+                            t!("export.frame_rate").to_string(),
+                            frame_rate_label.clone(),
+                        )
+                        .min_h_0(),
+                    )
+                    .child(match &draft.range {
+                        Some(input) => input.clone().into_any_element(),
+                        None => form_row(t!("export.duration").to_string(), duration_label.clone())
+                            .min_h_0()
+                            .into_any_element(),
+                    })
                     .children(
-                        [
-                            (
-                                t!("export.frame_rate").to_string(),
-                                frame_rate_label.clone(),
-                            ),
-                            (t!("export.duration").to_string(), duration_label.clone()),
-                        ]
-                        .into_iter()
-                        .chain(format_details.iter().cloned())
-                        .map(|(label, value)| form_row(label, value).min_h_0()),
+                        format_details
+                            .iter()
+                            .cloned()
+                            .map(|(label, value)| form_row(label, value).min_h_0()),
                     ),
             )
         });
@@ -271,7 +316,7 @@ impl ExportDialog {
     }
 }
 
-fn format_duration(time: Time) -> String {
+pub(super) fn format_duration(time: Time) -> String {
     let total_millis = (time.get().max(0.) * 1_000.).round() as u64;
     let hours = total_millis / 3_600_000;
     let minutes = total_millis % 3_600_000 / 60_000;

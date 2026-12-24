@@ -15,7 +15,8 @@ use crate::{
     app::transport::TransportMode,
     ui::{
         components::{
-            input::choice::choice_menu, operation_hints::OperationHintExt as _,
+            input::choice::choice_menu,
+            operation_hints::{Hint, OperationHintExt as _},
             pane::PANE_HEADER_HEIGHT,
         },
         panels::timeline::{LAYER_HEADER_WIDTH, Timeline, time_grid, viewport::TimelineViewport},
@@ -39,7 +40,7 @@ impl Timeline {
         ruler_ticks: Rc<Vec<(String, f32)>>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (active_scene_name, scenes, active_scene_id) = {
+        let (active_scene_name, scenes, active_scene_id, can_select) = {
             let editor = self.editor.read(cx);
             (
                 editor.active_scene().name().to_owned(),
@@ -49,8 +50,16 @@ impl Timeline {
                     .map(|scene| (scene.id(), scene.name().to_owned()))
                     .collect::<Vec<_>>(),
                 editor.active_scene_id(),
+                Self::time_selection_limit(editor).is_some(),
             )
         };
+        let select_hint = can_select.then(|| {
+            Hint::gesture(
+                t!("hints.right_drag").to_string(),
+                t!("hints.select_time").to_string(),
+                gpui::Modifiers::default(),
+            )
+        });
         let ruler_ticks = ruler_ticks.as_ref().clone();
         let mut label_width = 0;
         let active_scene_label = active_scene_name
@@ -142,6 +151,14 @@ impl Timeline {
                     .h_full()
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::begin_playhead_scrub))
+                    .when(can_select, |track| {
+                        track.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, event, window, cx| {
+                                this.begin_time_selection(None, event, window, cx);
+                            }),
+                        )
+                    })
                     .on_scroll_wheel(cx.listener(Self::on_track_scroll))
                     .child(
                         div()
@@ -167,7 +184,11 @@ impl Timeline {
                         self.stretch_marker(colors, viewport_width, cx),
                         |this, marker| this.child(marker),
                     )
-                    .operation_hints(super::scroll_hints()),
+                    .when_some(
+                        self.range_marker(colors.primary, viewport_width, cx),
+                        |track, marker| track.child(marker),
+                    )
+                    .operation_hints(select_hint.into_iter().chain(super::scroll_hints())),
             )
     }
 }

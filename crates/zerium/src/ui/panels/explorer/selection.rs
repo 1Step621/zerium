@@ -6,11 +6,11 @@ use gpui::{
     prelude::*,
 };
 
-use crate::ui::{components::selection::SelectionMarquee, panels::explorer::Explorer};
+use crate::ui::{components::selection::SelectionGesture, panels::explorer::Explorer};
 
 #[derive(Clone, Debug)]
 pub(crate) struct ExplorerMarquee {
-    geometry: SelectionMarquee,
+    geometry: SelectionGesture,
     baseline: HashSet<PathBuf>,
 }
 
@@ -48,7 +48,7 @@ impl Explorer {
             HashSet::new()
         };
         self.marquee = Some(ExplorerMarquee {
-            geometry: SelectionMarquee::new(event.position),
+            geometry: SelectionGesture::new(event.position),
             baseline,
         });
         cx.notify();

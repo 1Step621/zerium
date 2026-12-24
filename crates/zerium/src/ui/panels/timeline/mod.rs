@@ -7,7 +7,7 @@ mod rows;
 pub(crate) mod time_grid;
 mod viewport;
 
-use std::{collections::HashSet, rc::Rc};
+use std::{collections::HashSet, ops::Range, rc::Rc};
 
 use dope_sheet::StopSelection;
 use gpui::{
@@ -15,14 +15,17 @@ use gpui::{
     UniformListScrollHandle,
 };
 use rows::{TimelineRow, TimelineRows};
-use zerium_core::project::{ItemId, LayerId, TimelineEditor};
+use zerium_core::{
+    project::{ItemId, LayerId, TimelineEditor},
+    time::Frame,
+};
 
 use self::{
     interaction::{
         DragEdit,
         context_menu::{ContextTarget, TimelineContextMenu},
         drop::FileDropTarget,
-        selection::MarqueeSelection,
+        selection::SelectionDrag,
     },
     render::{
         ruler::{grid_canvas, timeline_grid},
@@ -60,7 +63,8 @@ pub(crate) struct Timeline {
     file_drop_target: Option<FileDropTarget>,
     file_drop_error: Option<SharedString>,
     drag: Option<DragEdit>,
-    marquee_selection: Option<MarqueeSelection>,
+    selection_drag: Option<SelectionDrag>,
+    time_selection: Option<Range<Frame>>,
     context_menu: Option<TimelineContextMenu>,
     expanded_layers: HashSet<LayerId>,
     last_item_selection: HashSet<(ItemId, LayerId)>,
@@ -90,7 +94,9 @@ impl Timeline {
         let subscriptions = vec![
             cx.observe(&editor, |this, editor, cx| {
                 this.sync_scope(cx);
-                this.drag.take_if(|drag| !drag.is_current(editor.read(cx)));
+                let editor = editor.read(cx);
+                this.sync_time_selection(editor);
+                this.drag.take_if(|drag| !drag.is_current(editor));
                 cx.notify();
             }),
             cx.observe(&transport, |_, _, cx| cx.notify()),
@@ -111,7 +117,8 @@ impl Timeline {
             file_drop_target: None,
             file_drop_error: None,
             drag: None,
-            marquee_selection: None,
+            selection_drag: None,
+            time_selection: None,
             context_menu: None,
             expanded_layers: HashSet::new(),
             last_item_selection: HashSet::new(),
@@ -132,7 +139,8 @@ impl Timeline {
         self.context_target = None;
         self.cursor_layer = None;
         self.file_drop_target = None;
-        self.marquee_selection = None;
+        self.selection_drag = None;
+        self.time_selection = None;
         self.context_menu = None;
         self.expanded_layers.clear();
         self.last_item_selection.clear();

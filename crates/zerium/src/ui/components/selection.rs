@@ -1,14 +1,14 @@
-//! Pointer geometry shared by rectangular selections; panels own selection rules.
+//! Pointer geometry and drag threshold shared by selection gestures.
 use gpui::{Bounds, Pixels, Point};
 
 #[derive(Clone, Debug)]
-pub(crate) struct SelectionMarquee {
+pub(crate) struct SelectionGesture {
     origin: Point<Pixels>,
     current: Point<Pixels>,
     active: bool,
 }
 
-impl SelectionMarquee {
+impl SelectionGesture {
     pub(crate) fn new(origin: Point<Pixels>) -> Self {
         Self {
             origin,

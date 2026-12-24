@@ -6,8 +6,9 @@ mod item;
 mod navigation;
 pub(crate) mod playback;
 pub(crate) mod scene;
-pub(crate) mod selection;
+pub(super) mod selection;
 mod stretch;
+mod time_range;
 
 use gpui::{
     App, Context, CursorStyle, DragMoveEvent, Empty, Entity, EntityId, Modifiers, MouseButton,

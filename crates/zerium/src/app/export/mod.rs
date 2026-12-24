@@ -4,6 +4,7 @@ pub(crate) use error::ExportError;
 pub(crate) mod controller;
 use std::{
     collections::HashMap,
+    ops::Range,
     path::PathBuf,
     sync::{
         Arc,
@@ -67,6 +68,14 @@ fn gpu_operation<T>(
 pub(crate) struct ExportTarget {
     pub(crate) path: PathBuf,
     pub(crate) resolution: ProjectResolution,
+    /// Main timeline frames, with an exclusive end. Encoder indices start at zero.
+    pub(crate) frames: Range<Frame>,
+}
+
+impl ExportTarget {
+    fn frame_count(&self) -> u64 {
+        (self.frames.end - self.frames.start).get().max(0) as u64
+    }
 }
 
 enum ExportEvent {
@@ -178,10 +187,15 @@ fn export_timeline(
     let settings = timeline.export_settings().clone();
     settings.validate()?;
     settings.validate_resolution(target.resolution)?;
-    let frame_count = timeline.end_frame_exclusive().get() as u64;
-    if frame_count == 0 {
+    let end = timeline.end_frame_exclusive();
+    if end == Frame::ZERO {
         return Err(ExportError::EmptyTimeline);
     }
+    if target.frames.start < Frame::ZERO || target.frames.is_empty() || target.frames.end > end {
+        return Err(ExportError::InvalidRange);
+    }
+    let frame_count = target.frame_count();
+    let frames_to_decode = target.frames.clone();
     let timeline = refresh_media(timeline, settings.exports_audio())?;
     let frame_rate = timeline.frame_rate();
     let size = RenderSize::from(target.resolution);
@@ -219,7 +233,7 @@ fn export_timeline(
             .name("zerium-export-encoder".to_owned())
             .spawn_scoped(scope, move || {
                 let result = write_output(
-                    target.path,
+                    target,
                     video_settings,
                     video_frames,
                     audio_graph,
@@ -246,7 +260,7 @@ fn export_timeline(
                     timeline,
                     &decode_gpu,
                     size,
-                    frame_count,
+                    frames_to_decode,
                     decoded_scenes_tx,
                     cancelled,
                 )
@@ -328,17 +342,18 @@ fn decode_scenes(
     timeline: TimelineSnapshot,
     gpu: &GpuContext,
     size: RenderSize,
-    frame_count: u64,
+    frames: Range<Frame>,
     scenes: mpsc::SyncSender<Result<(u64, RenderScene), ExportError>>,
     cancelled: &AtomicBool,
 ) {
     let mut decoders = HashMap::<DecodeStreamKey, VisualDecodeSession>::new();
     let mut evaluator = SceneEvaluator::new(CalculationPolicy::Report);
-    for frame_index in 0..frame_count {
+    for position in frames.start.get()..frames.end.get() {
         if cancelled.load(Ordering::Relaxed) {
             break;
         }
-        let frame = Frame::new(frame_index);
+        let frame = Frame::new(position);
+        let frame_index = (frame - frames.start).get() as u64;
         let render_time = Time::from_frame(frame, timeline.frame_rate());
         let mut active_streams = std::collections::HashSet::new();
         let result = gpu_operation(gpu, || {
@@ -370,7 +385,7 @@ fn send_frame(
 }
 
 fn write_output(
-    output: PathBuf,
+    target: ExportTarget,
     video_settings: EncodingSettings,
     frames: mpsc::Receiver<WriterMessage>,
     mut audio_graph: Option<AudioTimelineGraph>,
@@ -380,6 +395,7 @@ fn write_output(
     if cancelled.load(Ordering::Relaxed) {
         return Err(ExportError::Cancelled);
     }
+    let output = target.path;
     let transaction = AtomicFileTransaction::new(&output).map_err(|error| ExportError::Io {
         action: "create output temporary file",
         path: output.clone(),
@@ -411,7 +427,7 @@ fn write_output(
         let index = frame.index;
         encoder.write_video(frame).map_err(ExportError::from)?;
         if let Some(audio_graph) = &mut audio_graph {
-            let audio = audio_graph.render_frame(Frame::new(index))?;
+            let audio = audio_graph.render_frame(target.frames.start + Frame::new(index))?;
             encoder.write_audio(&audio).map_err(ExportError::from)?;
         }
     }

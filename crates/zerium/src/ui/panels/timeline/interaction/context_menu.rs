@@ -19,16 +19,13 @@ use crate::{
         components::search_picker::{SearchPicker, SearchPickerEntry},
         panels::{
             animation::animation_stop_add_menu,
-            timeline::{
-                Timeline, TimelineRow, interaction::clipboard::selected_items_layer,
-                layer_scroll_base,
-            },
+            timeline::{Timeline, interaction::clipboard::selected_items_layer, layer_scroll_base},
         },
     },
 };
 
 impl Timeline {
-    pub(crate) fn open_animation_context_menu(
+    pub(super) fn open_animation_context_menu(
         &mut self,
         address: &ScalarAddress,
         stop: Option<usize>,
@@ -282,20 +279,14 @@ impl Timeline {
         self.open_item_picker(position, window, cx);
     }
 
-    pub(crate) fn open_context_menu(
+    pub(super) fn open_track_menu(
         &mut self,
         layer_index: usize,
-        pointer_x: Pixels,
         position: gpui::Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(TimelineRow::Property(row)) = self.row_at_position(position) {
-            let address = row.address.clone();
-            self.open_animation_context_menu(&address, None, position, window, cx);
-            return;
-        }
-        self.prepare_context_target(layer_index, pointer_x, window, cx);
+        self.prepare_context_target(layer_index, position.x, window, cx);
         let target_item = self.context_target.and_then(|target| target.item);
         let can_group = !self.editor.read(cx).selected_item_ids().is_empty();
         let can_paste = self.can_paste_items(cx);
@@ -375,6 +366,38 @@ impl Timeline {
             self.open_item_picker(position, window, cx);
             return;
         };
+        self.show_context_menu(menu, position, None, window, cx);
+    }
+
+    pub(super) fn open_range_menu(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(range) = &self.time_selection else {
+            return;
+        };
+        let frame = self.pointer_frame(f32::from(position.x), window);
+        // Both handles belong to the menu hit area, including the exclusive end.
+        if !(range.start..=range.end).contains(&frame) {
+            return;
+        }
+        let timeline = cx.entity().downgrade();
+        let focus = self.focus_handle.clone();
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+            menu.action_context(focus)
+                .menu(
+                    t!("context.export_range").to_string(),
+                    Box::new(crate::app::actions::ExportSelectedRange),
+                )
+                .menu_handler(t!("context.clear_range").to_string(), move |_, cx| {
+                    let _ = timeline.update(cx, |this, cx| {
+                        this.clear_time_selection();
+                        cx.notify();
+                    });
+                })
+        });
         self.show_context_menu(menu, position, None, window, cx);
     }
 

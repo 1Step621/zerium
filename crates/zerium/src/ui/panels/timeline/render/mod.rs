@@ -19,6 +19,8 @@ mod capture;
 mod item;
 mod layer;
 mod playhead;
+mod selection;
+mod time_range;
 
 use std::{collections::HashSet, rc::Rc};
 
@@ -196,8 +198,13 @@ impl Render for Timeline {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if let ("escape", Some(selection)) =
-                    (event.keystroke.key.as_str(), &mut this.stop_selection)
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+                if this.clear_time_selection() {
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if let Some(selection) = &mut this.stop_selection
                     && !selection.keys.is_empty()
                 {
                     selection.keys.clear();
@@ -230,7 +237,7 @@ impl Render for Timeline {
             )
             .when_some(capture_ranges, |this, ranges| this.child(ranges))
             .when_some(stretch_overlay, |this, marker| this.child(marker))
-            .child(self.marquee_overlay(colors, cx))
+            .child(self.selection_overlay(colors, cx))
             .when_some(playhead_overlay, |this, playhead| this.child(playhead))
             .when_some(
                 self.context_menu_overlay(colors, cx.entity()),

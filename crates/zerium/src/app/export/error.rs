@@ -22,6 +22,8 @@ pub(crate) enum ExportError {
     InvalidSettings(#[from] ExportSettingsError),
     #[error("There are no items to export on the timeline")]
     EmptyTimeline,
+    #[error("The export range is empty or outside the timeline")]
+    InvalidRange,
     #[error(transparent)]
     Media(#[from] MediaError),
     #[error(transparent)]

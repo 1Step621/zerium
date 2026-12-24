@@ -1,94 +1,50 @@
 use std::collections::HashSet;
 
-use ::ui::ThemeColor;
 use gpui::{
-    Bounds, ClickEvent, Context, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Window, canvas, point, prelude::*, px, quad, size,
+    Bounds, ClickEvent, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Window, point, px, size,
 };
-use zerium_core::project::{ItemId, LayerId, ScalarAddress};
+use zerium_core::{
+    project::{ItemId, LayerId, ScalarAddress},
+    time::Frame,
+};
 
 use crate::{
     app::project::TimelineEditorEntityExt as _,
     ui::{
-        components::selection::SelectionMarquee,
+        components::selection::SelectionGesture,
         panels::timeline::{LAYER_HEIGHT, StopSelection, Timeline, TimelineRow, layer_scroll_base},
     },
 };
 
-#[derive(Clone)]
-enum MarqueeBaseline {
-    Items(HashSet<ItemId>),
-    Stops(StopSelection),
+pub(super) enum SelectionTarget {
+    Items {
+        layer_index: usize,
+        baseline: HashSet<ItemId>,
+    },
+    Stops {
+        address: ScalarAddress,
+        stop: Option<usize>,
+        baseline: StopSelection,
+    },
+    TimeRange {
+        anchor: Frame,
+    },
 }
 
-pub(crate) struct MarqueeSelection {
-    layer_index: usize,
+pub(in crate::ui::panels::timeline) struct SelectionDrag {
     button: MouseButton,
-    stop: Option<(ScalarAddress, usize)>,
-    geometry: SelectionMarquee,
-    baseline: MarqueeBaseline,
+    gesture: SelectionGesture,
+    target: SelectionTarget,
 }
 
-fn is_marquee_pointer_down(event: &MouseDownEvent) -> bool {
-    event.button == MouseButton::Right
-        || (event.button == MouseButton::Left && event.modifiers.control)
+impl SelectionDrag {
+    pub(super) fn is_time_range(&self) -> bool {
+        matches!(self.target, SelectionTarget::TimeRange { .. })
+    }
 }
 
 impl Timeline {
-    pub(crate) fn begin_stop_context_menu(
-        &mut self,
-        address: ScalarAddress,
-        stop: usize,
-        event: &MouseDownEvent,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(layer) = self.editor.read(cx).item_layer(address.item_id()) else {
-            return;
-        };
-        self.begin_marquee_selection(layer.get() as usize, event, cx);
-        if let Some(marquee) = self.marquee_selection.as_mut() {
-            marquee.stop = Some((address, stop));
-        }
-    }
-
-    fn begin_marquee_selection(
-        &mut self,
-        layer_index: usize,
-        event: &MouseDownEvent,
-        cx: &mut Context<Self>,
-    ) {
-        self.context_menu = None;
-        let baseline = if let Some(TimelineRow::Property(_)) = self.row_at_position(event.position)
-        {
-            let mut selection = self.edit_stops(cx).clone();
-            if !event.modifiers.shift {
-                selection.keys.clear();
-            }
-            MarqueeBaseline::Stops(selection)
-        } else {
-            self.stop_selection = None;
-            MarqueeBaseline::Items(if event.modifiers.shift {
-                self.editor
-                    .read(cx)
-                    .selected_item_ids()
-                    .into_iter()
-                    .collect()
-            } else {
-                HashSet::new()
-            })
-        };
-        let position = event.position;
-        self.marquee_selection = Some(MarqueeSelection {
-            layer_index,
-            button: event.button,
-            stop: None,
-            geometry: SelectionMarquee::new(position),
-            baseline,
-        });
-        cx.notify();
-        cx.stop_propagation();
-    }
-
     pub(crate) fn begin_track_interaction(
         &mut self,
         layer_index: usize,
@@ -97,151 +53,193 @@ impl Timeline {
         cx: &mut Context<Self>,
     ) {
         self.cursor_layer = Some(LayerId::new(layer_index as u64));
-        if is_marquee_pointer_down(event) {
-            self.begin_marquee_selection(layer_index, event, cx);
-        } else {
+        if event.button == MouseButton::Left && !event.modifiers.control {
             self.stop_selection = None;
             self.begin_playhead_scrub(event, window, cx);
+            return;
         }
-    }
-
-    fn update_marquee_selection(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
-        let Some(marquee) = &mut self.marquee_selection else {
-            return false;
+        if let Some(TimelineRow::Property(row)) = self.row_at_position(event.position) {
+            self.begin_stop_selection(row.address.clone(), None, event, cx);
+            return;
+        }
+        self.stop_selection = None;
+        let baseline = if event.modifiers.shift {
+            self.editor
+                .read(cx)
+                .selected_item_ids()
+                .into_iter()
+                .collect()
+        } else {
+            HashSet::new()
         };
-        if event.pressed_button != Some(marquee.button) {
-            self.marquee_selection = None;
-            cx.notify();
-            return true;
-        }
-        marquee.geometry.update(event.position);
-        if marquee.geometry.is_active() {
-            let bounds = marquee.geometry.bounds();
-            let baseline = marquee.baseline.clone();
-            self.apply_marquee_selection(bounds, baseline, cx);
-            cx.notify();
-        }
-        true
+        self.begin_selection(
+            SelectionTarget::Items {
+                layer_index,
+                baseline,
+            },
+            event,
+            cx,
+        );
     }
 
-    fn apply_marquee_selection(
+    pub(crate) fn begin_stop_selection(
         &mut self,
-        selection_bounds: Bounds<Pixels>,
-        baseline: MarqueeBaseline,
+        address: ScalarAddress,
+        stop: Option<usize>,
+        event: &MouseDownEvent,
         cx: &mut Context<Self>,
     ) {
-        let mut selected = match baseline {
-            MarqueeBaseline::Stops(baseline) => {
-                self.apply_stop_marquee(selection_bounds, baseline, cx);
-                return;
-            }
-            MarqueeBaseline::Items(baseline) => baseline,
+        let mut baseline = self.edit_stops(cx).clone();
+        if !event.modifiers.shift {
+            baseline.keys.clear();
+        }
+        self.begin_selection(
+            SelectionTarget::Stops {
+                address,
+                stop,
+                baseline,
+            },
+            event,
+            cx,
+        );
+    }
+
+    pub(super) fn begin_selection(
+        &mut self,
+        target: SelectionTarget,
+        event: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = None;
+        self.selection_drag = Some(SelectionDrag {
+            button: event.button,
+            gesture: SelectionGesture::new(event.position),
+            target,
+        });
+        cx.notify();
+        cx.stop_propagation();
+    }
+
+    pub(crate) fn move_selection(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = &self.selection_drag else {
+            return;
         };
-        self.stop_selection = None;
-        let list_bounds = layer_scroll_base(&self.layer_scroll).bounds();
+        if event.pressed_button == Some(drag.button) {
+            self.update_selection(event.position, event.modifiers.alt, window, cx);
+        } else {
+            self.selection_drag = None;
+        }
+        cx.notify();
+        cx.stop_propagation();
+    }
+
+    pub(crate) fn finish_selection(
+        &mut self,
+        event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .selection_drag
+            .as_ref()
+            .is_none_or(|drag| drag.button != event.button)
+        {
+            return;
+        }
+        self.update_selection(event.position, event.modifiers.alt, window, cx);
+        if let Some(drag) = self.selection_drag.take()
+            && !drag.gesture.is_active()
+        {
+            let position = drag.gesture.origin();
+            match (drag.button, drag.target) {
+                (MouseButton::Right, SelectionTarget::Items { layer_index, .. }) => {
+                    self.open_track_menu(layer_index, position, window, cx);
+                }
+                (MouseButton::Right, SelectionTarget::Stops { address, stop, .. }) => {
+                    self.open_animation_context_menu(&address, stop, position, window, cx);
+                }
+                (MouseButton::Right, SelectionTarget::TimeRange { .. }) => {
+                    self.open_range_menu(position, window, cx);
+                }
+                (_, SelectionTarget::Stops { baseline, .. }) => {
+                    self.stop_selection = Some(baseline)
+                }
+                _ => {}
+            }
+        }
+        cx.notify();
+        cx.stop_propagation();
+    }
+
+    fn update_selection(
+        &mut self,
+        position: Point<Pixels>,
+        unsnapped: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = &mut self.selection_drag else {
+            return;
+        };
+        drag.gesture.update(position);
+        if !drag.gesture.is_active() {
+            return;
+        }
+        match &drag.target {
+            SelectionTarget::Items { baseline, .. } => {
+                let bounds = drag.gesture.bounds();
+                let selected = baseline.clone();
+                self.apply_item_marquee(bounds, selected, cx);
+            }
+            SelectionTarget::Stops { baseline, .. } => {
+                let bounds = drag.gesture.bounds();
+                let selection = baseline.clone();
+                self.apply_stop_marquee(bounds, selection, cx);
+            }
+            SelectionTarget::TimeRange { anchor } => {
+                let anchor = *anchor;
+                self.apply_time_selection(anchor, position.x, unsnapped, window, cx);
+            }
+        }
+    }
+
+    pub(crate) fn marquee_bounds(&self) -> Option<Bounds<Pixels>> {
+        let drag = self.selection_drag.as_ref()?;
+        if drag.is_time_range() || !drag.gesture.is_active() {
+            return None;
+        }
+        let bounds = drag.gesture.bounds().intersect(&self.track_bounds());
+        (!bounds.is_empty()).then_some(bounds)
+    }
+
+    fn apply_item_marquee(
+        &mut self,
+        selection_bounds: Bounds<Pixels>,
+        mut selected: HashSet<ItemId>,
+        cx: &mut Context<Self>,
+    ) {
         let track_bounds = self.track_bounds();
-        let layer_offset = f32::from(layer_scroll_base(&self.layer_scroll).offset().y);
+        let origin = track_bounds.origin + layer_scroll_base(&self.layer_scroll).offset();
         let editor = self.editor.read(cx);
         for (layer, item) in editor.items_with_layers() {
-            let left = f32::from(track_bounds.origin.x) + self.viewport.x_at_frame(item.start());
-            let right =
-                f32::from(track_bounds.origin.x) + self.viewport.x_at_frame(item.end_exclusive());
-            let top = f32::from(list_bounds.origin.y)
-                + self.rows.layer_row(layer) as f32 * LAYER_HEIGHT
-                + layer_offset;
-            let item_bounds = Bounds {
-                origin: point(px(left), px(top)),
-                size: size(px((right - left).max(1.)), px(LAYER_HEIGHT)),
-            };
+            let left = self.viewport.x_at_frame(item.start());
+            let right = self.viewport.x_at_frame(item.end_exclusive());
+            let top = self.rows.layer_row(layer) as f32 * LAYER_HEIGHT;
+            let item_bounds = Bounds::new(
+                origin + point(px(left), px(top)),
+                size(px((right - left).max(1.)), px(LAYER_HEIGHT)),
+            );
             if item_bounds.intersects(&track_bounds) && item_bounds.intersects(&selection_bounds) {
                 selected.insert(item.id());
             }
         }
         self.editor
             .update_if_changed(cx, |editor| editor.select_items(selected));
-    }
-
-    fn finish_marquee_selection(
-        &mut self,
-        event: &MouseUpEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(mut marquee) = self
-            .marquee_selection
-            .take_if(|marquee| marquee.button == event.button)
-        else {
-            return false;
-        };
-        marquee.geometry.update(event.position);
-        if marquee.geometry.is_active() {
-            self.apply_marquee_selection(marquee.geometry.bounds(), marquee.baseline, cx);
-        } else if marquee.button == MouseButton::Right {
-            let position = marquee.geometry.origin();
-            if let Some((address, stop)) = marquee.stop {
-                self.open_animation_context_menu(&address, Some(stop), position, window, cx);
-            } else {
-                self.open_context_menu(marquee.layer_index, position.x, position, window, cx);
-            }
-        } else if let MarqueeBaseline::Stops(baseline) = marquee.baseline {
-            self.stop_selection = Some(baseline);
-        }
-        cx.notify();
-        true
-    }
-
-    pub(crate) fn marquee_overlay(
-        &self,
-        colors: ThemeColor,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let selection = self
-            .marquee_selection
-            .as_ref()
-            .filter(|marquee| marquee.geometry.is_active())
-            .map(|marquee| marquee.geometry.bounds().intersect(&self.track_bounds()))
-            .filter(|bounds| !bounds.is_empty());
-        let timeline = cx.entity();
-        canvas(
-            |_, _, _| (),
-            move |_, _, window, _| {
-                if let Some(bounds) = selection {
-                    window.paint_quad(quad(
-                        bounds,
-                        px(0.),
-                        colors.primary.opacity(0.12),
-                        px(1.),
-                        colors.primary,
-                        Default::default(),
-                    ));
-                }
-                // Register before a press so short gestures do not depend on a repaint.
-                let moving = timeline.clone();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase != DispatchPhase::Capture {
-                        return;
-                    }
-                    let handled =
-                        moving.update(cx, |this, cx| this.update_marquee_selection(event, cx));
-                    if handled {
-                        cx.stop_propagation();
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture {
-                        return;
-                    }
-                    let handled = timeline.update(cx, |this, cx| {
-                        this.finish_marquee_selection(event, window, cx)
-                    });
-                    if handled {
-                        cx.stop_propagation();
-                    }
-                });
-            },
-        )
-        .absolute()
-        .inset_0()
     }
 
     pub(crate) fn clear_selection_on_double_click(

@@ -163,7 +163,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.export_dialog
-            .update(cx, |dialog, cx| dialog.open_dialog(window, cx));
+            .update(cx, |dialog, cx| dialog.open_dialog(None, window, cx));
     }
 
     fn open_log_folder(&mut self, _: &OpenLogFolder, _: &mut Window, cx: &mut Context<Self>) {
@@ -344,6 +344,12 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(Self::open_scene_library))
             .on_action(cx.listener(Self::open_export_dialog))
+            .on_action(cx.listener(|this, _: &ExportSelectedRange, window, cx| {
+                if let Some(range) = this.timeline.read(cx).selected_range() {
+                    this.export_dialog
+                        .update(cx, |dialog, cx| dialog.open_dialog(Some(range), window, cx));
+                }
+            }))
             .on_action(cx.listener(Self::open_log_folder))
             .on_action(cx.listener(Self::open_about_dialog))
             .on_action(cx.listener(Self::open_item_picker))

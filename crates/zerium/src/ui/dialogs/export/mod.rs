@@ -1,5 +1,6 @@
 //! Export options, destination selection, and overwrite confirmation.
 mod dialog;
+mod range;
 mod resolution;
 
 use gpui::{Context, Entity, Subscription, Task};

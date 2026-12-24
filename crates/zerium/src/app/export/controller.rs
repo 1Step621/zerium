@@ -117,7 +117,7 @@ impl ExportController {
         let session = self.session.clone();
         let operation = session.begin_operation(cx, ProjectActivity::Export);
         let cancelled = Arc::new(AtomicBool::new(false));
-        let total_frames = snapshot.end_frame_exclusive().get() as u64;
+        let total_frames = target.frame_count();
         let cancel_signal = cancelled.clone();
         let task = cx.spawn(async move |controller, cx| {
             if !session.read_with(cx, |session, _| session.operation_is_current(operation)) {

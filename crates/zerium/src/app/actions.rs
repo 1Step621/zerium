@@ -22,6 +22,7 @@ gpui::actions!(
         OpenSettings,
         OpenSceneLibrary,
         OpenExportDialog,
+        ExportSelectedRange,
         OpenLogFolder,
         OpenAboutDialog,
         OpenItemPicker,

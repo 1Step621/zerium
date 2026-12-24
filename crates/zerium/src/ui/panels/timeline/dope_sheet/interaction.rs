@@ -48,7 +48,7 @@ impl Timeline {
         let editor = self.editor.read(cx);
         if !selection.context.is_current(editor) {
             self.stop_selection = Some(StopSelection::new(editor));
-            self.marquee_selection = None;
+            self.selection_drag = None;
             return;
         }
         let scroll = layer_scroll_base(&self.layer_scroll);

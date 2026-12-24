@@ -123,7 +123,7 @@ impl Timeline {
             Some(DragEdit::Move { layer, .. }) if DragSource::active(cx) => Some(*layer),
             // Presses and box selection keep the original hit geometry until release.
             Some(DragEdit::Move { .. } | DragEdit::Resize(_)) => return,
-            _ if self.marquee_selection.is_some() => return,
+            _ if self.selection_drag.is_some() => return,
             _ => None,
         };
         let editor = self.editor.read(cx);

@@ -254,7 +254,7 @@ fn stop_marker(
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                this.begin_stop_context_menu(menu_address.clone(), index, event, cx);
+                this.begin_stop_selection(menu_address.clone(), Some(index), event, cx);
             }),
         )
         .when(!fixed, |key| {

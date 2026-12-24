@@ -199,7 +199,13 @@ video. GIF supports odd dimensions. The selected resolution applies to one
 export. The destination is committed only after any overwrite confirmation.
 The scene evaluator uses the selected size for rasterization and the original
 canvas for composition coordinates. The encoder receives the same output size.
-Export always covers the entire root timeline, starting at frame zero.
+
+The normal export action always covers the entire Main timeline. Right-dragging
+on the Main ruler selects a time interval. Its context menu opens the export
+dialog with editable first and last frames, both inclusive. The dialog converts
+them to a half-open range for the export job. The timeline selection stays
+local to the panel. Video evaluation and audio mixing use the original timeline
+positions. Encoded timestamps and progress start at zero for the chosen interval.
 
 Export preserves media, audio timeline and visual calculation errors as distinct
 typed causes. It freezes the timeline and processes output frames in order.
