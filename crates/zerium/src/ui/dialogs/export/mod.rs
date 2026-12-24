@@ -1,5 +1,6 @@
-//! Export summary, destination draft, and overwrite confirmation.
+//! Export options, destination selection, and overwrite confirmation.
 mod dialog;
+mod resolution;
 
 use gpui::{Context, Entity, Subscription, Task};
 use zerium_core::project::TimelineEditor;

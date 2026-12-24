@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::project::ExportSettingsError;
+use crate::project::{ExportSettingsError, ProjectResolution};
 
 /// Output primaries and transfer function are chosen together as a color standard.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -99,6 +99,14 @@ pub enum ExportContainer {
 
 impl ExportContainer {
     pub const ALL: [Self; 4] = [Self::Mp4, Self::Matroska, Self::Webm, Self::Gif];
+
+    /// Video is encoded with 4:2:0 chroma subsampling. GIF uses full-size RGBA.
+    pub fn dimension_alignment(self) -> u32 {
+        match self {
+            Self::Gif => 1,
+            Self::Mp4 | Self::Matroska | Self::Webm => 2,
+        }
+    }
 
     pub fn extension(self) -> &'static str {
         match self {
@@ -306,6 +314,22 @@ impl ExportSettings {
             || !(32..=512).contains(&self.audio_bitrate_kbps)
         {
             return Err(ExportSettingsError::AudioSettings);
+        }
+        Ok(())
+    }
+
+    /// Check the requested output only at export time. The canvas may have any size.
+    pub fn validate_resolution(&self, size: ProjectResolution) -> Result<(), ExportSettingsError> {
+        let alignment = self.container.dimension_alignment();
+        if !size.width().is_multiple_of(alignment) || !size.height().is_multiple_of(alignment) {
+            return Err(ExportSettingsError::UnevenDimensions);
+        }
+        if self.container != ExportContainer::Gif
+            && self.video_codec == VideoCodec::Av1
+            && self.color.depth == ExportBitDepth::Ten
+            && size.width().min(size.height()) < 64
+        {
+            return Err(ExportSettingsError::Av1DimensionLimit);
         }
         Ok(())
     }

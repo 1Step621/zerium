@@ -7,16 +7,12 @@ use gpui::{
     div, prelude::*,
 };
 
-use crate::ui::components::MouseReleaseExt as _;
 use crate::ui::components::{
-    input::{
-        number::{
-            NumberValueDrag, number_input_drag,
-            value::{NumericDrag, NumericInput},
-        },
-        set_input_text,
+    MouseReleaseExt as _,
+    input::number::{
+        NumberValueDrag, number_drag_hint, number_input_drag,
+        value::{NumericDrag, NumericInput, snap_to_step},
     },
-    operation_hints::Hint,
 };
 
 /// A local numeric input for forms that apply changes on confirmation.
@@ -25,7 +21,7 @@ pub(crate) struct SettingsNumberInput {
     number: NumericInput,
     step: f64,
     suffix: String,
-    drag_hint: Option<(SharedString, SharedString)>,
+    bounds: (f64, f64),
     drag: Option<NumericDrag>,
     _subscription: Subscription,
 }
@@ -36,7 +32,6 @@ impl SettingsNumberInput {
         number: NumericInput,
         step: f64,
         suffix: &str,
-        drag_hint: Option<(SharedString, SharedString)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -48,7 +43,7 @@ impl SettingsNumberInput {
                 let Some(value) = this.number.parse(&input.read(cx).value()) else {
                     return;
                 };
-                let delta = this.number.step_delta(this.number.step(this.step), event);
+                let delta = this.number.step_delta(1., event) * this.step;
                 this.set_number(value + delta, window, cx);
             },
         );
@@ -57,10 +52,20 @@ impl SettingsNumberInput {
             number,
             step,
             suffix: suffix.to_owned(),
-            drag_hint,
+            bounds: number.bounds(),
             drag: None,
             _subscription: subscription,
         }
+    }
+
+    /// Constrain drag and step gestures while allowing unfinished keyboard input.
+    pub(crate) fn with_bounds(mut self, min: f64, max: f64) -> Self {
+        self.bounds = (min, max);
+        self
+    }
+
+    pub(crate) fn input(&self) -> Entity<InputState> {
+        self.input.clone()
     }
 
     pub(crate) fn value(&self, cx: &App) -> SharedString {
@@ -68,7 +73,11 @@ impl SettingsNumberInput {
     }
 
     fn set_number(&mut self, value: f64, window: &mut Window, cx: &mut Context<Self>) {
-        let (min, max) = self.number.bounds();
+        let (min, max) = self.bounds;
+        let value = match self.number {
+            NumericInput::F32 => value,
+            NumericInput::I32 | NumericInput::U32 => snap_to_step(value, self.step),
+        };
         let Some(text) = self
             .number
             .normalize(value.clamp(min, max))
@@ -76,7 +85,10 @@ impl SettingsNumberInput {
         else {
             return;
         };
-        set_input_text(&self.input, text, window, cx);
+        // A gesture is a user edit. Linked inputs listen for the same change
+        // event as typing and update their dependent value silently.
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
     }
 
     fn move_number(
@@ -121,15 +133,13 @@ impl Render for SettingsNumberInput {
                     }),
                 false,
                 |this, start_x, cx| {
-                    let step = this.number.step(this.step);
+                    let step = this.step;
                     this.drag = this
                         .number
                         .parse(&this.input.read(cx).value())
                         .map(|value| NumericDrag::new(start_x, value, step, step));
                 },
-                self.drag_hint.as_ref().map(|(input, label)| {
-                    Hint::gesture(input.clone(), label.clone(), gpui::Modifiers::shift())
-                }),
+                Some(number_drag_hint()),
             ))
     }
 }

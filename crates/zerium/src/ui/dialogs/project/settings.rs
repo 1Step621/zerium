@@ -29,20 +29,7 @@ impl ProjectSettingsInputs {
         cx: &mut App,
     ) -> Self {
         let mut number_input = |value: String, number, step, suffix| {
-            cx.new(|cx| {
-                SettingsNumberInput::new(
-                    value,
-                    number,
-                    step,
-                    suffix,
-                    Some((
-                        t!("hints.drag").to_string().into(),
-                        t!("hints.fine_adjustment").to_string().into(),
-                    )),
-                    window,
-                    cx,
-                )
-            })
+            cx.new(|cx| SettingsNumberInput::new(value, number, step, suffix, window, cx))
         };
         Self {
             width: number_input(resolution.width().to_string(), U32, 1., ""),

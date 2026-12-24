@@ -131,11 +131,6 @@ impl VideoOutput {
     ) -> Result<(Self, VideoEncoderInput), EncodingError> {
         let dimensions = settings.output;
         let format = settings.pixel_format();
-        if format != VideoPixelFormat::Rgba
-            && (!dimensions.width.is_multiple_of(2) || !dimensions.height.is_multiple_of(2))
-        {
-            return Err(EncodingError::UnevenDimensions);
-        }
         let size = RenderSize {
             width: dimensions.width,
             height: dimensions.height,

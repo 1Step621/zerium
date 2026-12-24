@@ -14,7 +14,7 @@ use zerium_core::{project::TimelineEditor, time::clock};
 
 use crate::{
     app::{
-        export::{ExportError, ExportEvent, start_timeline_export},
+        export::{ExportError, ExportEvent, ExportTarget, start_timeline_export},
         project::{
             ProjectActivity, ProjectOperation, ProjectSession, ProjectSessionEntityExt as _,
             ProjectSessionId,
@@ -97,7 +97,7 @@ impl ExportController {
         }
     }
 
-    pub(crate) fn start_export(&mut self, output: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn start_export(&mut self, target: ExportTarget, cx: &mut Context<Self>) {
         if self.job.is_some() {
             return;
         }
@@ -124,8 +124,8 @@ impl ExportController {
                 return;
             }
             let result = async {
-                let mut progress_rx =
-                    start_timeline_export(snapshot, renderer, output.clone(), cancelled)?;
+                let output = target.path.clone();
+                let mut progress_rx = start_timeline_export(snapshot, renderer, target, cancelled)?;
                 let started = clock::now();
                 let result = loop {
                     match progress_rx.next().await {

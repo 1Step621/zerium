@@ -193,8 +193,12 @@ frozen timeline workflow through engine input, processing, and output stages.
 Project replacement cancels active work. Destination, container, codecs, color,
 bitrates, and audio format belong to the project and are saved with it.
 Project settings apply these together with resolution and frame rate as one undoable
-change. The export dialog only confirms those settings and edits a temporary
-destination draft, committed when starting export; cancellation discards it.
+change. The export dialog links width and height using the composition aspect
+ratio. It defaults to the project dimensions, rounding odd dimensions up for
+video. GIF supports odd dimensions. The selected resolution applies to one
+export. The destination is committed only after any overwrite confirmation.
+The scene evaluator uses the selected size for rasterization and the original
+canvas for composition coordinates. The encoder receives the same output size.
 Export always covers the entire root timeline, starting at frame zero.
 
 Export preserves media, audio timeline and visual calculation errors as distinct

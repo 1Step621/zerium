@@ -34,10 +34,6 @@ impl ExportSettingsForm {
                     NumericInput::U32,
                     1.,
                     "kbps",
-                    Some((
-                        rust_i18n::t!("hints.drag").to_string().into(),
-                        rust_i18n::t!("hints.fine_adjustment").to_string().into(),
-                    )),
                     window,
                     cx,
                 )

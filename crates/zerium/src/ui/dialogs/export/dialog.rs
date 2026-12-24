@@ -12,12 +12,13 @@ use zerium_core::{
     time::Time,
 };
 
+use super::{ExportDialog, resolution::ResolutionInput};
 use crate::{
-    app::project::{ProjectActivity, ProjectSessionEntityExt as _, TimelineEditorEntityExt as _},
-    ui::{
-        components::form::{form_dialog, form_fields, form_row},
-        dialogs::export::ExportDialog,
+    app::{
+        export::ExportTarget,
+        project::{ProjectActivity, ProjectSessionEntityExt as _, TimelineEditorEntityExt as _},
     },
+    ui::components::form::{form_dialog, form_fields, form_row},
 };
 
 impl ExportDialog {
@@ -32,6 +33,7 @@ impl ExportDialog {
         let duration_label = format_duration(Time::from_frame(frame_count, frame_rate));
         let frame_rate_label = format!("{:.2} fps", frame_rate.fps());
         let settings = editor.export_settings().clone();
+        let resolution = cx.new(|cx| ResolutionInput::new(resolution, &settings, window, cx));
         let output = self.output_path(cx);
         let destination = cx.new(|_| output);
         let format_label = if settings.container == ExportContainer::Gif {
@@ -50,6 +52,7 @@ impl ExportDialog {
             let destination_controller = controller.clone();
             let confirm_controller = controller.clone();
             let confirm_destination = destination.clone();
+            let confirm_resolution = resolution.clone();
             let destination_draft = destination.clone();
             form_dialog(
                 modal,
@@ -57,6 +60,7 @@ impl ExportDialog {
                 crate::ui::theme::FONT_FAMILY,
                 window,
             )
+            .width(gpui::px(560.))
             .button_props(
                 ModalButtonProps::default()
                     .ok_text(t!("export.start").to_string())
@@ -72,18 +76,21 @@ impl ExportDialog {
                     if !controller.session.read(cx).is_current(session_id) {
                         return false;
                     }
-                    let output = confirm_destination.read(cx).clone();
-                    let result = controller.editor.try_update_if_changed(cx, |editor| {
-                        editor.update_export_destination(output)
-                    });
-                    if let Err(error) = result {
-                        controller.notifications.update(cx, |notifications, cx| {
-                            notifications.push(error.to_string(), cx);
-                        });
-                        return false;
-                    }
-                    controller.request_export(window, cx);
-                    true
+                    let settings = controller.editor.read(cx).export_settings();
+                    let resolution = match confirm_resolution.read(cx).value(settings, cx) {
+                        Ok(size) => size,
+                        Err(error) => {
+                            controller.notifications.update(cx, |notifications, cx| {
+                                notifications.push(error, cx);
+                            });
+                            return false;
+                        }
+                    };
+                    let target = ExportTarget {
+                        path: confirm_destination.read(cx).clone(),
+                        resolution,
+                    };
+                    controller.request_export(target, window, cx)
                 })
             })
             .child(
@@ -116,13 +123,15 @@ impl ExportDialog {
                                     }),
                             ),
                     ))
+                    .child(
+                        form_row(t!("export.format").to_string(), format_label.clone()).min_h_0(),
+                    )
+                    .child(form_row(
+                        t!("export.resolution").to_string(),
+                        resolution.clone(),
+                    ))
                     .children(
                         [
-                            (t!("export.format").to_string(), format_label.clone()),
-                            (
-                                t!("export.resolution").to_string(),
-                                format!("{} × {}", resolution.width(), resolution.height()),
-                            ),
                             (
                                 t!("export.frame_rate").to_string(),
                                 frame_rate_label.clone(),
@@ -205,12 +214,28 @@ impl ExportDialog {
         cx.notify();
     }
 
-    fn request_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let output = self.output_path(cx);
-        if !output.exists() {
-            self.export
-                .update(cx, |export, cx| export.start_export(output, cx));
-            return;
+    fn start_export(&self, target: ExportTarget, cx: &mut Context<Self>) -> bool {
+        if let Err(error) = self.editor.try_update_if_changed(cx, |editor| {
+            editor.update_export_destination(target.path.clone())
+        }) {
+            self.notifications.update(cx, |notifications, cx| {
+                notifications.push(error.to_string(), cx);
+            });
+            return false;
+        }
+        self.export
+            .update(cx, |export, cx| export.start_export(target, cx));
+        true
+    }
+
+    fn request_export(
+        &self,
+        target: ExportTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !target.path.exists() {
+            return self.start_export(target, cx);
         }
         let controller = cx.entity();
         let session_id = self.session.read(cx).id();
@@ -218,7 +243,7 @@ impl ExportDialog {
         window.defer(cx, move |window, cx| {
             window.open_modal(cx, move |modal: Modal, _, _| {
                 let controller = controller.clone();
-                let destination = output.clone();
+                let confirmed = target.clone();
                 modal
                     .title(
                         div()
@@ -234,18 +259,15 @@ impl ExportDialog {
                     )
                     .on_ok(move |_, _, cx| {
                         controller.update(cx, |controller, cx| {
-                            if controller.session.read(cx).is_current(session_id) {
-                                controller.export.update(cx, |export, cx| {
-                                    export.start_export(destination.clone(), cx)
-                                });
-                            }
-                        });
-                        true
+                            controller.session.read(cx).is_current(session_id)
+                                && controller.start_export(confirmed.clone(), cx)
+                        })
                     })
                     .child(t!("export.overwrite_confirmation").to_string())
-                    .child(div().text_sm().child(output.display().to_string()))
+                    .child(div().text_sm().child(target.path.display().to_string()))
             });
         });
+        true
     }
 }
 

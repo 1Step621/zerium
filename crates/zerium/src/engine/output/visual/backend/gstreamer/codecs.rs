@@ -114,9 +114,6 @@ fn video_encoder(settings: EncodingSettings) -> Result<gst::Element, EncodingErr
                 .property("keyframe-max-dist", settings.gop as i32)
         }
         (VideoCodec::Av1, ExportBitDepth::Ten) => {
-            if settings.output.width < 64 || settings.output.height < 64 {
-                return Err(EncodingError::Av1DimensionLimit);
-            }
             // Keep lookahead and temporal filtering off so alternating audio/video
             // submission needs only a small, bounded group of encoded frames.
             gst::ElementFactory::make("svtav1enc")

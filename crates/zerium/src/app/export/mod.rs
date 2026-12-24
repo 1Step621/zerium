@@ -15,7 +15,7 @@ use std::{
 
 use zerium_core::{
     media::MediaTarget,
-    project::TimelineSnapshot,
+    project::{ProjectResolution, TimelineSnapshot},
     time::{Frame, Time},
 };
 
@@ -60,6 +60,13 @@ fn gpu_operation<T>(
         });
     }
     result
+}
+
+/// Output choices for one timeline export. The composition keeps its authored size.
+#[derive(Clone)]
+pub(crate) struct ExportTarget {
+    pub(crate) path: PathBuf,
+    pub(crate) resolution: ProjectResolution,
 }
 
 enum ExportEvent {
@@ -141,14 +148,14 @@ fn refresh_media(
 fn start_timeline_export(
     timeline: TimelineSnapshot,
     renderer: RenderSession,
-    output: PathBuf,
+    target: ExportTarget,
     cancelled: Arc<AtomicBool>,
 ) -> Result<futures::channel::mpsc::UnboundedReceiver<ExportEvent>, ExportError> {
     let (progress, receiver) = futures::channel::mpsc::unbounded();
     thread::Builder::new()
         .name("zerium-export".to_owned())
         .spawn(move || {
-            let result = export_timeline(timeline, renderer, output, &cancelled, &progress);
+            let result = export_timeline(timeline, renderer, target, &cancelled, &progress);
             let _ = progress.unbounded_send(ExportEvent::Finished(result));
         })
         .map_err(|source| ExportError::WorkerStart {
@@ -161,7 +168,7 @@ fn start_timeline_export(
 fn export_timeline(
     timeline: TimelineSnapshot,
     renderer: RenderSession,
-    output: PathBuf,
+    target: ExportTarget,
     cancelled: &AtomicBool,
     progress: &futures::channel::mpsc::UnboundedSender<ExportEvent>,
 ) -> Result<(), ExportError> {
@@ -169,14 +176,15 @@ fn export_timeline(
         return Err(ExportError::Cancelled);
     }
     let settings = timeline.export_settings().clone();
-    settings.validate().map_err(ExportError::InvalidSettings)?;
+    settings.validate()?;
+    settings.validate_resolution(target.resolution)?;
     let frame_count = timeline.end_frame_exclusive().get() as u64;
     if frame_count == 0 {
         return Err(ExportError::EmptyTimeline);
     }
     let timeline = refresh_media(timeline, settings.exports_audio())?;
     let frame_rate = timeline.frame_rate();
-    let size = RenderSize::from(timeline.resolution());
+    let size = RenderSize::from(target.resolution);
     let audio_format = AudioFormat {
         sample_rate: settings.audio_sample_rate,
         channels: settings.audio_channels,
@@ -196,7 +204,7 @@ fn export_timeline(
     }
     let video_settings = EncodingSettings::from_project(
         &settings,
-        timeline.resolution(),
+        target.resolution,
         frame_rate,
         audio_graph.as_ref().map(|_| audio_format),
     )?;
@@ -211,7 +219,7 @@ fn export_timeline(
             .name("zerium-export-encoder".to_owned())
             .spawn_scoped(scope, move || {
                 let result = write_output(
-                    output,
+                    target.path,
                     video_settings,
                     video_frames,
                     audio_graph,

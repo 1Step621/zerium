@@ -36,6 +36,10 @@ pub enum ExportSettingsError {
     HdrBitDepth,
     #[error("Video bitrate must be {min}–{max} kbps")]
     VideoBitrate { min: u32, max: u32 },
+    #[error("YUV420 output requires even dimensions")]
+    UnevenDimensions,
+    #[error("10-bit AV1 requires dimensions of at least 64 × 64")]
+    Av1DimensionLimit,
     #[error("Invalid export audio settings")]
     AudioSettings,
 }

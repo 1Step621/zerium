@@ -22,8 +22,6 @@ pub(crate) enum EncodingError {
     InvalidImageBuffer,
     #[error("Export dimensions exceed the renderer's GPU limits")]
     GpuDimensionLimit,
-    #[error("YUV420 output requires even dimensions")]
-    UnevenDimensions,
     #[error("Export frame pipeline is full")]
     PipelineFull,
     #[error("Export dimensions changed")]
@@ -85,8 +83,6 @@ pub(crate) enum EncodingError {
     UnsupportedPixelFormat,
     #[error("Frame rate is too large")]
     FrameRateOverflow,
-    #[error("10-bit AV1 requires dimensions of at least 64 × 64")]
-    Av1DimensionLimit,
     #[error("Invalid GIF frame dimensions")]
     InvalidGifFrame,
     #[error("Encoding failed: {0}")]
