@@ -297,15 +297,19 @@ selecting a curve closes the placement tool.
 Selection stores source and property IDs. Menus and schemas come from the current
 project; a removed target requires reselection rather than falling back to another
 source. File import keeps the selected IDs across the asynchronous file read.
-With no matching items, the panel shows only the centered txt import button and
+With no matching items, the panel shows only the centered TXT/SRT import button and
 target selector. Once populated, it shows the editor and a Clear button instead.
 Clear removes the listed timeline items as one undoable edit and returns to the
 import controls; other items are preserved.
-UTF-8 txt import creates one ordinary item per nonempty line, initially three
-seconds long, appended at or after the playhead. Plugin values use user creation
-defaults; scene arguments copy their definitions' initial values. Import is one atomic Undo
-operation. String input uses shared text-input synchronization and ordinary property edit
-history, with changes applied as they are typed.
+UTF-8 TXT import creates one ordinary item per nonempty line, initially three
+seconds long, appended at or after the playhead. UTF-8 SRT import creates one
+item per cue and preserves line breaks within the text. Times are relative to
+the scene start. Each boundary rounds to the nearest project frame, with a
+minimum duration of one frame. Invalid cues or overlaps on the destination
+layer reject the entire import. Plugin values use user creation defaults and
+scene arguments copy their definitions' initial values. Both formats use one
+atomic Undo operation. Multiline input uses shared text-input synchronization
+and ordinary property edit history, with changes applied as they are typed.
 Start Here updates a caption's start, clamped to the preceding caption's end.
 If necessary, following captions move forward to make room in the same transaction.
 The next caption is selected without seeking, so playback can continue while

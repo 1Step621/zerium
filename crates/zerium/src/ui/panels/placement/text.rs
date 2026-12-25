@@ -35,7 +35,10 @@ impl PlacementPanel {
             key,
             &cx.entity(),
             text,
-            TextOptions::default(),
+            TextOptions {
+                multiline: Some((1, 6)),
+                ..Default::default()
+            },
             move |this, input, event, window, cx| {
                 let editor = this.editor.read(cx);
                 let Source::Text {

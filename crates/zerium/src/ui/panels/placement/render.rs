@@ -212,6 +212,7 @@ impl PlacementPanel {
                     Button::new("load-text")
                         .icon(IconName::Plus)
                         .label(t!("text_placement.load").to_string())
+                        .tooltip(t!("text_placement.load_hint").to_string())
                         .disabled(
                             disabled
                                 || target

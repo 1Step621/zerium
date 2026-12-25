@@ -1,20 +1,19 @@
 //! Dialog lifetime, background preparation and atomic insertion of placement rows.
 use rust_i18n::t;
-use zerium_core::{
-    media::ImportedFile,
-    project::{ItemCreation, PropertyOverride, TimelineEditError},
-    time::Time,
-};
+use zerium_core::{media::ImportedFile, project::TimelineEditError};
 
 use super::*;
 use crate::app::project::{
     ProjectActivity,
-    import::{import_defaults, prepare_audio_folder},
+    import::{TextImport, import_defaults, prepare_audio_folder},
 };
 
 enum Batch {
     Audio(Vec<ImportedFile>),
-    Text { target: TextTarget, text: String },
+    Text {
+        target: TextTarget,
+        text: TextImport,
+    },
 }
 
 impl PlacementPanel {
@@ -50,16 +49,15 @@ impl PlacementPanel {
                 };
                 let file = dialog
                     .set_title(t!("text_placement.title").to_string())
-                    .add_filter(t!("text_placement.text_files").to_string(), &["txt"])
+                    .add_filter(
+                        t!("text_placement.text_files").to_string(),
+                        TextImport::EXTENSIONS,
+                    )
                     .pick_file();
                 self.start_import(
                     layer,
                     file,
-                    move |path| {
-                        std::fs::read_to_string(path)
-                            .map(|text| Batch::Text { target, text })
-                            .map_err(|error| error.to_string())
-                    },
+                    move |path| TextImport::read(path).map(|text| Batch::Text { target, text }),
                     window,
                     cx,
                 );
@@ -181,43 +179,29 @@ impl Batch {
                         (file, overrides)
                     })
                     .collect();
-                editor.import_items(layer, start, imports)
+                editor
+                    .import_items(layer, start, imports)
+                    .map_err(|error| error.to_string())
             }
             Batch::Text { target, text } => {
                 let property = target
                     .property_id(editor)
                     .ok_or_else(|| t!("text_placement.target_unavailable").to_string())?;
-                let defaults = target.property_overrides(cx);
-                let duration = editor
-                    .frame_rate()
-                    .duration_in_frames(Time::new(3.).unwrap());
-                let mut start = start;
-                let mut items = Vec::new();
-                for line in text
-                    .trim_start_matches('\u{feff}')
-                    .lines()
-                    .filter(|line| !line.trim().is_empty())
-                {
-                    let mut overrides = defaults.clone();
-                    overrides.push(PropertyOverride::new(
-                        property.to_owned(),
-                        vec![vec![ScalarValue::String(line.to_owned())]],
-                    ));
-                    items.push(ItemCreation {
-                        start,
-                        duration: Some(duration),
-                        overrides,
-                    });
-                    start = start
-                        .checked_add(duration)
-                        .ok_or_else(|| TimelineEditError::PlacementUnavailable.to_string())?;
-                }
-                if items.is_empty() {
-                    return Err(t!("text_placement.empty").to_string());
-                }
-                editor.add_items(layer, &target.source, items)
+                let items = text.into_items(
+                    editor.frame_rate(),
+                    start,
+                    property,
+                    &target.property_overrides(cx),
+                );
+                editor
+                    .add_items(layer, &target.source, items)
+                    .map_err(|error| match error {
+                        TimelineEditError::PlacementUnavailable => {
+                            t!("text_placement.conflict").to_string()
+                        }
+                        _ => error.to_string(),
+                    })
             }
         }
-        .map_err(|error| error.to_string())
     }
 }
