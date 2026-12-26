@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "invert_colors",
+  "icon": "half-moon",
+  "label": {
+    "ja-JP": "色反転",
+    "en-US": "Invert Colors",
+    "zh-CN": "反相",
+    "ru-RU": "Инверсия цветов"
+  },
+  "category": "color",
+  "tags": ["ネガポジ反転", "negative", "invert"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::invert_colors::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

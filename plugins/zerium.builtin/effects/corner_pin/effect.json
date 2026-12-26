@@ -1,0 +1,190 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "corner_pin",
+  "icon": "square-3d-corner-to-corner",
+  "label": {
+    "ja-JP": "コーナーピン",
+    "en-US": "Corner Pin",
+    "zh-CN": "边角定位",
+    "ru-RU": "Привязка углов"
+  },
+  "category": "distortion",
+  "tags": ["四隅", "遠近変形", "perspective", "corner pin"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::corner_pin::render" },
+        "bounds": {
+          "script": "let x = [input.min.x+p.get(\"top_left\", 0, 0), input.max.x+p.get(\"top_right\", 0, 0), input.max.x+p.get(\"bottom_right\", 0, 0), input.min.x+p.get(\"bottom_left\", 0, 0)]; let y = [input.min.y+p.get(\"top_left\", 0, 1), input.min.y+p.get(\"top_right\", 0, 1), input.max.y+p.get(\"bottom_right\", 0, 1), input.max.y+p.get(\"bottom_left\", 0, 1)]; #{ min: [min(min(x[0],x[1]),min(x[2],x[3])), min(min(y[0],y[1]),min(y[2],y[3]))], max: [max(max(x[0],x[1]),max(x[2],x[3])), max(max(y[0],y[1]),max(y[2],y[3]))] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "top_left",
+      "label": {
+        "ja-JP": "左上の移動",
+        "en-US": "Top Left Offset",
+        "zh-CN": "左上角偏移",
+        "ru-RU": "Смещение верхнего левого угла"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "top_right",
+      "label": {
+        "ja-JP": "右上の移動",
+        "en-US": "Top Right Offset",
+        "zh-CN": "右上角偏移",
+        "ru-RU": "Смещение верхнего правого угла"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottom_right",
+      "label": {
+        "ja-JP": "右下の移動",
+        "en-US": "Bottom Right Offset",
+        "zh-CN": "右下角偏移",
+        "ru-RU": "Смещение нижнего правого угла"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bottom_left",
+      "label": {
+        "ja-JP": "左下の移動",
+        "en-US": "Bottom Left Offset",
+        "zh-CN": "左下角偏移",
+        "ru-RU": "Смещение нижнего левого угла"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    }
+  ]
+}

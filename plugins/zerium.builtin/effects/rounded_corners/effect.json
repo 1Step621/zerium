@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "rounded_corners",
+  "icon": "radius",
+  "label": {
+    "ja-JP": "角丸",
+    "en-US": "Rounded Corners",
+    "zh-CN": "圆角",
+    "ru-RU": "Скругление углов"
+  },
+  "category": "mask",
+  "tags": ["角丸", "切り抜き", "rounded corners", "radius"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::rounded_corners::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "radius",
+      "label": {
+        "ja-JP": "半径",
+        "en-US": "Radius",
+        "zh-CN": "半径",
+        "ru-RU": "Радиус"
+      },
+      "type": "f32",
+      "default": 20,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000000 },
+      "ui": { "unit": "px", "step": 1 }
+    }
+  ]
+}

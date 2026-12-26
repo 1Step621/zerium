@@ -8,7 +8,7 @@ mod schema;
 pub mod script;
 
 pub use abi::{PropertyLayout, PropertyLayoutField, ShaderComponent, ShaderScalar};
-pub use registry::PluginRegistry;
+pub use registry::{PluginEntries, PluginRegistry};
 pub use schema::{
     PluginManifest, ShaderSchema,
     bounds::{OutputBoundsSchema, program_context},

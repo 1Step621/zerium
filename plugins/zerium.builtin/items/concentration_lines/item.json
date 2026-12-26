@@ -1,0 +1,297 @@
+{
+  "$schema": "../../../item.schema.json",
+  "id": "concentration_lines",
+  "icon": "sun-light",
+  "label": {
+    "ja-JP": "集中線",
+    "en-US": "Concentration Lines",
+    "zh-CN": "集中线",
+    "ru-RU": "Линии концентрации"
+  },
+  "category": "shape",
+  "tags": ["漫画", "放射", "speed lines", "radial"],
+  "render": {
+    "properties": [
+      "position",
+      "origin",
+      "size",
+      "count",
+      "inner_radius",
+      "width",
+      "variation",
+      "seed",
+      "color"
+    ],
+    "shader": { "module": "items::concentration_lines::render" },
+    "bounds": {
+      "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - p.get(\"size\", 0, 0) / 2, placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - p.get(\"size\", 0, 1) / 2], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + p.get(\"size\", 0, 0) / 2, placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + p.get(\"size\", 0, 1) / 2] }"
+    }
+  },
+  "editor": [
+    { "type": "position", "property": "position" },
+    {
+      "type": "size",
+      "property": "size",
+      "position": "position",
+      "origin": "origin"
+    }
+  ],
+  "properties": [
+    {
+      "id": "position",
+      "label": {
+        "ja-JP": "位置",
+        "en-US": "Position",
+        "zh-CN": "位置",
+        "ru-RU": "Положение"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "origin",
+      "label": {
+        "ja-JP": "原点",
+        "en-US": "Origin",
+        "zh-CN": "原点",
+        "ru-RU": "Начало координат"
+      },
+      "tuple": [
+        {
+          "type": "enum",
+          "variants": [
+            {
+              "value": 0,
+              "label": {
+                "ja-JP": "左",
+                "en-US": "Left",
+                "zh-CN": "左",
+                "ru-RU": "Слева"
+              }
+            },
+            {
+              "value": 1,
+              "label": {
+                "ja-JP": "中央",
+                "en-US": "Center",
+                "zh-CN": "居中",
+                "ru-RU": "По центру"
+              }
+            },
+            {
+              "value": 2,
+              "label": {
+                "ja-JP": "右",
+                "en-US": "Right",
+                "zh-CN": "右",
+                "ru-RU": "Справа"
+              }
+            }
+          ],
+          "default": 1,
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            }
+          }
+        },
+        {
+          "type": "enum",
+          "variants": [
+            {
+              "value": 0,
+              "label": {
+                "ja-JP": "上",
+                "en-US": "Top",
+                "zh-CN": "上",
+                "ru-RU": "Сверху"
+              }
+            },
+            {
+              "value": 1,
+              "label": {
+                "ja-JP": "中央",
+                "en-US": "Center",
+                "zh-CN": "居中",
+                "ru-RU": "По центру"
+              }
+            },
+            {
+              "value": 2,
+              "label": {
+                "ja-JP": "下",
+                "en-US": "Bottom",
+                "zh-CN": "下",
+                "ru-RU": "Снизу"
+              }
+            }
+          ],
+          "default": 1,
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "size",
+      "label": {
+        "ja-JP": "サイズ",
+        "en-US": "Size",
+        "zh-CN": "尺寸",
+        "ru-RU": "Размер"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 1920,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 1080,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "count",
+      "label": {
+        "ja-JP": "本数",
+        "en-US": "Line Count",
+        "zh-CN": "线条数量",
+        "ru-RU": "Число линий"
+      },
+      "type": "u32",
+      "default": 100,
+      "constraints": { "min": 3, "max": 500 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "inner_radius",
+      "label": {
+        "ja-JP": "空白の半径",
+        "en-US": "Inner Radius",
+        "zh-CN": "内半径",
+        "ru-RU": "Внутренний радиус"
+      },
+      "type": "f32",
+      "default": 30,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "width",
+      "label": {
+        "ja-JP": "太さ",
+        "en-US": "Width",
+        "zh-CN": "宽度",
+        "ru-RU": "Ширина"
+      },
+      "type": "f32",
+      "default": 8,
+      "animatable": true,
+      "constraints": { "min": 0.1, "max": 100 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "variation",
+      "label": {
+        "ja-JP": "ばらつき",
+        "en-US": "Variation",
+        "zh-CN": "变化幅度",
+        "ru-RU": "Разброс"
+      },
+      "type": "f32",
+      "default": 60,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "seed",
+      "label": {
+        "ja-JP": "乱数シード",
+        "en-US": "Seed",
+        "zh-CN": "随机种子",
+        "ru-RU": "Зерно случайности"
+      },
+      "type": "u32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 65535 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "色",
+        "en-US": "Color",
+        "zh-CN": "颜色",
+        "ru-RU": "Цвет"
+      },
+      "type": "color",
+      "default": [0, 0, 0, 1],
+      "animatable": true
+    }
+  ]
+}

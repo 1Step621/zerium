@@ -1,0 +1,49 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "alpha_morphology",
+  "icon": "expand",
+  "label": {
+    "ja-JP": "アルファ拡張・収縮",
+    "en-US": "Alpha Expand / Contract",
+    "zh-CN": "透明度扩展／收缩",
+    "ru-RU": "Расширение / сжатие альфа-канала"
+  },
+  "category": "mask",
+  "tags": ["膨張", "収縮", "太さ", "dilate", "erode"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::alpha_morphology::render" },
+        "overrides": { "direction_x": 1, "direction_y": 0 },
+        "bounds": {
+          "script": "#{ min: [input.min.x-max(p.get(\"radius\"),0)*1,input.min.y-max(p.get(\"radius\"),0)*0], max: [input.max.x+max(p.get(\"radius\"),0)*1,input.max.y+max(p.get(\"radius\"),0)*0] }"
+        }
+      },
+      {
+        "type": "render",
+        "shader": { "module": "effects::alpha_morphology::render" },
+        "overrides": { "direction_x": 0, "direction_y": 1 },
+        "bounds": {
+          "script": "#{ min: [input.min.x-max(p.get(\"radius\"),0)*0,input.min.y-max(p.get(\"radius\"),0)*1], max: [input.max.x+max(p.get(\"radius\"),0)*0,input.max.y+max(p.get(\"radius\"),0)*1] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "radius",
+      "label": {
+        "ja-JP": "拡張量",
+        "en-US": "Expansion",
+        "zh-CN": "扩展量",
+        "ru-RU": "Расширение"
+      },
+      "type": "f32",
+      "default": 4,
+      "animatable": true,
+      "constraints": { "min": -64, "max": 64 },
+      "ui": { "unit": "px" }
+    }
+  ]
+}

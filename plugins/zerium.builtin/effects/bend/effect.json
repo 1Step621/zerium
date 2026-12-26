@@ -1,0 +1,71 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "bend",
+  "icon": "ease-curve-control-points",
+  "label": {
+    "ja-JP": "ベンド",
+    "en-US": "Bend",
+    "zh-CN": "弯曲",
+    "ru-RU": "Изгиб"
+  },
+  "category": "distortion",
+  "tags": ["湾曲", "曲げ", "bend"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::bend::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (max(input.size.x,input.size.y)*abs(p.get(\"angle\"))*3.141592653589793/1440), input.min.y - (max(input.size.x,input.size.y)*abs(p.get(\"angle\"))*3.141592653589793/1440)], max: [input.max.x + (max(input.size.x,input.size.y)*abs(p.get(\"angle\"))*3.141592653589793/1440), input.max.y + (max(input.size.x,input.size.y)*abs(p.get(\"angle\"))*3.141592653589793/1440)] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "曲げ角度",
+        "en-US": "Bend Angle",
+        "zh-CN": "弯曲角度",
+        "ru-RU": "Угол изгиба"
+      },
+      "type": "f32",
+      "default": 30,
+      "animatable": true,
+      "constraints": { "min": -150, "max": 150 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "axis",
+      "label": {
+        "ja-JP": "方向",
+        "en-US": "Axis",
+        "zh-CN": "轴向",
+        "ru-RU": "Ось"
+      },
+      "type": "enum",
+      "default": 0,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "横",
+            "en-US": "Horizontal",
+            "zh-CN": "水平",
+            "ru-RU": "По горизонтали"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "縦",
+            "en-US": "Vertical",
+            "zh-CN": "垂直",
+            "ru-RU": "По вертикали"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "starburst",
+  "icon": "bright-star",
+  "label": {
+    "ja-JP": "光条",
+    "en-US": "Starburst",
+    "zh-CN": "星芒",
+    "ru-RU": "Звёздные лучи"
+  },
+  "category": "light",
+  "tags": [
+    "クロスフィルター",
+    "きらめき",
+    "回折",
+    "starburst",
+    "cross filter"
+  ],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::starburst::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (p.get(\"length\")), input.min.y - (p.get(\"length\"))], max: [input.max.x + (p.get(\"length\")), input.max.y + (p.get(\"length\"))] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "threshold",
+      "label": {
+        "ja-JP": "明るさのしきい値",
+        "en-US": "Brightness Threshold",
+        "zh-CN": "亮度阈值",
+        "ru-RU": "Порог яркости"
+      },
+      "type": "f32",
+      "default": 60,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "length",
+      "label": {
+        "ja-JP": "光条の長さ",
+        "en-US": "Length",
+        "zh-CN": "长度",
+        "ru-RU": "Длина"
+      },
+      "type": "f32",
+      "default": 80,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "rays",
+      "label": {
+        "ja-JP": "光条の本数",
+        "en-US": "Rays",
+        "zh-CN": "光线数量",
+        "ru-RU": "Число лучей"
+      },
+      "type": "enum",
+      "default": 4,
+      "variants": [
+        {
+          "value": 4,
+          "label": {
+            "ja-JP": "4本",
+            "en-US": "4",
+            "zh-CN": "4",
+            "ru-RU": "4"
+          }
+        },
+        {
+          "value": 6,
+          "label": {
+            "ja-JP": "6本",
+            "en-US": "6",
+            "zh-CN": "6",
+            "ru-RU": "6"
+          }
+        },
+        {
+          "value": 8,
+          "label": {
+            "ja-JP": "8本",
+            "en-US": "8",
+            "zh-CN": "8",
+            "ru-RU": "8"
+          }
+        }
+      ]
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 60,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

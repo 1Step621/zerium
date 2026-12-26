@@ -1,0 +1,83 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "layer_mask",
+  "icon": "mask-square",
+  "label": {
+    "ja-JP": "レイヤーマスク",
+    "en-US": "Layer Mask",
+    "zh-CN": "图层蒙版",
+    "ru-RU": "Маска слоя"
+  },
+  "category": "mask",
+  "tags": ["切り抜き", "アルファ", "範囲", "mask", "layers"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::layer_mask::render" },
+        "bounds": {
+          "script": "#{ min: [images.behind.min.x, images.behind.min.y], max: [images.behind.max.x, images.behind.max.y] }"
+        }
+      }
+    ],
+    "inputs": [
+      {
+        "start_offset": "start_offset",
+        "end_offset": "end_offset",
+        "hide_original": "hide_original",
+        "id": "behind",
+        "type": "render_result"
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "start_offset",
+      "label": {
+        "ja-JP": "開始オフセット",
+        "en-US": "Start Offset",
+        "zh-CN": "起始偏移",
+        "ru-RU": "Начальное смещение"
+      },
+      "type": "u32",
+      "default": 1,
+      "constraints": { "min": 1, "max": 30 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "end_offset",
+      "label": {
+        "ja-JP": "終了オフセット",
+        "en-US": "End Offset",
+        "zh-CN": "结束偏移",
+        "ru-RU": "Конечное смещение"
+      },
+      "type": "u32",
+      "default": 1,
+      "constraints": { "min": 1, "max": 30 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "hide_original",
+      "label": {
+        "ja-JP": "原本を隠す",
+        "en-US": "Hide Original",
+        "zh-CN": "隐藏原始图层",
+        "ru-RU": "Скрыть оригинал"
+      },
+      "type": "bool",
+      "default": true
+    },
+    {
+      "id": "invert_mask",
+      "label": {
+        "ja-JP": "マスクを反転",
+        "en-US": "Invert Mask",
+        "zh-CN": "反转蒙版",
+        "ru-RU": "Инвертировать маску"
+      },
+      "type": "bool",
+      "default": false
+    }
+  ]
+}

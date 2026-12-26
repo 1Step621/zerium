@@ -1,0 +1,109 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "ntsc_noise",
+  "icon": "media-video",
+  "label": {
+    "ja-JP": "NTSC風ノイズ",
+    "en-US": "NTSC Noise",
+    "zh-CN": "NTSC 噪声",
+    "ru-RU": "Шум NTSC"
+  },
+  "category": "texture",
+  "tags": ["VHS", "アナログ", "テレビ", "analog", "television"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::ntsc_noise::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - p.get(\"tracking\") / 2, input.min.y], max: [input.max.x + p.get(\"tracking\") / 2, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "noise",
+      "label": {
+        "ja-JP": "ノイズ量",
+        "en-US": "Noise",
+        "zh-CN": "噪声",
+        "ru-RU": "Шум"
+      },
+      "type": "f32",
+      "default": 15,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "chroma_shift",
+      "label": {
+        "ja-JP": "色ずれ",
+        "en-US": "Chroma Shift",
+        "zh-CN": "色度偏移",
+        "ru-RU": "Смещение цветности"
+      },
+      "type": "f32",
+      "default": 3,
+      "animatable": true,
+      "constraints": { "min": -100, "max": 100 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "tracking",
+      "label": {
+        "ja-JP": "水平の揺れ",
+        "en-US": "Horizontal Jitter",
+        "zh-CN": "水平抖动",
+        "ru-RU": "Горизонтальное дрожание"
+      },
+      "type": "f32",
+      "default": 6,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "scanlines",
+      "label": {
+        "ja-JP": "走査線",
+        "en-US": "Scanlines",
+        "zh-CN": "扫描线",
+        "ru-RU": "Строки развёртки"
+      },
+      "type": "f32",
+      "default": 15,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "phase",
+      "label": {
+        "ja-JP": "位相",
+        "en-US": "Phase",
+        "zh-CN": "相位",
+        "ru-RU": "Фаза"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -100000, "max": 100000 }
+    },
+    {
+      "id": "seed",
+      "label": {
+        "ja-JP": "乱数シード",
+        "en-US": "Seed",
+        "zh-CN": "随机种子",
+        "ru-RU": "Зерно случайности"
+      },
+      "type": "u32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 65535 },
+      "ui": { "step": 1 }
+    }
+  ]
+}

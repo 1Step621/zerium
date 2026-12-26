@@ -2,13 +2,18 @@
 
 [Documentation](../README.md) · **Plugin API v1** · [Architecture](../architecture/README.md)
 
-A plugin contains `plugin.json`, WESL sources, and generated interfaces:
+Each plugin has a `plugin.json` metadata file. Zerium automatically discovers
+one declaration per `items/*/item.json` or `effects/*/effect.json`. Use the
+entry ID as the directory name to keep declarations next to their WESL sources.
 
 ```text
 com.example.plugin/
-├── generated/
 ├── plugin.json
-└── shape.wesl
+├── items/
+│   └── shape/
+│       ├── item.json
+│       └── render.wesl
+└── generated/
 ```
 
 Generate the interfaces after changing the shader contract, then validate the
@@ -24,28 +29,36 @@ plugin and regenerate it rather than editing it manually.
 
 ## Minimal plugin
 
+Save the metadata as `plugin.json` in the plugin root.
+
 ```json
 {
   "$schema": "https://raw.githubusercontent.com/1Step621/zerium/refs/heads/main/plugins/plugin.schema.json",
   "api_version": 1,
-  "id": "com.example.plugin",
-  "items": [{
-    "id": "shape",
-    "label": { "en-US": "Shape", "ja-JP": "図形" },
-    "category": "shape",
-    "icon": "square",
-    "render": {
-      "properties": [],
-      "shader": { "module": "shape" },
-      "bounds": {
-        "script": "#{ min: [viewport.min.x, viewport.min.y], max: [viewport.max.x, viewport.max.y] }"
-      }
-    }
-  }]
+  "id": "com.example.plugin"
 }
 ```
 
-Save the declaration as `plugin.json`, then create `shape.wesl`:
+Create `items/shape/item.json`. Shader module paths start at the plugin root.
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/1Step621/zerium/refs/heads/main/plugins/item.schema.json",
+  "id": "shape",
+  "label": { "en-US": "Shape", "ja-JP": "図形" },
+  "category": "shape",
+  "icon": "square",
+  "render": {
+    "properties": [],
+    "shader": { "module": "items::shape::render" },
+    "bounds": {
+      "script": "#{ min: [viewport.min.x, viewport.min.y], max: [viewport.max.x, viewport.max.y] }"
+    }
+  }
+}
+```
+
+Create `items/shape/render.wesl` alongside the declaration.
 
 ```wesl
 import package::generated::host::item::quad_corner;
@@ -67,9 +80,16 @@ commands above.
 
 ## Manifest rules
 
-`api_version` must be `1`. Define at least one item or effect. Validation rejects
-unknown fields, invalid defaults, unresolved references, and shader mismatches.
-Detailed-guide examples are declaration fragments.
+`api_version` must be `1`. Define at least one item or effect. Either directory
+can be omitted when unused. The `id` in each declaration identifies the entry.
+For editor validation, point `$schema` at [item.schema.json](../../plugins/item.schema.json)
+or [effect.schema.json](../../plugins/effect.schema.json). For offline use, keep
+both files alongside [plugin.schema.json](../../plugins/plugin.schema.json).
+See the bundled [rectangle](../../plugins/zerium.builtin/items/rectangle/item.json)
+and [opacity](../../plugins/zerium.builtin/effects/opacity/effect.json) examples.
+
+Validation rejects unknown fields, invalid defaults, unresolved references,
+and shader mismatches. Detailed-guide examples are declaration fragments.
 
 Labels are BCP 47 locale maps. Lookup uses a case-insensitive exact match,
 `en-US`, then the first translation by locale key; regional tags do not fall back
@@ -117,6 +137,10 @@ For runtime ownership, see [Plugin loading and validation](../architecture/runti
 ## Breaking changes
 
 `api_version` stays fixed at `1`. The loader expects the current schema.
+Move each object from the old `items` and `effects` arrays into its own
+`items/<id>/item.json` or `effects/<id>/effect.json` file. Remove both arrays
+from `plugin.json`. Keep existing IDs and shader module paths.
+
 Write array defaults as [ordered elements](properties.md#arrays) and update bounds
 scripts to use [coordinate-based property reads](rendering.md#render-surfaces-and-bounds).
 Replace `()` in either coordinate with `0`.

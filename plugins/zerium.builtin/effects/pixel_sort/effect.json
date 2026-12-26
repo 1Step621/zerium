@@ -1,0 +1,63 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "pixel_sort",
+  "icon": "sort",
+  "label": {
+    "ja-JP": "ピクセルソート",
+    "en-US": "Pixel Sort",
+    "zh-CN": "像素排序",
+    "ru-RU": "Сортировка пикселей"
+  },
+  "category": "texture",
+  "tags": ["グリッチ", "並べ替え", "glitch", "sort"],
+  "render": {
+    "passes": [
+      {
+        "type": "compute",
+        "shader": { "module": "effects::pixel_sort::compute" },
+        "dispatch": ["width", "height", "one"],
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "threshold",
+      "label": {
+        "ja-JP": "しきい値",
+        "en-US": "Threshold",
+        "zh-CN": "阈值",
+        "ru-RU": "Порог"
+      },
+      "type": "f32",
+      "default": 0.25,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1 },
+      "ui": { "step": 0.01 }
+    },
+    {
+      "id": "vertical",
+      "label": {
+        "ja-JP": "縦方向",
+        "en-US": "Vertical",
+        "zh-CN": "垂直",
+        "ru-RU": "По вертикали"
+      },
+      "type": "bool",
+      "default": false
+    },
+    {
+      "id": "descending",
+      "label": {
+        "ja-JP": "明るい順",
+        "en-US": "Lightness",
+        "zh-CN": "明度",
+        "ru-RU": "Светлота"
+      },
+      "type": "bool",
+      "default": false
+    }
+  ]
+}

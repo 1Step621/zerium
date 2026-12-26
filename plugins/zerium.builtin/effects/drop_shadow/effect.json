@@ -1,0 +1,141 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "drop_shadow",
+  "icon": "square",
+  "label": {
+    "ja-JP": "ドロップシャドウ",
+    "en-US": "Drop Shadow",
+    "zh-CN": "投影",
+    "ru-RU": "Тень"
+  },
+  "category": "light",
+  "tags": ["影", "shadow"],
+  "render": {
+    "passes": [
+      {
+        "type": "compute",
+        "shader": { "module": "effects::drop_shadow::blur" },
+        "overrides": {
+          "direction_x": 1,
+          "direction_y": 0,
+          "radius_scale": 0.57735027
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::drop_shadow::blur" },
+        "overrides": {
+          "direction_x": 0,
+          "direction_y": 1,
+          "radius_scale": 0.57735027
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::drop_shadow::blur" },
+        "overrides": {
+          "direction_x": 1,
+          "direction_y": 0,
+          "radius_scale": 0.81649658
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::drop_shadow::blur" },
+        "overrides": {
+          "direction_x": 0,
+          "direction_y": 1,
+          "radius_scale": 0.81649658
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "render",
+        "shader": { "module": "effects::drop_shadow::render" },
+        "bounds": {
+          "script": "#{ min: [min(input.min.x + p.get(\"offset\", 0, 0), source.min.x), min(input.min.y + p.get(\"offset\", 0, 1), source.min.y)], max: [max(input.max.x + p.get(\"offset\", 0, 0), source.max.x), max(input.max.y + p.get(\"offset\", 0, 1), source.max.y)] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "offset",
+      "label": {
+        "ja-JP": "距離",
+        "en-US": "Offset",
+        "zh-CN": "偏移",
+        "ru-RU": "Смещение"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 16,
+          "animatable": true,
+          "constraints": { "min": -2000, "max": 2000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 16,
+          "animatable": true,
+          "constraints": { "min": -2000, "max": 2000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "radius",
+      "label": {
+        "ja-JP": "ぼかし",
+        "en-US": "Blur",
+        "zh-CN": "模糊",
+        "ru-RU": "Размытие"
+      },
+      "type": "f32",
+      "default": 12,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 128 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "色",
+        "en-US": "Color",
+        "zh-CN": "颜色",
+        "ru-RU": "Цвет"
+      },
+      "type": "color",
+      "default": [0, 0, 0, 0.65],
+      "animatable": true
+    }
+  ]
+}

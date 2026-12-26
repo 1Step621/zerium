@@ -1,0 +1,110 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "light_rays",
+  "icon": "sun-light",
+  "label": {
+    "ja-JP": "光芒",
+    "en-US": "Light Rays",
+    "zh-CN": "光芒",
+    "ru-RU": "Световые лучи"
+  },
+  "category": "light",
+  "tags": ["ライトレイ", "ゴッドレイ", "光線", "light rays"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::light_rays::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (p.get(\"length\")), input.min.y - (p.get(\"length\"))], max: [input.max.x + (p.get(\"length\")), input.max.y + (p.get(\"length\"))] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "center",
+      "label": {
+        "ja-JP": "中心",
+        "en-US": "Center",
+        "zh-CN": "居中",
+        "ru-RU": "По центру"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "length",
+      "label": {
+        "ja-JP": "光の長さ",
+        "en-US": "Length",
+        "zh-CN": "长度",
+        "ru-RU": "Длина"
+      },
+      "type": "f32",
+      "default": 120,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "threshold",
+      "label": {
+        "ja-JP": "明るさのしきい値",
+        "en-US": "Brightness Threshold",
+        "zh-CN": "亮度阈值",
+        "ru-RU": "Порог яркости"
+      },
+      "type": "f32",
+      "default": 40,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 60,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ],
+  "editor": [{ "type": "position", "property": "center" }]
+}

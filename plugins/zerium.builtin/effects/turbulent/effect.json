@@ -1,0 +1,101 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "turbulent",
+  "icon": "sea-waves",
+  "label": {
+    "ja-JP": "タービュレントディスプレイス",
+    "en-US": "Turbulent Displace",
+    "zh-CN": "湍流置换",
+    "ru-RU": "Турбулентное искажение"
+  },
+  "category": "distortion",
+  "tags": [
+    "乱流",
+    "歪み",
+    "displacement",
+    "noise",
+    "タービュレント",
+    "Turbulent"
+  ],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::turbulent::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - p.get(\"amount\"), input.min.y - p.get(\"amount\")], max: [input.max.x + p.get(\"amount\"), input.max.y + p.get(\"amount\")] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "歪みの強さ",
+        "en-US": "Displacement",
+        "zh-CN": "位移",
+        "ru-RU": "Смещение"
+      },
+      "type": "f32",
+      "default": 30,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 500 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "scale",
+      "label": {
+        "ja-JP": "大きさ",
+        "en-US": "Scale",
+        "zh-CN": "缩放",
+        "ru-RU": "Масштабирование"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 2000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "octaves",
+      "label": {
+        "ja-JP": "複雑さ",
+        "en-US": "Octaves",
+        "zh-CN": "倍频数",
+        "ru-RU": "Число октав"
+      },
+      "type": "u32",
+      "default": 4,
+      "constraints": { "min": 1, "max": 8 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "phase",
+      "label": {
+        "ja-JP": "位相",
+        "en-US": "Phase",
+        "zh-CN": "相位",
+        "ru-RU": "Фаза"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -100000, "max": 100000 }
+    },
+    {
+      "id": "seed",
+      "label": {
+        "ja-JP": "乱数シード",
+        "en-US": "Seed",
+        "zh-CN": "随机种子",
+        "ru-RU": "Зерно случайности"
+      },
+      "type": "u32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 65535 },
+      "ui": { "step": 1 }
+    }
+  ]
+}

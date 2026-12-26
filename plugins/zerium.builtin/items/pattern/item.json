@@ -1,0 +1,373 @@
+{
+  "$schema": "../../../item.schema.json",
+  "id": "pattern",
+  "icon": "view-grid",
+  "label": {
+    "ja-JP": "パターン背景",
+    "en-US": "Pattern",
+    "zh-CN": "图案背景",
+    "ru-RU": "Узорный фон"
+  },
+  "category": "shape",
+  "tags": ["グリッド", "市松", "ストライプ", "ドット", "pattern"],
+  "render": {
+    "properties": [
+      "position",
+      "origin",
+      "size",
+      "mode",
+      "spacing",
+      "width",
+      "angle",
+      "offset",
+      "color",
+      "background"
+    ],
+    "shader": { "module": "items::pattern::render" },
+    "bounds": {
+      "script": "let cx=placement_center(p.get(\"position\", 0, 0),p.get(\"size\", 0, 0),p.get(\"origin\", 0, 0)); let cy=placement_center(p.get(\"position\", 0, 1),p.get(\"size\", 0, 1),p.get(\"origin\", 0, 1)); #{ min:[cx-p.get(\"size\", 0, 0)/2,cy-p.get(\"size\", 0, 1)/2],max:[cx+p.get(\"size\", 0, 0)/2,cy+p.get(\"size\", 0, 1)/2] }"
+    }
+  },
+  "properties": [
+    {
+      "id": "position",
+      "label": {
+        "ja-JP": "位置",
+        "en-US": "Position",
+        "zh-CN": "位置",
+        "ru-RU": "Положение"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "origin",
+      "label": {
+        "ja-JP": "原点",
+        "en-US": "Origin",
+        "zh-CN": "原点",
+        "ru-RU": "Начало координат"
+      },
+      "tuple": [
+        {
+          "type": "enum",
+          "variants": [
+            {
+              "value": 0,
+              "label": {
+                "ja-JP": "左",
+                "en-US": "Left",
+                "zh-CN": "左",
+                "ru-RU": "Слева"
+              }
+            },
+            {
+              "value": 1,
+              "label": {
+                "ja-JP": "中央",
+                "en-US": "Center",
+                "zh-CN": "居中",
+                "ru-RU": "По центру"
+              }
+            },
+            {
+              "value": 2,
+              "label": {
+                "ja-JP": "右",
+                "en-US": "Right",
+                "zh-CN": "右",
+                "ru-RU": "Справа"
+              }
+            }
+          ],
+          "default": 1,
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            }
+          }
+        },
+        {
+          "type": "enum",
+          "variants": [
+            {
+              "value": 0,
+              "label": {
+                "ja-JP": "上",
+                "en-US": "Top",
+                "zh-CN": "上",
+                "ru-RU": "Сверху"
+              }
+            },
+            {
+              "value": 1,
+              "label": {
+                "ja-JP": "中央",
+                "en-US": "Center",
+                "zh-CN": "居中",
+                "ru-RU": "По центру"
+              }
+            },
+            {
+              "value": 2,
+              "label": {
+                "ja-JP": "下",
+                "en-US": "Bottom",
+                "zh-CN": "下",
+                "ru-RU": "Снизу"
+              }
+            }
+          ],
+          "default": 1,
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "size",
+      "label": {
+        "ja-JP": "サイズ",
+        "en-US": "Size",
+        "zh-CN": "尺寸",
+        "ru-RU": "Размер"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 320,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "幅",
+              "en-US": "Width",
+              "zh-CN": "宽度",
+              "ru-RU": "Ширина"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 180,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "高さ",
+              "en-US": "Height",
+              "zh-CN": "高度",
+              "ru-RU": "Высота"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mode",
+      "label": {
+        "ja-JP": "模様",
+        "en-US": "Pattern",
+        "zh-CN": "图案",
+        "ru-RU": "Узор"
+      },
+      "type": "enum",
+      "default": 0,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "グリッド",
+            "en-US": "Grid",
+            "zh-CN": "网格",
+            "ru-RU": "Сетка"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "市松",
+            "en-US": "Checkerboard",
+            "zh-CN": "棋盘格",
+            "ru-RU": "Шахматная доска"
+          }
+        },
+        {
+          "value": 2,
+          "label": {
+            "ja-JP": "ストライプ",
+            "en-US": "Stripes",
+            "zh-CN": "条纹",
+            "ru-RU": "Полосы"
+          }
+        },
+        {
+          "value": 3,
+          "label": {
+            "ja-JP": "ドット",
+            "en-US": "Dots",
+            "zh-CN": "圆点",
+            "ru-RU": "Точки"
+          }
+        }
+      ]
+    },
+    {
+      "id": "spacing",
+      "label": {
+        "ja-JP": "間隔",
+        "en-US": "Spacing",
+        "zh-CN": "间距",
+        "ru-RU": "Интервал"
+      },
+      "type": "f32",
+      "default": 32,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 1000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "width",
+      "label": {
+        "ja-JP": "線・点の太さ",
+        "en-US": "Line / Dot Width",
+        "zh-CN": "线条／圆点宽度",
+        "ru-RU": "Толщина линий / точек"
+      },
+      "type": "f32",
+      "default": 2,
+      "animatable": true,
+      "constraints": { "min": 0.1, "max": 1000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "offset",
+      "label": {
+        "ja-JP": "模様の位置",
+        "en-US": "Pattern Offset",
+        "zh-CN": "图案偏移",
+        "ru-RU": "Смещение узора"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "模様の色",
+        "en-US": "Pattern Color",
+        "zh-CN": "图案颜色",
+        "ru-RU": "Цвет узора"
+      },
+      "type": "color",
+      "default": [1, 1, 1, 1],
+      "animatable": true
+    },
+    {
+      "id": "background",
+      "label": {
+        "ja-JP": "背景色",
+        "en-US": "Background Color",
+        "zh-CN": "背景颜色",
+        "ru-RU": "Цвет фона"
+      },
+      "type": "color",
+      "default": [0, 0, 0, 0],
+      "animatable": true
+    }
+  ],
+  "editor": [
+    { "type": "position", "property": "position" },
+    {
+      "type": "size",
+      "property": "size",
+      "position": "position",
+      "origin": "origin"
+    }
+  ]
+}

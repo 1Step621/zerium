@@ -75,15 +75,19 @@ UI initialization. Language changes take effect on the next launch.
 
 ## Plugin loading and validation
 
-Core validates manifests and owns the editing registry.
-[`zerium-shader`](../../crates/zerium-shader/src/) generates interfaces, translates
-WESL to WGSL, and validates modules, entry points, and pipeline constants before
-GPU pipeline creation. Application startup and CLI validation share
-`validate_plugins`; parsed modules are reused across the plugin's pipelines.
+The [plugin loader](../../crates/zerium-shader/src/loader/) reads metadata from
+`plugin.json` and discovers item and effect declarations. The application and
+CLI share this code. Each `PluginSource` supplies directory names, file contents,
+and a WESL resolver for embedded assets or a filesystem directory.
 
-The application embeds bundled sources; the CLI loads filesystem plugins through
-the same tooling. Loading checks that generated interfaces match their source
-contract and rejects stale bundles.
+Core validates each declaration. `PluginManifest` holds plugin metadata.
+`PluginRegistry` owns one set of entries per plugin ID and exposes ordered
+iteration and lookup by ID. `PluginLibrary` pairs this registry with the WESL
+resolvers. Loading rejects stale generated interfaces.
+
+Application startup and CLI validation both call `validate_plugins` to translate
+WESL to WGSL and check modules, entry points, and pipeline constants. Pipelines
+within a plugin share parsed modules.
 
 See [Plugin API v1](../plugin/README.md) for the generate/validate workflow and
 [Rendering and shaders](../plugin/rendering.md) for the shader interface.

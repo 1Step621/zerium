@@ -1,0 +1,97 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "binarize",
+  "icon": "half-moon",
+  "label": {
+    "ja-JP": "2階調化",
+    "en-US": "Threshold",
+    "zh-CN": "二值化",
+    "ru-RU": "Пороговая обработка"
+  },
+  "category": "color",
+  "tags": [
+    "白黒",
+    "二値化",
+    "しきい値",
+    "閾値",
+    "threshold",
+    "binary",
+    "2値化"
+  ],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::binarize::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "threshold",
+      "label": {
+        "ja-JP": "明るさのしきい値",
+        "en-US": "Brightness Threshold",
+        "zh-CN": "亮度阈值",
+        "ru-RU": "Порог яркости"
+      },
+      "type": "f32",
+      "default": 50,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%", "step": 1 }
+    },
+    {
+      "id": "dark_color",
+      "label": {
+        "ja-JP": "暗部の色",
+        "en-US": "Dark Color",
+        "zh-CN": "暗部颜色",
+        "ru-RU": "Цвет теней"
+      },
+      "type": "color",
+      "default": [0, 0, 0, 1],
+      "animatable": true
+    },
+    {
+      "id": "light_color",
+      "label": {
+        "ja-JP": "明部の色",
+        "en-US": "Light Color",
+        "zh-CN": "亮部颜色",
+        "ru-RU": "Цвет светлых областей"
+      },
+      "type": "color",
+      "default": [1, 1, 1, 1],
+      "animatable": true
+    },
+    {
+      "id": "quantize_alpha",
+      "label": {
+        "ja-JP": "アルファも2階調化",
+        "en-US": "Threshold Alpha",
+        "zh-CN": "同时二值化透明度",
+        "ru-RU": "Порог для альфа-канала"
+      },
+      "type": "bool",
+      "default": false
+    },
+    {
+      "id": "alpha_threshold",
+      "label": {
+        "ja-JP": "アルファのしきい値",
+        "en-US": "Alpha Threshold",
+        "zh-CN": "透明度阈值",
+        "ru-RU": "Порог альфа-канала"
+      },
+      "type": "f32",
+      "default": 50,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%", "step": 1 }
+    }
+  ]
+}

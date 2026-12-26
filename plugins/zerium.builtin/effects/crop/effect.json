@@ -1,0 +1,87 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "crop",
+  "icon": "crop",
+  "label": {
+    "ja-JP": "クロップ",
+    "en-US": "Crop",
+    "zh-CN": "裁剪",
+    "ru-RU": "Обрезка"
+  },
+  "category": "mask",
+  "tags": [
+    "切り抜き",
+    "トリミング",
+    "crop",
+    "trim"
+  ],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::crop::render" },
+        "bounds": {
+          "script": "let x = min(input.min.x + max(p.get(\"left\"), 0.0), input.max.x); let y = min(input.min.y + max(p.get(\"top\"), 0.0), input.max.y); #{ min: [x, y], max: [max(x, input.max.x - max(p.get(\"right\"), 0.0)), max(y, input.max.y - max(p.get(\"bottom\"), 0.0))] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "top",
+      "label": {
+        "ja-JP": "上",
+        "en-US": "Top",
+        "zh-CN": "上",
+        "ru-RU": "Сверху"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000000 },
+      "ui": { "unit": "px", "step": 1 }
+    },
+    {
+      "id": "bottom",
+      "label": {
+        "ja-JP": "下",
+        "en-US": "Bottom",
+        "zh-CN": "下",
+        "ru-RU": "Снизу"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000000 },
+      "ui": { "unit": "px", "step": 1 }
+    },
+    {
+      "id": "left",
+      "label": {
+        "ja-JP": "左",
+        "en-US": "Left",
+        "zh-CN": "左",
+        "ru-RU": "Слева"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000000 },
+      "ui": { "unit": "px", "step": 1 }
+    },
+    {
+      "id": "right",
+      "label": {
+        "ja-JP": "右",
+        "en-US": "Right",
+        "zh-CN": "右",
+        "ru-RU": "Справа"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000000 },
+      "ui": { "unit": "px", "step": 1 }
+    }
+  ]
+}

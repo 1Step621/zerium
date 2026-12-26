@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "color_temperature",
+  "icon": "temperature-high",
+  "label": {
+    "ja-JP": "色温度",
+    "en-US": "Color Temperature",
+    "zh-CN": "色温",
+    "ru-RU": "Цветовая температура"
+  },
+  "category": "color",
+  "tags": ["ホワイトバランス", "white balance", "kelvin"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::color_temperature::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "temperature",
+      "label": {
+        "ja-JP": "色温度",
+        "en-US": "Temperature",
+        "zh-CN": "色温",
+        "ru-RU": "Температура"
+      },
+      "type": "f32",
+      "default": 6500,
+      "animatable": true,
+      "constraints": { "min": 1000, "max": 40000 },
+      "ui": { "unit": "K" }
+    },
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "monochrome",
+  "icon": "fill-color",
+  "label": {
+    "ja-JP": "カラーオーバーレイ",
+    "en-US": "Color Overlay",
+    "zh-CN": "颜色叠加",
+    "ru-RU": "Наложение цвета"
+  },
+  "category": "color",
+  "tags": ["単色化", "Monochrome"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::monochrome::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "色",
+        "en-US": "Color",
+        "zh-CN": "颜色",
+        "ru-RU": "Цвет"
+      },
+      "type": "color",
+      "default": [0.1, 0.55, 1, 1],
+      "animatable": true
+    },
+    {
+      "id": "use_luminance",
+      "label": {
+        "ja-JP": "明暗を残す",
+        "en-US": "Preserve Luminance",
+        "zh-CN": "保留亮度",
+        "ru-RU": "Сохранять яркость"
+      },
+      "type": "bool",
+      "default": false
+    }
+  ]
+}

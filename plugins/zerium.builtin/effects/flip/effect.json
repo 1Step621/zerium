@@ -1,0 +1,48 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "flip",
+  "icon": "flip",
+  "label": {
+    "ja-JP": "反転",
+    "en-US": "Flip",
+    "zh-CN": "翻转",
+    "ru-RU": "Отражение"
+  },
+  "category": "transform",
+  "tags": [],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::flip::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "horizontal",
+      "label": {
+        "ja-JP": "左右反転",
+        "en-US": "Horizontal",
+        "zh-CN": "水平翻转",
+        "ru-RU": "Отразить по горизонтали"
+      },
+      "type": "bool",
+      "default": true
+    },
+    {
+      "id": "vertical",
+      "label": {
+        "ja-JP": "上下反転",
+        "en-US": "Vertical",
+        "zh-CN": "垂直翻转",
+        "ru-RU": "Отразить по вертикали"
+      },
+      "type": "bool",
+      "default": false
+    }
+  ]
+}

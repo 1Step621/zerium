@@ -49,8 +49,8 @@ pub(crate) fn effect_search_picker(
         .read(cx)
         .plugin_registry()
         .effects()
-        .iter()
-        .map(|((plugin_id, effect_id), effect)| {
+        .map(|(plugin_id, effect)| {
+            let effect_id = effect.id();
             SearchPickerEntry::new(
                 effect.label().to_owned(),
                 t!(format!("category.{}", effect.category().id())).to_string(),
@@ -59,7 +59,7 @@ pub(crate) fn effect_search_picker(
             .category_order(effect.category() as usize)
             .icon(crate::ui::icon(effect.icon()))
             .search_terms(
-                [plugin_id.as_str(), effect_id.as_str()]
+                [plugin_id, effect_id]
                     .into_iter()
                     .chain(effect.tags().iter().map(String::as_str)),
             )

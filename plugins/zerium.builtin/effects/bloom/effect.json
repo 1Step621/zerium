@@ -1,0 +1,123 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "bloom",
+  "icon": "sun-light",
+  "label": {
+    "ja-JP": "ブルーム",
+    "en-US": "Bloom",
+    "zh-CN": "泛光",
+    "ru-RU": "Блум"
+  },
+  "category": "light",
+  "tags": ["ブルーム", "明部", "light", "発光"],
+  "render": {
+    "passes": [
+      {
+        "type": "compute",
+        "shader": { "module": "effects::bloom::extract" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::bloom::blur" },
+        "overrides": {
+          "direction_x": 1,
+          "direction_y": 0,
+          "radius_scale": 0.57735027
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::bloom::blur" },
+        "overrides": {
+          "direction_x": 0,
+          "direction_y": 1,
+          "radius_scale": 0.57735027
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::bloom::blur" },
+        "overrides": {
+          "direction_x": 1,
+          "direction_y": 0,
+          "radius_scale": 0.81649658
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::bloom::blur" },
+        "overrides": {
+          "direction_x": 0,
+          "direction_y": 1,
+          "radius_scale": 0.81649658
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "render",
+        "shader": { "module": "effects::bloom::render" },
+        "bounds": {
+          "script": "#{ min: [min(input.min.x, source.min.x), min(input.min.y, source.min.y)], max: [max(input.max.x, source.max.x), max(input.max.y, source.max.y)] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "radius",
+      "label": {
+        "ja-JP": "半径",
+        "en-US": "Radius",
+        "zh-CN": "半径",
+        "ru-RU": "Радиус"
+      },
+      "type": "f32",
+      "default": 24,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 128 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "threshold",
+      "label": {
+        "ja-JP": "明るさのしきい値",
+        "en-US": "Brightness Threshold",
+        "zh-CN": "亮度阈值",
+        "ru-RU": "Порог яркости"
+      },
+      "type": "f32",
+      "default": 60,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "intensity",
+      "label": {
+        "ja-JP": "強さ",
+        "en-US": "Strength",
+        "zh-CN": "强度",
+        "ru-RU": "Сила"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 500 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

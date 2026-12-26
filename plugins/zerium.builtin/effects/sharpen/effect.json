@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "sharpen",
+  "icon": "design-pencil",
+  "label": {
+    "ja-JP": "シャープ",
+    "en-US": "Sharpen",
+    "zh-CN": "锐化",
+    "ru-RU": "Резкость"
+  },
+  "category": "texture",
+  "tags": ["輪郭強調", "鮮明", "sharpen"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::sharpen::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "radius",
+      "label": {
+        "ja-JP": "半径",
+        "en-US": "Radius",
+        "zh-CN": "半径",
+        "ru-RU": "Радиус"
+      },
+      "type": "f32",
+      "default": 2,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 32 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 50,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

@@ -18,9 +18,9 @@ pub enum PluginError {
         #[source]
         source: BoundsError,
     },
-    #[error("{message}")]
-    InvalidManifest {
-        message: String,
+    #[error("invalid plugin declaration '{path}': {source}")]
+    InvalidDeclaration {
+        path: String,
         #[source]
         source: serde_json::Error,
     },

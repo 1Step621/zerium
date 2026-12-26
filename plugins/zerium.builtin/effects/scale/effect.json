@@ -1,0 +1,71 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "scale",
+  "icon": "scale-frame-enlarge",
+  "label": {
+    "ja-JP": "拡縮",
+    "en-US": "Scale",
+    "zh-CN": "缩放",
+    "ru-RU": "Масштабирование"
+  },
+  "category": "transform",
+  "tags": ["サイズ", "拡大", "縮小", "scale", "resize", "zoom"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::scale::render" },
+        "bounds": {
+          "script": "#{ min: [input.center.x + (input.min.x - input.center.x) * p.get(\"amount\", 0, 0) / 100, input.center.y + (input.min.y - input.center.y) * p.get(\"amount\", 0, 1) / 100], max: [input.center.x + (input.max.x - input.center.x) * p.get(\"amount\", 0, 0) / 100, input.center.y + (input.max.y - input.center.y) * p.get(\"amount\", 0, 1) / 100] }"
+        }
+      }
+    ]
+  },
+  "editor": [
+  ],
+  "properties": [
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "拡縮率",
+        "en-US": "Scale",
+        "zh-CN": "缩放",
+        "ru-RU": "Масштабирование"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 100,
+          "animatable": true,
+          "constraints": { "min": 0, "max": 1000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "%",
+            "step": 1
+          }
+        },
+        {
+          "type": "f32",
+          "default": 100,
+          "animatable": true,
+          "constraints": { "min": 0, "max": 1000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "%",
+            "step": 1
+          }
+        }
+      ]
+    }
+  ]
+}

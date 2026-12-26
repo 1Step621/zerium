@@ -62,6 +62,8 @@ impl ItemRenderDeclaration {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ItemDeclaration {
+    #[serde(rename = "$schema")]
+    _schema: Option<String>,
     id: String,
     label: LocalizedText,
     category: ItemCategory,

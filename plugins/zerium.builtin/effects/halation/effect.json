@@ -1,0 +1,80 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "halation",
+  "icon": "circle-spark",
+  "label": {
+    "ja-JP": "ハレーション",
+    "en-US": "Halation",
+    "zh-CN": "光晕",
+    "ru-RU": "Ореол"
+  },
+  "category": "light",
+  "tags": ["フィルム", "にじみ", "halation"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::halation::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (p.get(\"radius\")), input.min.y - (p.get(\"radius\"))], max: [input.max.x + (p.get(\"radius\")), input.max.y + (p.get(\"radius\"))] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "radius",
+      "label": {
+        "ja-JP": "半径",
+        "en-US": "Radius",
+        "zh-CN": "半径",
+        "ru-RU": "Радиус"
+      },
+      "type": "f32",
+      "default": 16,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 128 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "threshold",
+      "label": {
+        "ja-JP": "明るさのしきい値",
+        "en-US": "Brightness Threshold",
+        "zh-CN": "亮度阈值",
+        "ru-RU": "Порог яркости"
+      },
+      "type": "f32",
+      "default": 65,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "にじみの色",
+        "en-US": "Tint",
+        "zh-CN": "光晕颜色",
+        "ru-RU": "Цвет ореола"
+      },
+      "type": "color",
+      "default": [1, 0.16, 0.025, 1],
+      "animatable": true
+    },
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 65,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

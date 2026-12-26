@@ -1,0 +1,54 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "chromatic_aberration",
+  "icon": "color-filter",
+  "label": {
+    "ja-JP": "色収差",
+    "en-US": "Chromatic Aberration",
+    "zh-CN": "色差",
+    "ru-RU": "Хроматическая аберрация"
+  },
+  "category": "texture",
+  "tags": ["色ずれ", "RGBずれ", "chromatic", "fringing"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::chromatic_aberration::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - abs(p.get(\"amount\")) * 1, input.min.y - abs(p.get(\"amount\")) * 1], max: [input.max.x + abs(p.get(\"amount\")) * 1, input.max.y + abs(p.get(\"amount\")) * 1] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "ずれ",
+        "en-US": "Offset",
+        "zh-CN": "偏移",
+        "ru-RU": "Смещение"
+      },
+      "type": "f32",
+      "default": 4,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "px", "step": 1 }
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -180, "max": 180 },
+      "ui": { "unit": "°", "step": 1 }
+    }
+  ]
+}

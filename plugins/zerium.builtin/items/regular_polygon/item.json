@@ -1,0 +1,348 @@
+{
+  "$schema": "../../../item.schema.json",
+  "id": "regular_polygon",
+  "icon": "hexagon",
+  "label": {
+    "ja-JP": "正多角形",
+    "en-US": "Regular Polygon",
+    "zh-CN": "正多边形",
+    "ru-RU": "Правильный многоугольник"
+  },
+  "category": "shape",
+  "tags": ["角丸", "図形", "rounded", "polygon"],
+  "render": {
+    "properties": [
+      "position",
+      "origin",
+      "size",
+      "sides",
+      "rounding",
+      "angle",
+      "fill_enabled",
+      "color",
+      "outline_width",
+      "outline_position",
+      "outline_color"
+    ],
+    "shader": { "module": "items::regular_polygon::render" },
+    "bounds": {
+      "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - p.get(\"size\", 0, 0) / 2 - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - p.get(\"size\", 0, 1) / 2 - (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + p.get(\"size\", 0, 0) / 2 + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + p.get(\"size\", 0, 1) / 2 + (p.get(\"outline_width\") * (2 - p.get(\"outline_position\")) / 2)] }"
+    }
+  },
+  "editor": [
+    { "type": "position", "property": "position" },
+    {
+      "type": "size",
+      "property": "size",
+      "position": "position",
+      "origin": "origin"
+    }
+  ],
+  "properties": [
+    {
+      "id": "position",
+      "label": {
+        "ja-JP": "位置",
+        "en-US": "Position",
+        "zh-CN": "位置",
+        "ru-RU": "Положение"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "origin",
+      "label": {
+        "ja-JP": "原点",
+        "en-US": "Origin",
+        "zh-CN": "原点",
+        "ru-RU": "Начало координат"
+      },
+      "tuple": [
+        {
+          "type": "enum",
+          "variants": [
+            {
+              "value": 0,
+              "label": {
+                "ja-JP": "左",
+                "en-US": "Left",
+                "zh-CN": "左",
+                "ru-RU": "Слева"
+              }
+            },
+            {
+              "value": 1,
+              "label": {
+                "ja-JP": "中央",
+                "en-US": "Center",
+                "zh-CN": "居中",
+                "ru-RU": "По центру"
+              }
+            },
+            {
+              "value": 2,
+              "label": {
+                "ja-JP": "右",
+                "en-US": "Right",
+                "zh-CN": "右",
+                "ru-RU": "Справа"
+              }
+            }
+          ],
+          "default": 1,
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            }
+          }
+        },
+        {
+          "type": "enum",
+          "variants": [
+            {
+              "value": 0,
+              "label": {
+                "ja-JP": "上",
+                "en-US": "Top",
+                "zh-CN": "上",
+                "ru-RU": "Сверху"
+              }
+            },
+            {
+              "value": 1,
+              "label": {
+                "ja-JP": "中央",
+                "en-US": "Center",
+                "zh-CN": "居中",
+                "ru-RU": "По центру"
+              }
+            },
+            {
+              "value": 2,
+              "label": {
+                "ja-JP": "下",
+                "en-US": "Bottom",
+                "zh-CN": "下",
+                "ru-RU": "Снизу"
+              }
+            }
+          ],
+          "default": 1,
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "size",
+      "label": {
+        "ja-JP": "サイズ",
+        "en-US": "Size",
+        "zh-CN": "尺寸",
+        "ru-RU": "Размер"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 400,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 400,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sides",
+      "label": {
+        "ja-JP": "頂点数",
+        "en-US": "Sides",
+        "zh-CN": "边数",
+        "ru-RU": "Число сторон"
+      },
+      "type": "u32",
+      "default": 6,
+      "constraints": { "min": 3, "max": 64 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "rounding",
+      "label": {
+        "ja-JP": "角丸",
+        "en-US": "Corner Radius",
+        "zh-CN": "圆角半径",
+        "ru-RU": "Радиус скругления"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "fill_enabled",
+      "label": {
+        "ja-JP": "塗り",
+        "en-US": "Fill",
+        "zh-CN": "填充",
+        "ru-RU": "Заливка"
+      },
+      "type": "bool",
+      "default": true
+    },
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "塗り色",
+        "en-US": "Fill Color",
+        "zh-CN": "填充颜色",
+        "ru-RU": "Цвет заливки"
+      },
+      "type": "color",
+      "default": [0.92, 0.18, 0.025, 1],
+      "animatable": true
+    },
+    {
+      "id": "outline_width",
+      "label": {
+        "ja-JP": "枠線の太さ",
+        "en-US": "Stroke Width",
+        "zh-CN": "描边宽度",
+        "ru-RU": "Толщина обводки"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 5000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "outline_position",
+      "label": {
+        "ja-JP": "枠線の位置",
+        "en-US": "Stroke Position",
+        "zh-CN": "描边位置",
+        "ru-RU": "Положение обводки"
+      },
+      "type": "enum",
+      "variants": [
+        {
+          "value": 2,
+          "label": {
+            "ja-JP": "内側",
+            "en-US": "Inside",
+            "zh-CN": "内部",
+            "ru-RU": "Внутри"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "中央",
+            "en-US": "Center",
+            "zh-CN": "居中",
+            "ru-RU": "По центру"
+          }
+        },
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "外側",
+            "en-US": "Outside",
+            "zh-CN": "外部",
+            "ru-RU": "Снаружи"
+          }
+        }
+      ],
+      "default": 2
+    },
+    {
+      "id": "outline_color",
+      "label": {
+        "ja-JP": "枠線色",
+        "en-US": "Stroke Color",
+        "zh-CN": "描边颜色",
+        "ru-RU": "Цвет обводки"
+      },
+      "type": "color",
+      "default": [1, 1, 1, 1],
+      "animatable": true
+    }
+  ]
+}

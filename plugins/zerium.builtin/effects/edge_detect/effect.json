@@ -1,0 +1,78 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "edge_detect",
+  "icon": "border-out",
+  "label": {
+    "ja-JP": "エッジ抽出",
+    "en-US": "Edge Detect",
+    "zh-CN": "边缘检测",
+    "ru-RU": "Выделение краёв"
+  },
+  "category": "texture",
+  "tags": ["輪郭", "線画", "sobel", "edge detect"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::edge_detect::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (p.get(\"width\")), input.min.y - (p.get(\"width\"))], max: [input.max.x + (p.get(\"width\")), input.max.y + (p.get(\"width\"))] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "width",
+      "label": {
+        "ja-JP": "幅",
+        "en-US": "Width",
+        "zh-CN": "宽度",
+        "ru-RU": "Ширина"
+      },
+      "type": "f32",
+      "default": 1,
+      "animatable": true,
+      "constraints": { "min": 0.1, "max": 16 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "strength",
+      "label": {
+        "ja-JP": "強さ",
+        "en-US": "Strength",
+        "zh-CN": "强度",
+        "ru-RU": "Сила"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "線の色",
+        "en-US": "Edge Color",
+        "zh-CN": "边缘颜色",
+        "ru-RU": "Цвет краёв"
+      },
+      "type": "color",
+      "default": [1, 1, 1, 1],
+      "animatable": true
+    },
+    {
+      "id": "background",
+      "label": {
+        "ja-JP": "背景色",
+        "en-US": "Background Color",
+        "zh-CN": "背景颜色",
+        "ru-RU": "Цвет фона"
+      },
+      "type": "color",
+      "default": [0, 0, 0, 1],
+      "animatable": true
+    }
+  ]
+}

@@ -38,14 +38,14 @@ pub(crate) fn prepare_audio_folder(
     paths.sort();
     let mut files = Vec::new();
     for path in paths {
-        let target = plugins.items().iter().find_map(|((plugin, item), schema)| {
+        let target = plugins.items().find_map(|(plugin, schema)| {
             let source = audio_source(schema)?;
             schema
                 .file_property(source.file)?
                 .single_scalar()?
                 .ui()
                 .matches_file(&path)
-                .then_some((plugin, item, source.file, source.reader))
+                .then_some((plugin, schema.id(), source.file, source.reader))
         });
         let Some((plugin, item, property, reader)) = target else {
             continue;

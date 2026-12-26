@@ -1,0 +1,88 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "linear_gradient",
+  "icon": "linear",
+  "label": {
+    "ja-JP": "線形グラデーション",
+    "en-US": "Linear Gradient",
+    "zh-CN": "线性渐变",
+    "ru-RU": "Линейный градиент"
+  },
+  "category": "fill",
+  "tags": ["グラデ", "gradient", "fill"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::linear_gradient::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "stops",
+      "label": {
+        "ja-JP": "カラーストップ",
+        "en-US": "Color Stops",
+        "zh-CN": "色标",
+        "ru-RU": "Цветовые точки"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 50,
+          "animatable": true,
+          "constraints": { "min": 0, "max": 100 },
+          "ui": {
+            "label": {
+              "ja-JP": "位置",
+              "en-US": "Position",
+              "zh-CN": "位置",
+              "ru-RU": "Положение"
+            },
+            "unit": "%",
+            "step": 1
+          }
+        },
+        {
+          "type": "color",
+          "default": [1, 1, 1, 1],
+          "animatable": true,
+          "ui": {
+            "label": {
+              "ja-JP": "色",
+              "en-US": "Color",
+              "zh-CN": "颜色",
+              "ru-RU": "Цвет"
+            }
+          }
+        }
+      ],
+      "array": {
+        "min_items": 2,
+        "max_items": 64,
+        "default": [
+          [0, [0.08, 0.12, 0.28, 1]],
+          [100, [0.92, 0.18, 0.32, 1]]
+        ]
+      }
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -360, "max": 360 },
+      "ui": { "unit": "°", "step": 1 }
+    }
+  ]
+}

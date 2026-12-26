@@ -1,9 +1,7 @@
-//! Plugin manifest representation and checked decoding of its API version.
-use std::sync::Arc;
+//! Metadata shared by all declarations in one plugin.
+use serde::{Deserialize, Deserializer, de::Error as _};
 
-use serde::Deserialize;
-
-use crate::plugin::{EffectSchema, ItemSchema, PluginError, PluginManifest};
+use super::{PluginManifest, validation::validate_logical_id};
 
 const SUPPORTED_API_VERSION: u32 = 1;
 
@@ -11,35 +9,21 @@ const SUPPORTED_API_VERSION: u32 = 1;
 #[serde(deny_unknown_fields)]
 struct PluginDeclaration {
     #[serde(rename = "$schema")]
-    schema: Option<String>,
+    _schema: Option<String>,
     api_version: u32,
     id: String,
-    #[serde(default)]
-    items: Vec<ItemSchema>,
-    #[serde(default)]
-    effects: Vec<EffectSchema>,
 }
 
-impl PluginManifest {
-    pub fn from_json(source: &str) -> Result<Self, PluginError> {
-        let declaration: PluginDeclaration =
-            serde_json::from_str(source).map_err(|error| PluginError::InvalidManifest {
-                message: format!("invalid plugin manifest: {error}"),
-                source: error,
-            })?;
+impl<'de> Deserialize<'de> for PluginManifest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let declaration = PluginDeclaration::deserialize(deserializer)?;
         if declaration.api_version != SUPPORTED_API_VERSION {
-            return Err(PluginError::InvalidDefinition(format!(
+            return Err(D::Error::custom(format!(
                 "unsupported plugin API version {}; expected {SUPPORTED_API_VERSION}",
                 declaration.api_version
             )));
         }
-        let _schema = declaration.schema;
-        let manifest = Self {
-            id: declaration.id,
-            items: declaration.items.into_iter().map(Arc::new).collect(),
-            effects: declaration.effects.into_iter().map(Arc::new).collect(),
-        };
-        manifest.validate()?;
-        Ok(manifest)
+        validate_logical_id("plugin", &declaration.id).map_err(D::Error::custom)?;
+        Ok(Self { id: declaration.id })
     }
 }

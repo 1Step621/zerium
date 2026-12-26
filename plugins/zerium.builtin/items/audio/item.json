@@ -1,0 +1,143 @@
+{
+  "$schema": "../../../item.schema.json",
+  "id": "audio",
+  "icon": "music-note",
+  "label": {
+    "ja-JP": "音声",
+    "en-US": "Audio",
+    "zh-CN": "音频",
+    "ru-RU": "Аудио"
+  },
+  "category": "media",
+  "tags": ["音楽", "サウンド", "music", "sound"],
+  "audio": [
+    {
+      "id": "source",
+      "file": "source",
+      "reader": "zerium.audio",
+      "volume": "volume",
+      "preserve_pitch": "preserve_pitch"
+    }
+  ],
+  "editor": [{ "type": "label", "property": "source" }],
+  "properties": [
+    {
+      "id": "volume",
+      "label": {
+        "ja-JP": "音量",
+        "en-US": "Volume",
+        "zh-CN": "音量",
+        "ru-RU": "Громкость"
+      },
+      "type": "f32",
+      "default": 1,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 2 },
+      "ui": { "step": 0.01 }
+    },
+    {
+      "id": "source_start",
+      "label": {
+        "ja-JP": "ソース開始",
+        "en-US": "Source start",
+        "zh-CN": "素材起点",
+        "ru-RU": "Начало исходника"
+      },
+      "type": "f32",
+      "default": 0,
+      "scene_bindable": false,
+      "constraints": { "min": 0 },
+      "ui": { "unit": "s", "step": 0.1, "drag_step": 0.01 }
+    },
+    {
+      "id": "playback_speed",
+      "label": {
+        "ja-JP": "再生速度",
+        "en-US": "Playback speed",
+        "zh-CN": "播放速度",
+        "ru-RU": "Скорость воспроизведения"
+      },
+      "type": "f32",
+      "default": 1,
+      "scene_bindable": false,
+      "constraints": { "min": 0.25, "max": 4 },
+      "ui": { "unit": "×", "step": 0.01, "drag_step": 0.01 }
+    },
+    {
+      "id": "end_behavior",
+      "label": {
+        "ja-JP": "終端動作",
+        "en-US": "End behavior",
+        "zh-CN": "结束行为",
+        "ru-RU": "Поведение в конце"
+      },
+      "type": "enum",
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "停止",
+            "en-US": "Stop",
+            "zh-CN": "停止",
+            "ru-RU": "Остановка"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "ループ",
+            "en-US": "Loop",
+            "zh-CN": "循环",
+            "ru-RU": "Цикл"
+          }
+        },
+        {
+          "value": 2,
+          "label": {
+            "ja-JP": "保持",
+            "en-US": "Hold",
+            "zh-CN": "保持",
+            "ru-RU": "Удержание"
+          }
+        }
+      ],
+      "default": 0,
+      "scene_bindable": false
+    },
+    {
+      "id": "preserve_pitch",
+      "label": {
+        "ja-JP": "ピッチを維持",
+        "en-US": "Preserve pitch",
+        "zh-CN": "保持音高",
+        "ru-RU": "Сохранять высоту тона"
+      },
+      "type": "bool",
+      "default": true,
+      "scene_bindable": false
+    },
+    {
+      "id": "source",
+      "label": {
+        "ja-JP": "音声",
+        "en-US": "Audio",
+        "zh-CN": "音频",
+        "ru-RU": "Аудио"
+      },
+      "type": "file",
+      "default": null,
+      "ui": {
+        "extensions": ["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus"]
+      }
+    }
+  ],
+  "playback": {
+    "source": {
+      "type": "audio",
+      "id": "source"
+    },
+    "source_start": "source_start",
+    "playback_speed": "playback_speed",
+    "end_behavior": "end_behavior"
+  }
+}

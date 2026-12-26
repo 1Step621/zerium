@@ -8,15 +8,9 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["api_version", "id"],
-  "anyOf": [
-    { "properties": { "items": { "minItems": 1 } }, "required": ["items"] },
-    { "properties": { "effects": { "minItems": 1 } }, "required": ["effects"] }
-  ],
   "properties": {
     "$schema": { "type": "string" },
     "id": { "$ref": "#/$defs/logicalId" },
-    "items": { "type": "array", "items": { "$ref": "#/$defs/item" } },
-    "effects": { "type": "array", "items": { "$ref": "#/$defs/effect" } },
     "api_version": { "const": 1 }
   },
   "$defs": {
@@ -271,6 +265,7 @@
       "then": { "properties": { "id": { "$ref": "#/$defs/wgslId" } } },
       "required": ["id", "label", "category", "icon"],
       "properties": {
+        "$schema": { "type": "string" },
         "id": { "$ref": "#/$defs/logicalId" },
         "label": { "$ref": "#/$defs/localizedText" },
         "category": { "$ref": "#/$defs/itemCategory" },
@@ -412,6 +407,7 @@
       "additionalProperties": false,
       "required": ["id", "label", "category", "icon", "properties", "render"],
       "properties": {
+        "$schema": { "type": "string" },
         "id": {
           "allOf": [
             { "$ref": "#/$defs/logicalId" },

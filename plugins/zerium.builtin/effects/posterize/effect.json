@@ -1,0 +1,68 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "posterize",
+  "icon": "color-filter",
+  "label": {
+    "ja-JP": "ポスタリゼーション",
+    "en-US": "Posterize",
+    "zh-CN": "色调分离",
+    "ru-RU": "Постеризация"
+  },
+  "category": "color",
+  "tags": [
+    "減色",
+    "量子化",
+    "quantization",
+    "n値化",
+    "ポスタライズ",
+    "posterization"
+  ],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::posterize::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "levels",
+      "label": {
+        "ja-JP": "階調数",
+        "en-US": "Levels",
+        "zh-CN": "色阶数",
+        "ru-RU": "Число уровней"
+      },
+      "type": "u32",
+      "default": 4,
+      "constraints": { "min": 2, "max": 256 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "grayscale",
+      "label": {
+        "ja-JP": "グレースケール",
+        "en-US": "Grayscale",
+        "zh-CN": "灰度",
+        "ru-RU": "Оттенки серого"
+      },
+      "type": "bool",
+      "default": false
+    },
+    {
+      "id": "quantize_alpha",
+      "label": {
+        "ja-JP": "アルファも階調化",
+        "en-US": "Posterize Alpha",
+        "zh-CN": "同时分离透明度",
+        "ru-RU": "Постеризация альфа-канала"
+      },
+      "type": "bool",
+      "default": false
+    }
+  ]
+}

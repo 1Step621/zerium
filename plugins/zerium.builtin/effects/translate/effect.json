@@ -1,0 +1,67 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "translate",
+  "icon": "position",
+  "label": {
+    "ja-JP": "移動",
+    "en-US": "Translate",
+    "zh-CN": "平移",
+    "ru-RU": "Перемещение"
+  },
+  "category": "transform",
+  "tags": ["位置", "ずらす", "position", "move"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::translate::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x + p.get(\"offset\", 0, 0), input.min.y + p.get(\"offset\", 0, 1)], max: [input.max.x + p.get(\"offset\", 0, 0), input.max.y + p.get(\"offset\", 0, 1)] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "offset",
+      "label": {
+        "ja-JP": "移動量",
+        "en-US": "Translation",
+        "zh-CN": "平移量",
+        "ru-RU": "Смещение"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    }
+  ]
+}

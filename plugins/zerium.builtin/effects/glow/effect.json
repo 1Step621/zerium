@@ -1,0 +1,129 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "glow",
+  "icon": "spark",
+  "label": {
+    "ja-JP": "光彩",
+    "en-US": "Glow",
+    "zh-CN": "辉光",
+    "ru-RU": "Свечение"
+  },
+  "category": "light",
+  "tags": ["発光", "ネオン", "bloom", "neon"],
+  "render": {
+    "passes": [
+      {
+        "type": "compute",
+        "shader": { "module": "effects::glow::blur" },
+        "overrides": {
+          "direction_x": 1,
+          "direction_y": 0,
+          "radius_scale": 0.57735027
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"width\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"width\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::glow::blur" },
+        "overrides": {
+          "direction_x": 0,
+          "direction_y": 1,
+          "radius_scale": 0.57735027
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"width\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"width\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::glow::blur" },
+        "overrides": {
+          "direction_x": 1,
+          "direction_y": 0,
+          "radius_scale": 0.81649658
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"width\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"width\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::glow::blur" },
+        "overrides": {
+          "direction_x": 0,
+          "direction_y": 1,
+          "radius_scale": 0.81649658
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"width\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"width\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"width\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "render",
+        "shader": { "module": "effects::glow::render" },
+        "bounds": {
+          "script": "#{ min: [min(input.min.x, source.min.x), min(input.min.y, source.min.y)], max: [max(input.max.x, source.max.x), max(input.max.y, source.max.y)] }"
+        }
+      }
+    ],
+    "scale": 2
+  },
+  "properties": [
+    {
+      "id": "width",
+      "label": {
+        "ja-JP": "半径",
+        "en-US": "Radius",
+        "zh-CN": "半径",
+        "ru-RU": "Радиус"
+      },
+      "type": "f32",
+      "default": 20,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 128 },
+      "ui": { "unit": "px", "step": 1 }
+    },
+    {
+      "id": "intensity",
+      "label": {
+        "ja-JP": "強さ",
+        "en-US": "Strength",
+        "zh-CN": "强度",
+        "ru-RU": "Сила"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 500 },
+      "ui": { "unit": "%", "step": 1 }
+    },
+    {
+      "id": "spread",
+      "label": {
+        "ja-JP": "広がり",
+        "en-US": "Spread",
+        "zh-CN": "扩散",
+        "ru-RU": "Распространение"
+      },
+      "type": "f32",
+      "default": 20,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%", "step": 1 }
+    },
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "色",
+        "en-US": "Color",
+        "zh-CN": "颜色",
+        "ru-RU": "Цвет"
+      },
+      "type": "color",
+      "default": [0.1, 0.55, 1, 1],
+      "animatable": true
+    }
+  ]
+}

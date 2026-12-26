@@ -1,0 +1,90 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "long_shadow",
+  "icon": "square-3d-from-center",
+  "label": {
+    "ja-JP": "ロングシャドウ",
+    "en-US": "Long Shadow",
+    "zh-CN": "长阴影",
+    "ru-RU": "Длинная тень"
+  },
+  "category": "light",
+  "tags": ["影", "shadow"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::long_shadow::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x + min(0.0, p.get(\"length\") * cos(p.get(\"angle\") * 0.017453292519943295)), input.min.y + min(0.0, p.get(\"length\") * sin(p.get(\"angle\") * 0.017453292519943295))], max: [input.max.x + max(0.0, p.get(\"length\") * cos(p.get(\"angle\") * 0.017453292519943295)), input.max.y + max(0.0, p.get(\"length\") * sin(p.get(\"angle\") * 0.017453292519943295))] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "length",
+      "label": {
+        "ja-JP": "長さ",
+        "en-US": "Length",
+        "zh-CN": "长度",
+        "ru-RU": "Длина"
+      },
+      "type": "f32",
+      "default": 150,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 2000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 45,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "色",
+        "en-US": "Color",
+        "zh-CN": "颜色",
+        "ru-RU": "Цвет"
+      },
+      "type": "color",
+      "default": [0, 0, 0, 0.6],
+      "animatable": true
+    },
+    {
+      "id": "fade",
+      "label": {
+        "ja-JP": "先端を透明に",
+        "en-US": "Fade Out",
+        "zh-CN": "末端淡出",
+        "ru-RU": "Затухание к концу"
+      },
+      "type": "bool",
+      "default": false
+    },
+    {
+      "id": "samples",
+      "label": {
+        "ja-JP": "サンプル数",
+        "en-US": "Samples",
+        "zh-CN": "采样数",
+        "ru-RU": "Число выборок"
+      },
+      "type": "u32",
+      "default": 64,
+      "constraints": { "min": 1, "max": 256 },
+      "ui": { "step": 1 }
+    }
+  ]
+}

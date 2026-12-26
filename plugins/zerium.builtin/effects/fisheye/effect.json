@@ -1,0 +1,96 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "fisheye",
+  "icon": "lens",
+  "label": {
+    "ja-JP": "魚眼レンズ",
+    "en-US": "Fisheye",
+    "zh-CN": "鱼眼",
+    "ru-RU": "Рыбий глаз"
+  },
+  "category": "distortion",
+  "tags": ["レンズ", "歪み", "lens", "distortion"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::fisheye::render" },
+        "bounds": {
+          "script": "let radius = min(input.size.x, input.size.y) * p.get(\"radius\") / 200; let exponent = exp2(abs(p.get(\"strength\")) / 100 * 1.5); let distance_x = max(max(input.min.x - p.get(\"center\", 0, 0), p.get(\"center\", 0, 0) - input.max.x), 0.0); let distance_y = max(max(input.min.y - p.get(\"center\", 0, 1), p.get(\"center\", 0, 1) - input.max.y), 0.0); let padding = if distance_x ** 2 + distance_y ** 2 < radius ** 2 { radius * pow(exponent, -1 / max(exponent - 1, 0.000001)) * (1 - 1 / exponent) } else { 0.0 }; #{ min: [min(input.min.x, max(input.min.x - padding, p.get(\"center\", 0, 0) - radius)), min(input.min.y, max(input.min.y - padding, p.get(\"center\", 0, 1) - radius))], max: [max(input.max.x, min(input.max.x + padding, p.get(\"center\", 0, 0) + radius)), max(input.max.y, min(input.max.y + padding, p.get(\"center\", 0, 1) + radius))] }"
+        }
+      }
+    ]
+  },
+  "editor": [{ "type": "position", "property": "center" }],
+  "properties": [
+    {
+      "id": "center",
+      "label": {
+        "ja-JP": "中心",
+        "en-US": "Center",
+        "zh-CN": "居中",
+        "ru-RU": "По центру"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "radius",
+      "label": {
+        "ja-JP": "範囲",
+        "en-US": "Radius",
+        "zh-CN": "半径",
+        "ru-RU": "Радиус"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 500 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "strength",
+      "label": {
+        "ja-JP": "強さ",
+        "en-US": "Strength",
+        "zh-CN": "强度",
+        "ru-RU": "Сила"
+      },
+      "type": "f32",
+      "default": 60,
+      "animatable": true,
+      "constraints": { "min": -100, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

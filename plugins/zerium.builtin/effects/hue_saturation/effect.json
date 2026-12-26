@@ -1,0 +1,68 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "hue_saturation",
+  "icon": "color-wheel",
+  "label": {
+    "ja-JP": "色相・彩度",
+    "en-US": "Hue/Saturation",
+    "zh-CN": "色相／饱和度",
+    "ru-RU": "Цветовой тон / Насыщенность"
+  },
+  "category": "color",
+  "tags": ["HSL", "色相シフト", "hue shift", "lightness"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::hue_saturation::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "hue",
+      "label": {
+        "ja-JP": "色相",
+        "en-US": "Hue",
+        "zh-CN": "色相",
+        "ru-RU": "Цветовой тон"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "saturation",
+      "label": {
+        "ja-JP": "彩度",
+        "en-US": "Saturation",
+        "zh-CN": "饱和度",
+        "ru-RU": "Насыщенность"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 300 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "lightness",
+      "label": {
+        "ja-JP": "明度",
+        "en-US": "Lightness",
+        "zh-CN": "明度",
+        "ru-RU": "Светлота"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -100, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

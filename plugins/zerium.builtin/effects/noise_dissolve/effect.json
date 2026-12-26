@@ -1,0 +1,109 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "noise_dissolve",
+  "icon": "dots-grid-3x3",
+  "label": {
+    "ja-JP": "ノイズディゾルブ",
+    "en-US": "Noise Dissolve",
+    "zh-CN": "噪声溶解",
+    "ru-RU": "Шумовое растворение"
+  },
+  "category": "transition",
+  "tags": ["消失", "出現", "ノイズ", "noise dissolve"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::noise_dissolve::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "progress",
+      "label": {
+        "ja-JP": "表示率",
+        "en-US": "Progress",
+        "zh-CN": "进度",
+        "ru-RU": "Прогресс"
+      },
+      "type": "f32",
+      "default": 50,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "scale",
+      "label": {
+        "ja-JP": "模様の大きさ",
+        "en-US": "Scale",
+        "zh-CN": "缩放",
+        "ru-RU": "Масштабирование"
+      },
+      "type": "f32",
+      "default": 32,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 2000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "detail",
+      "label": {
+        "ja-JP": "細かさ",
+        "en-US": "Detail",
+        "zh-CN": "细节",
+        "ru-RU": "Детализация"
+      },
+      "type": "u32",
+      "default": 4,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 8 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "phase",
+      "label": {
+        "ja-JP": "位相",
+        "en-US": "Phase",
+        "zh-CN": "相位",
+        "ru-RU": "Фаза"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -100000, "max": 100000 }
+    },
+    {
+      "id": "seed",
+      "label": {
+        "ja-JP": "乱数シード",
+        "en-US": "Seed",
+        "zh-CN": "随机种子",
+        "ru-RU": "Зерно случайности"
+      },
+      "type": "u32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 65535 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "softness",
+      "label": {
+        "ja-JP": "境界のぼかし",
+        "en-US": "Softness",
+        "zh-CN": "柔和度",
+        "ru-RU": "Мягкость"
+      },
+      "type": "f32",
+      "default": 10,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

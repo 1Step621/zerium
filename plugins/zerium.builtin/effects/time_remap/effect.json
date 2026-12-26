@@ -1,0 +1,45 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "time_remap",
+  "icon": "timer",
+  "label": {
+    "ja-JP": "時間リマップ",
+    "en-US": "Time Remap",
+    "zh-CN": "时间重映射",
+    "ru-RU": "Переназначение времени"
+  },
+  "category": "time",
+  "tags": [
+    "時間",
+    "進捗",
+    "逆再生",
+    "静止",
+    "time remap",
+    "retime",
+    "temporal"
+  ],
+  "render": {
+    "passes": [
+      {
+        "type": "sample",
+        "sampling": { "type": "progress", "progress": "progress" }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "progress",
+      "label": {
+        "ja-JP": "進捗",
+        "en-US": "Progress",
+        "zh-CN": "进度",
+        "ru-RU": "Прогресс"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1 },
+      "ui": { "step": 0.01 }
+    }
+  ]
+}

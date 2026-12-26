@@ -1,0 +1,123 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "halftone",
+  "icon": "dots-grid-3x3",
+  "label": {
+    "ja-JP": "ハーフトーン",
+    "en-US": "Halftone",
+    "zh-CN": "半色调",
+    "ru-RU": "Полутоновый растр"
+  },
+  "category": "texture",
+  "tags": ["網点", "漫画", "印刷", "halftone"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::halftone::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "mode",
+      "label": {
+        "ja-JP": "模様",
+        "en-US": "Pattern",
+        "zh-CN": "图案",
+        "ru-RU": "Узор"
+      },
+      "type": "enum",
+      "default": 0,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "網点",
+            "en-US": "Dots",
+            "zh-CN": "圆点",
+            "ru-RU": "Точки"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "線",
+            "en-US": "Lines",
+            "zh-CN": "线条",
+            "ru-RU": "Линии"
+          }
+        }
+      ]
+    },
+    {
+      "id": "size",
+      "label": {
+        "ja-JP": "間隔",
+        "en-US": "Spacing",
+        "zh-CN": "间距",
+        "ru-RU": "Интервал"
+      },
+      "type": "f32",
+      "default": 8,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 200 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "ink",
+      "label": {
+        "ja-JP": "インクの色",
+        "en-US": "Ink Color",
+        "zh-CN": "油墨颜色",
+        "ru-RU": "Цвет чернил"
+      },
+      "type": "color",
+      "default": [0, 0, 0, 1],
+      "animatable": true
+    },
+    {
+      "id": "paper",
+      "label": {
+        "ja-JP": "紙の色",
+        "en-US": "Paper Color",
+        "zh-CN": "纸张颜色",
+        "ru-RU": "Цвет бумаги"
+      },
+      "type": "color",
+      "default": [1, 1, 1, 1],
+      "animatable": true
+    },
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

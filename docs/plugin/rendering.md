@@ -146,7 +146,7 @@ Origin must be an integer in range.
 bounds map. Pass arrays for the corners, XYZ rotation in degrees, and rotation
 center, then focal length and near clip ratio. Match the shader's projection and
 near depth; see the bundled [3D rotation shader](../../plugins/zerium.builtin/effects/rotate_3d/render.wesl)
-and its [declaration](../../plugins/zerium.builtin/plugin.json).
+and its [declaration](../../plugins/zerium.builtin/effects/rotate_3d/effect.json).
 
 ## Image sampling
 

@@ -1,0 +1,213 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "follow_spline",
+  "icon": "path-arrow",
+  "label": {
+    "ja-JP": "スプライン追従",
+    "en-US": "Follow Spline",
+    "zh-CN": "沿样条移动",
+    "ru-RU": "Движение по сплайну"
+  },
+  "category": "transform",
+  "tags": ["経路", "パス", "移動", "spline", "path", "motion"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::follow_spline::render" },
+        "bounds": {
+          "script": "#{ min: [p.get(\"position\", 0, 0) - (abs(p.get(\"size\", 0, 0)) * 1.504 + input.size.x) / 2 - 4, p.get(\"position\", 0, 1) - (abs(p.get(\"size\", 0, 1)) * 1.504 + input.size.y) / 2 - 4], max: [p.get(\"position\", 0, 0) + (abs(p.get(\"size\", 0, 0)) * 1.504 + input.size.x) / 2 + 4, p.get(\"position\", 0, 1) + (abs(p.get(\"size\", 0, 1)) * 1.504 + input.size.y) / 2 + 4] }"
+        }
+      }
+    ]
+  },
+  "editor": [
+    { "type": "position", "property": "position" },
+    { "type": "size", "property": "size", "position": "position" },
+    {
+      "type": "spline",
+      "points": "points",
+      "position": "position",
+      "size": "size",
+      "tension": "tension",
+      "closed": "closed"
+    },
+    {
+      "type": "points",
+      "property": "points",
+      "position": "position",
+      "size": "size"
+    }
+  ],
+  "properties": [
+    {
+      "id": "position",
+      "label": {
+        "ja-JP": "経路の位置",
+        "en-US": "Path Position",
+        "zh-CN": "路径位置",
+        "ru-RU": "Положение контура"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "size",
+      "label": {
+        "ja-JP": "経路のサイズ",
+        "en-US": "Path Size",
+        "zh-CN": "路径尺寸",
+        "ru-RU": "Размер контура"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 320,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "幅",
+              "en-US": "Width",
+              "zh-CN": "宽度",
+              "ru-RU": "Ширина"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 240,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "高さ",
+              "en-US": "Height",
+              "zh-CN": "高度",
+              "ru-RU": "Высота"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "points",
+      "label": {
+        "ja-JP": "経路の点",
+        "en-US": "Path Points",
+        "zh-CN": "路径点",
+        "ru-RU": "Точки контура"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 50,
+          "animatable": true,
+          "constraints": { "min": 0, "max": 100 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "%",
+            "step": 1
+          }
+        },
+        {
+          "type": "f32",
+          "default": 50,
+          "animatable": true,
+          "constraints": { "min": 0, "max": 100 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "%",
+            "step": 1
+          }
+        }
+      ],
+      "array": {
+        "max_items": 64,
+        "min_items": 2,
+        "default": [[0, 70], [30, 25], [70, 75], [100, 30]]
+      }
+    },
+    {
+      "id": "tension",
+      "label": {
+        "ja-JP": "テンション",
+        "en-US": "Tension",
+        "zh-CN": "张力",
+        "ru-RU": "Натяжение"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -100, "max": 100 },
+      "ui": { "unit": "%", "step": 1 }
+    },
+    {
+      "id": "closed",
+      "label": {
+        "ja-JP": "パスを閉じる",
+        "en-US": "Close Path",
+        "zh-CN": "闭合路径",
+        "ru-RU": "Замкнуть контур"
+      },
+      "type": "bool",
+      "default": false
+    },
+    {
+      "id": "progress",
+      "label": {
+        "ja-JP": "進度",
+        "en-US": "Progress",
+        "zh-CN": "进度",
+        "ru-RU": "Прогресс"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%", "step": 1 }
+    }
+  ]
+}

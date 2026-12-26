@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use wesl::syntax::ModulePath;
-use zerium_core::plugin::{PluginError, PluginManifest, PropertyLayout, validate_wgsl_identifier};
+use zerium_core::plugin::{PluginEntries, PluginError, PropertyLayout, validate_wgsl_identifier};
 
 #[derive(Clone, Copy)]
 pub(crate) enum PropertyScope {
@@ -16,10 +16,10 @@ pub(crate) struct ShaderContract<'a> {
 }
 
 pub(crate) fn shader_contracts(
-    manifest: &PluginManifest,
+    entries: &PluginEntries,
 ) -> Result<BTreeMap<String, ShaderContract<'_>>, PluginError> {
     let mut contracts = BTreeMap::new();
-    for schema in manifest.items() {
+    for schema in entries.items() {
         if let Some(render) = schema.render() {
             insert_contract(
                 &mut contracts,
@@ -37,7 +37,7 @@ pub(crate) fn shader_contracts(
         }
     }
 
-    for schema in manifest.effects() {
+    for schema in entries.effects() {
         insert_contract(
             &mut contracts,
             schema.id(),

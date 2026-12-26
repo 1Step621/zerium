@@ -1,0 +1,162 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "lens_blur",
+  "icon": "lens",
+  "label": {
+    "ja-JP": "レンズぼかし",
+    "en-US": "Lens Blur",
+    "zh-CN": "镜头模糊",
+    "ru-RU": "Размытие объектива"
+  },
+  "category": "blur",
+  "tags": ["玉ボケ", "絞り", "bokeh", "lens blur"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::lens_blur::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (p.get(\"radius\")), input.min.y - (p.get(\"radius\"))], max: [input.max.x + (p.get(\"radius\")), input.max.y + (p.get(\"radius\"))] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "radius",
+      "label": {
+        "ja-JP": "半径",
+        "en-US": "Radius",
+        "zh-CN": "半径",
+        "ru-RU": "Радиус"
+      },
+      "type": "f32",
+      "default": 16,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 128 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "blades",
+      "label": {
+        "ja-JP": "絞りの形",
+        "en-US": "Aperture",
+        "zh-CN": "光圈形状",
+        "ru-RU": "Форма диафрагмы"
+      },
+      "type": "enum",
+      "default": 0,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "円形",
+            "en-US": "Circle",
+            "zh-CN": "圆形",
+            "ru-RU": "Круг"
+          }
+        },
+        {
+          "value": 3,
+          "label": {
+            "ja-JP": "3角形",
+            "en-US": "3 blades",
+            "zh-CN": "3 叶片",
+            "ru-RU": "3 лепестка"
+          }
+        },
+        {
+          "value": 4,
+          "label": {
+            "ja-JP": "4角形",
+            "en-US": "4 blades",
+            "zh-CN": "4 叶片",
+            "ru-RU": "4 лепестка"
+          }
+        },
+        {
+          "value": 5,
+          "label": {
+            "ja-JP": "5角形",
+            "en-US": "5 blades",
+            "zh-CN": "5 叶片",
+            "ru-RU": "5 лепестков"
+          }
+        },
+        {
+          "value": 6,
+          "label": {
+            "ja-JP": "6角形",
+            "en-US": "6 blades",
+            "zh-CN": "6 叶片",
+            "ru-RU": "6 лепестков"
+          }
+        },
+        {
+          "value": 7,
+          "label": {
+            "ja-JP": "7角形",
+            "en-US": "7 blades",
+            "zh-CN": "7 叶片",
+            "ru-RU": "7 лепестков"
+          }
+        },
+        {
+          "value": 8,
+          "label": {
+            "ja-JP": "8角形",
+            "en-US": "8 blades",
+            "zh-CN": "8 叶片",
+            "ru-RU": "8 лепестков"
+          }
+        },
+        {
+          "value": 9,
+          "label": {
+            "ja-JP": "9角形",
+            "en-US": "9 blades",
+            "zh-CN": "9 叶片",
+            "ru-RU": "9 лепестков"
+          }
+        },
+        {
+          "value": 10,
+          "label": {
+            "ja-JP": "10角形",
+            "en-US": "10 blades",
+            "zh-CN": "10 叶片",
+            "ru-RU": "10 лепестков"
+          }
+        }
+      ]
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "samples",
+      "label": {
+        "ja-JP": "サンプル数",
+        "en-US": "Samples",
+        "zh-CN": "采样数",
+        "ru-RU": "Число выборок"
+      },
+      "type": "u32",
+      "default": 96,
+      "animatable": true,
+      "constraints": { "min": 16, "max": 256 },
+      "ui": { "step": 16 }
+    }
+  ]
+}

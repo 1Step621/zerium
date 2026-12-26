@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "opacity",
+  "icon": "droplet-half",
+  "label": {
+    "ja-JP": "不透明度",
+    "en-US": "Opacity",
+    "zh-CN": "不透明度",
+    "ru-RU": "Непрозрачность"
+  },
+  "category": "mask",
+  "tags": ["透明", "透過", "alpha", "transparency"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::opacity::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "opacity",
+      "label": {
+        "ja-JP": "不透明度",
+        "en-US": "Opacity",
+        "zh-CN": "不透明度",
+        "ru-RU": "Непрозрачность"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%", "step": 1 }
+    }
+  ]
+}

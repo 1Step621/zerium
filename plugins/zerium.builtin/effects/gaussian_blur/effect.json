@@ -1,0 +1,81 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "gaussian_blur",
+  "icon": "droplet",
+  "label": {
+    "ja-JP": "ガウスぼかし",
+    "en-US": "Gaussian Blur",
+    "zh-CN": "高斯模糊",
+    "ru-RU": "Размытие по Гауссу"
+  },
+  "category": "blur",
+  "tags": ["ぼかし", "ブラー", "soft focus", "blur"],
+  "render": {
+    "passes": [
+      {
+        "type": "compute",
+        "shader": { "module": "effects::gaussian_blur::compute" },
+        "overrides": {
+          "direction_x": 1,
+          "direction_y": 0,
+          "radius_scale": 0.70710678
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::gaussian_blur::compute" },
+        "overrides": {
+          "direction_x": 0,
+          "direction_y": 1,
+          "radius_scale": 0.70710678
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::gaussian_blur::compute" },
+        "overrides": {
+          "direction_x": 1,
+          "direction_y": 0,
+          "radius_scale": 0.70710678
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::gaussian_blur::compute" },
+        "overrides": {
+          "direction_x": 0,
+          "direction_y": 1,
+          "radius_scale": 0.70710678
+        },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.min.y - (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))], max: [input.max.x + (abs(o.direction_x * p.get(\"radius\") * o.radius_scale)), input.max.y + (abs(o.direction_y * p.get(\"radius\") * o.radius_scale))] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "radius",
+      "label": {
+        "ja-JP": "半径",
+        "en-US": "Radius",
+        "zh-CN": "半径",
+        "ru-RU": "Радиус"
+      },
+      "type": "f32",
+      "default": 12,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 64 },
+      "ui": { "unit": "px", "step": 1 }
+    }
+  ]
+}

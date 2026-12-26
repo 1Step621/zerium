@@ -1,0 +1,119 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "wipe",
+  "icon": "erase",
+  "label": {
+    "ja-JP": "ワイプ",
+    "en-US": "Wipe",
+    "zh-CN": "擦除",
+    "ru-RU": "Вытеснение"
+  },
+  "category": "transition",
+  "tags": ["登場", "退場", "放射", "wipe"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::wipe::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "mode",
+      "label": {
+        "ja-JP": "形状",
+        "en-US": "Shape",
+        "zh-CN": "形状",
+        "ru-RU": "Форма"
+      },
+      "type": "enum",
+      "default": 0,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "直線",
+            "en-US": "Linear",
+            "zh-CN": "线性",
+            "ru-RU": "Линейное"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "放射",
+            "en-US": "Radial",
+            "zh-CN": "径向",
+            "ru-RU": "Радиальное"
+          }
+        },
+        {
+          "value": 2,
+          "label": {
+            "ja-JP": "時計",
+            "en-US": "Clock",
+            "zh-CN": "时钟",
+            "ru-RU": "Часовое"
+          }
+        }
+      ]
+    },
+    {
+      "id": "progress",
+      "label": {
+        "ja-JP": "表示率",
+        "en-US": "Progress",
+        "zh-CN": "进度",
+        "ru-RU": "Прогресс"
+      },
+      "type": "f32",
+      "default": 50,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "softness",
+      "label": {
+        "ja-JP": "境界のぼかし",
+        "en-US": "Softness",
+        "zh-CN": "柔和度",
+        "ru-RU": "Мягкость"
+      },
+      "type": "f32",
+      "default": 5,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 50 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "invert",
+      "label": {
+        "ja-JP": "向きを反転",
+        "en-US": "Invert",
+        "zh-CN": "反转",
+        "ru-RU": "Инвертировать"
+      },
+      "type": "bool",
+      "default": false
+    }
+  ]
+}

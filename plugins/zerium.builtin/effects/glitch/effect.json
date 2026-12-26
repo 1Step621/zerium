@@ -1,0 +1,109 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "glitch",
+  "icon": "square-wave",
+  "label": {
+    "ja-JP": "グリッチ",
+    "en-US": "Glitch",
+    "zh-CN": "故障效果",
+    "ru-RU": "Глитч"
+  },
+  "category": "texture",
+  "tags": ["デジタルノイズ", "RGB", "glitch"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::glitch::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (p.get(\"displacement\")+p.get(\"separation\")), input.min.y - (p.get(\"displacement\")+p.get(\"separation\"))], max: [input.max.x + (p.get(\"displacement\")+p.get(\"separation\")), input.max.y + (p.get(\"displacement\")+p.get(\"separation\"))] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "displacement",
+      "label": {
+        "ja-JP": "横ずれ",
+        "en-US": "Displacement",
+        "zh-CN": "位移",
+        "ru-RU": "Смещение"
+      },
+      "type": "f32",
+      "default": 40,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "block_height",
+      "label": {
+        "ja-JP": "ブロックの高さ",
+        "en-US": "Block Height",
+        "zh-CN": "块高度",
+        "ru-RU": "Высота блока"
+      },
+      "type": "f32",
+      "default": 12,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 500 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "density",
+      "label": {
+        "ja-JP": "乱れの密度",
+        "en-US": "Density",
+        "zh-CN": "密度",
+        "ru-RU": "Плотность"
+      },
+      "type": "f32",
+      "default": 25,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "separation",
+      "label": {
+        "ja-JP": "色ずれ",
+        "en-US": "Color Separation",
+        "zh-CN": "颜色分离",
+        "ru-RU": "Разделение цветов"
+      },
+      "type": "f32",
+      "default": 4,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "phase",
+      "label": {
+        "ja-JP": "位相",
+        "en-US": "Phase",
+        "zh-CN": "相位",
+        "ru-RU": "Фаза"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -100000, "max": 100000 }
+    },
+    {
+      "id": "seed",
+      "label": {
+        "ja-JP": "乱数シード",
+        "en-US": "Seed",
+        "zh-CN": "随机种子",
+        "ru-RU": "Зерно случайности"
+      },
+      "type": "u32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 65535 },
+      "ui": { "step": 1 }
+    }
+  ]
+}

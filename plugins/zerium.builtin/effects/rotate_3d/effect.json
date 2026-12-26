@@ -1,0 +1,141 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "rotate_3d",
+  "icon": "arc-3d",
+  "label": {
+    "ja-JP": "3D回転",
+    "en-US": "3D Rotation",
+    "zh-CN": "3D 旋转",
+    "ru-RU": "3D-поворот"
+  },
+  "category": "transform",
+  "tags": ["立体", "遠近", "perspective", "rotation"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::rotate_3d::render" },
+        "overrides": { "near_clip_ratio": 0.1 },
+        "bounds": {
+          "script": "projected_rect([input.min.x, input.min.y], [input.max.x, input.max.y], [p.get(\"rotation\", 0, 0), p.get(\"rotation\", 0, 1), p.get(\"rotation\", 0, 2)], [p.get(\"center\", 0, 0), p.get(\"center\", 0, 1)], max(p.get(\"perspective\"), 1.0), 0.1)"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "rotation",
+      "label": {
+        "ja-JP": "回転",
+        "en-US": "Rotation",
+        "zh-CN": "旋转",
+        "ru-RU": "Поворот"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -360, "max": 360 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "°",
+            "step": 1
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -360, "max": 360 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "°",
+            "step": 1
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -360, "max": 360 },
+          "ui": {
+            "label": {
+              "ja-JP": "Z",
+              "en-US": "Z",
+              "zh-CN": "Z",
+              "ru-RU": "Z"
+            },
+            "unit": "°",
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "perspective",
+      "label": {
+        "ja-JP": "遠近感",
+        "en-US": "Perspective",
+        "zh-CN": "透视",
+        "ru-RU": "Перспектива"
+      },
+      "type": "f32",
+      "default": 1000,
+      "animatable": true,
+      "constraints": { "min": 50, "max": 5000 },
+      "ui": { "unit": "px", "step": 1 }
+    },
+    {
+      "id": "center",
+      "label": {
+        "ja-JP": "中心",
+        "en-US": "Center",
+        "zh-CN": "居中",
+        "ru-RU": "По центру"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    }
+  ]
+}

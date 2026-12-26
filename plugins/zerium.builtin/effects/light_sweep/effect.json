@@ -1,0 +1,136 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "light_sweep",
+  "icon": "flash",
+  "label": {
+    "ja-JP": "ライトスイープ",
+    "en-US": "Light Sweep",
+    "zh-CN": "扫光",
+    "ru-RU": "Световой блик"
+  },
+  "category": "light",
+  "tags": ["反射", "光", "艶", "shine", "light sweep"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::light_sweep::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "position",
+      "label": {
+        "ja-JP": "光の位置",
+        "en-US": "Light Position",
+        "zh-CN": "光源位置",
+        "ru-RU": "Положение света"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "width",
+      "label": {
+        "ja-JP": "光の幅",
+        "en-US": "Width",
+        "zh-CN": "宽度",
+        "ru-RU": "Ширина"
+      },
+      "type": "f32",
+      "default": 80,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 2000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "softness",
+      "label": {
+        "ja-JP": "柔らかさ",
+        "en-US": "Softness",
+        "zh-CN": "柔和度",
+        "ru-RU": "Мягкость"
+      },
+      "type": "f32",
+      "default": 60,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "intensity",
+      "label": {
+        "ja-JP": "明るさ",
+        "en-US": "Intensity",
+        "zh-CN": "强度",
+        "ru-RU": "Интенсивность"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "光の色",
+        "en-US": "Light Color",
+        "zh-CN": "光源颜色",
+        "ru-RU": "Цвет света"
+      },
+      "type": "color",
+      "default": [1, 1, 1, 1],
+      "animatable": true
+    }
+  ],
+  "editor": [{ "type": "position", "property": "position" }]
+}

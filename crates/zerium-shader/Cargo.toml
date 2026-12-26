@@ -9,6 +9,8 @@ description = "Zerium shader interface generation, WESL translation, and validat
 [dependencies]
 # Naga exposes pipeline override specialization only with an output backend enabled.
 naga = { workspace = true, features = ["spv-out"] }
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 wesl = "0.5"
 zerium-core.workspace = true

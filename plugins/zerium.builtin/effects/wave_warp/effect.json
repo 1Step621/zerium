@@ -1,0 +1,153 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "wave_warp",
+  "icon": "sine-wave",
+  "label": {
+    "ja-JP": "波形ワープ",
+    "en-US": "Wave Warp",
+    "zh-CN": "波形扭曲",
+    "ru-RU": "Волновое искажение"
+  },
+  "category": "distortion",
+  "tags": ["波", "歪み", "wave", "distortion"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::wave_warp::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - abs(p.get(\"amplitude\", 0, 0)), input.min.y - abs(p.get(\"amplitude\", 0, 1))], max: [input.max.x + abs(p.get(\"amplitude\", 0, 0)), input.max.y + abs(p.get(\"amplitude\", 0, 1))] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "amplitude",
+      "label": {
+        "ja-JP": "振幅",
+        "en-US": "Amplitude",
+        "zh-CN": "振幅",
+        "ru-RU": "Амплитуда"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 20,
+          "animatable": true,
+          "constraints": { "min": -500, "max": 500 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -500, "max": 500 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wavelength",
+      "label": {
+        "ja-JP": "波長",
+        "en-US": "Wavelength",
+        "zh-CN": "波长",
+        "ru-RU": "Длина волны"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 120,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 2000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 120,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 2000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "phase",
+      "label": {
+        "ja-JP": "位相",
+        "en-US": "Phase",
+        "zh-CN": "相位",
+        "ru-RU": "Фаза"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -100000, "max": 100000 },
+      "ui": { "step": 0.01, "drag_step": 0.01 }
+    },
+    {
+      "id": "waveform",
+      "label": {
+        "ja-JP": "波形",
+        "en-US": "Waveform",
+        "zh-CN": "波形",
+        "ru-RU": "Форма волны"
+      },
+      "type": "enum",
+      "default": 0,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "正弦波",
+            "en-US": "Sine",
+            "zh-CN": "正弦波",
+            "ru-RU": "Синусоида"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "三角波",
+            "en-US": "Triangle",
+            "zh-CN": "三角波",
+            "ru-RU": "Треугольная волна"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "polar_coordinates",
+  "icon": "polar-sh",
+  "label": {
+    "ja-JP": "極座標",
+    "en-US": "Polar Coordinates",
+    "zh-CN": "极坐标",
+    "ru-RU": "Полярные координаты"
+  },
+  "category": "distortion",
+  "tags": [],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::polar_coordinates::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "direction",
+      "label": {
+        "ja-JP": "変換方向",
+        "en-US": "Direction",
+        "zh-CN": "方向",
+        "ru-RU": "Направление"
+      },
+      "type": "enum",
+      "default": 0,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "直交座標から極座標",
+            "en-US": "Rectangular to Polar",
+            "zh-CN": "直角坐标转极坐标",
+            "ru-RU": "Из декартовых в полярные"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "極座標から直交座標",
+            "en-US": "Polar to Rectangular",
+            "zh-CN": "极坐标转直角坐标",
+            "ru-RU": "Из полярных в декартовы"
+          }
+        }
+      ]
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

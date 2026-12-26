@@ -9506,6 +9506,8 @@ name = "zerium-shader"
 version = "0.6.1"
 dependencies = [
  "naga",
+ "serde",
+ "serde_json",
  "thiserror 2.0.20",
  "wesl",
  "zerium-core",

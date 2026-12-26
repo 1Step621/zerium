@@ -1,0 +1,109 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "dither",
+  "icon": "dots-grid-3x3",
+  "label": {
+    "ja-JP": "ディザリング",
+    "en-US": "Dithering",
+    "zh-CN": "抖色",
+    "ru-RU": "Дизеринг"
+  },
+  "category": "texture",
+  "tags": ["減色", "ハーフトーン", "halftone", "ディザ", "Dither"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::dither::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "pattern",
+      "label": {
+        "ja-JP": "方式",
+        "en-US": "Pattern",
+        "zh-CN": "图案",
+        "ru-RU": "Узор"
+      },
+      "type": "enum",
+      "default": 0,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "規則的（ベイヤー）",
+            "en-US": "Ordered (Bayer)",
+            "zh-CN": "有序（拜耳）",
+            "ru-RU": "Упорядоченный (Байер)"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "ランダム",
+            "en-US": "Random",
+            "zh-CN": "随机",
+            "ru-RU": "Случайный"
+          }
+        }
+      ]
+    },
+    {
+      "id": "levels",
+      "label": {
+        "ja-JP": "階調数",
+        "en-US": "Levels",
+        "zh-CN": "色阶数",
+        "ru-RU": "Число уровней"
+      },
+      "type": "u32",
+      "default": 2,
+      "constraints": { "min": 2, "max": 256 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "cell_size",
+      "label": {
+        "ja-JP": "粒のサイズ",
+        "en-US": "Cell Size",
+        "zh-CN": "单元大小",
+        "ru-RU": "Размер ячейки"
+      },
+      "type": "f32",
+      "default": 1,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 64 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "grayscale",
+      "label": {
+        "ja-JP": "グレースケール",
+        "en-US": "Grayscale",
+        "zh-CN": "灰度",
+        "ru-RU": "Оттенки серого"
+      },
+      "type": "bool",
+      "default": true
+    },
+    {
+      "id": "seed",
+      "label": {
+        "ja-JP": "乱数シード",
+        "en-US": "Seed",
+        "zh-CN": "随机种子",
+        "ru-RU": "Зерно случайности"
+      },
+      "type": "u32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 65535 },
+      "ui": { "step": 1 }
+    }
+  ]
+}

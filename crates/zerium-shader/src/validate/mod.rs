@@ -9,7 +9,7 @@ pub use wgsl::WgslModule;
 use zerium_core::plugin::{EffectPassSchema, ShaderSchema};
 
 pub use self::identity::{EffectShaderId, ItemShaderId};
-use crate::{PluginLibrary, ShaderError, compile::compile_module};
+use crate::{PluginLibrary, ShaderError, compile::compile_module, loader::shader_modules};
 
 #[derive(Clone, Debug)]
 pub struct ItemShader {
@@ -88,16 +88,14 @@ type ValidatedModules<'a> = BTreeMap<(&'a str, &'a str), WgslModule>;
 pub fn validate_plugins(plugins: &PluginLibrary) -> Result<ValidatedPluginShaders, ShaderError> {
     let registry = plugins.registry();
     let mut modules = BTreeMap::new();
-    for manifest in registry.manifests().values() {
-        let resolver = plugins
-            .resolver(manifest.id())
-            .expect("registered plugins have resolvers");
-        for module in manifest.shader_modules() {
+    for (plugin_id, entries) in registry.plugins() {
+        let resolver = plugins.resolver(plugin_id);
+        for module in shader_modules(entries) {
             let shader = WgslModule::parse(
-                format_args!("{}::{module}", manifest.id()),
+                format_args!("{plugin_id}::{module}"),
                 compile_module(resolver, module)?,
             )?;
-            modules.insert((manifest.id(), module), shader);
+            modules.insert((plugin_id, module), shader);
         }
     }
 
@@ -105,10 +103,10 @@ pub fn validate_plugins(plugins: &PluginLibrary) -> Result<ValidatedPluginShader
         items: Vec::new(),
         effects: Vec::new(),
     };
-    for ((plugin_id, item_id), schema) in registry.items() {
+    for (plugin_id, schema) in registry.items() {
         if let Some(render) = schema.render() {
             let module = validated_module(&modules, plugin_id, render.shader().module());
-            let id = ItemShaderId::plugin_item(plugin_id, item_id);
+            let id = ItemShaderId::plugin_item(plugin_id, schema.id());
             let shader = validate_raster(module, &id, render.shader(), &BTreeMap::new())?;
             validated.items.push(ItemShader {
                 id,
@@ -117,9 +115,9 @@ pub fn validate_plugins(plugins: &PluginLibrary) -> Result<ValidatedPluginShader
             });
         }
     }
-    for ((plugin_id, effect_id), schema) in registry.effects() {
+    for (plugin_id, schema) in registry.effects() {
         for (pass_index, pass) in schema.render().passes().iter().enumerate() {
-            let id = EffectShaderId::plugin_pass(plugin_id, effect_id, pass_index);
+            let id = EffectShaderId::plugin_pass(plugin_id, schema.id(), pass_index);
             let effect = match pass {
                 EffectPassSchema::Sample { .. } => continue,
                 EffectPassSchema::Render {

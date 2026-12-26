@@ -36,11 +36,11 @@ pub(crate) struct FileImportTarget {
 
 impl FileImportTarget {
     pub(crate) fn for_path(path: &Path, plugins: &PluginRegistry) -> Option<Self> {
-        for ((plugin_id, item_id), item) in plugins.items() {
+        for (plugin_id, item) in plugins.items() {
             if let Some(input) = item.import_property(path) {
                 return Some(Self {
                     plugin_id: plugin_id.to_owned(),
-                    item_id: item_id.to_owned(),
+                    item_id: item.id().to_owned(),
                     property_id: input.id().to_owned(),
                 });
             }

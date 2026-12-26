@@ -168,8 +168,8 @@ impl Timeline {
             .read(cx)
             .plugin_registry()
             .items()
-            .iter()
-            .map(|((plugin_id, item_id), schema)| {
+            .map(|(plugin_id, schema)| {
+                let item_id = schema.id();
                 SearchPickerEntry::new(
                     schema.label().to_owned(),
                     t!(format!("category.{}", schema.category().id())).to_string(),
@@ -181,7 +181,7 @@ impl Timeline {
                 .category_order(schema.category() as usize)
                 .icon(crate::ui::icon(schema.icon()))
                 .search_terms(
-                    [plugin_id.as_str(), item_id.as_str()]
+                    [plugin_id, item_id]
                         .into_iter()
                         .chain(schema.tags().iter().map(String::as_str)),
                 )

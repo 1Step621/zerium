@@ -1,0 +1,81 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "rotate_2d",
+  "icon": "crop-rotate-tr",
+  "label": {
+    "ja-JP": "回転",
+    "en-US": "Rotation",
+    "zh-CN": "旋转",
+    "ru-RU": "Поворот"
+  },
+  "category": "transform",
+  "tags": ["角度", "rotate", "rotation"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::rotate_2d::render" },
+        "bounds": {
+          "script": "#{ min: [p.get(\"center\", 0, 0) + (input.center.x - p.get(\"center\", 0, 0)) * cos(p.get(\"angle\") * 3.141592653589793 / 180) - (input.center.y - p.get(\"center\", 0, 1)) * sin(p.get(\"angle\") * 3.141592653589793 / 180) - (abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.x + abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.y) / 2, p.get(\"center\", 0, 1) + (input.center.x - p.get(\"center\", 0, 0)) * sin(p.get(\"angle\") * 3.141592653589793 / 180) + (input.center.y - p.get(\"center\", 0, 1)) * cos(p.get(\"angle\") * 3.141592653589793 / 180) - (abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.x + abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.y) / 2], max: [p.get(\"center\", 0, 0) + (input.center.x - p.get(\"center\", 0, 0)) * cos(p.get(\"angle\") * 3.141592653589793 / 180) - (input.center.y - p.get(\"center\", 0, 1)) * sin(p.get(\"angle\") * 3.141592653589793 / 180) + (abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.x + abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.y) / 2, p.get(\"center\", 0, 1) + (input.center.x - p.get(\"center\", 0, 0)) * sin(p.get(\"angle\") * 3.141592653589793 / 180) + (input.center.y - p.get(\"center\", 0, 1)) * cos(p.get(\"angle\") * 3.141592653589793 / 180) + (abs(sin(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.x + abs(cos(p.get(\"angle\") * 3.141592653589793 / 180)) * input.size.y) / 2] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -360, "max": 360 },
+      "ui": { "unit": "°", "step": 1 }
+    },
+    {
+      "id": "center",
+      "label": {
+        "ja-JP": "中心",
+        "en-US": "Center",
+        "zh-CN": "居中",
+        "ru-RU": "По центру"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    }
+  ]
+}

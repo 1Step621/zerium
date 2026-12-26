@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "exposure",
+  "icon": "brightness",
+  "label": {
+    "ja-JP": "露光量",
+    "en-US": "Exposure",
+    "zh-CN": "曝光",
+    "ru-RU": "Экспозиция"
+  },
+  "category": "color",
+  "tags": ["露出", "EV", "明るさ", "brightness"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::exposure::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "exposure",
+      "label": {
+        "ja-JP": "露光量",
+        "en-US": "Exposure",
+        "zh-CN": "曝光",
+        "ru-RU": "Экспозиция"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -10, "max": 10 },
+      "ui": { "unit": "EV", "step": 0.1 }
+    }
+  ]
+}

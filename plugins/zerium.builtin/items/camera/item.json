@@ -1,0 +1,145 @@
+{
+  "$schema": "../../../item.schema.json",
+  "id": "camera",
+  "icon": "camera",
+  "label": {
+    "ja-JP": "カメラ",
+    "en-US": "Camera",
+    "zh-CN": "摄像机",
+    "ru-RU": "Камера"
+  },
+  "category": "scene",
+  "tags": ["撮影", "移動", "ズーム", "camera", "zoom"],
+  "render": {
+    "properties": [
+      "start_offset",
+      "end_offset",
+      "hide_original",
+      "position",
+      "zoom",
+      "angle"
+    ],
+    "shader": { "module": "items::camera::render" },
+    "bounds": {
+      "script": "#{ min: [viewport.min.x, viewport.min.y], max: [viewport.max.x, viewport.max.y] }"
+    },
+    "inputs": [
+      {
+        "type": "render_result",
+        "id": "render_result",
+        "start_offset": "start_offset",
+        "end_offset": "end_offset",
+        "hide_original": "hide_original",
+        "view": { "position": "position", "zoom": "zoom", "angle": "angle" }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "start_offset",
+      "label": {
+        "ja-JP": "開始オフセット",
+        "en-US": "Start Offset",
+        "zh-CN": "起始偏移",
+        "ru-RU": "Начальное смещение"
+      },
+      "type": "u32",
+      "default": 1,
+      "constraints": { "min": 1, "max": 30 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "end_offset",
+      "label": {
+        "ja-JP": "終了オフセット",
+        "en-US": "End Offset",
+        "zh-CN": "结束偏移",
+        "ru-RU": "Конечное смещение"
+      },
+      "type": "u32",
+      "default": 30,
+      "constraints": { "min": 1, "max": 30 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "hide_original",
+      "label": {
+        "ja-JP": "原本を隠す",
+        "en-US": "Hide Original",
+        "zh-CN": "隐藏原始图层",
+        "ru-RU": "Скрыть оригинал"
+      },
+      "type": "bool",
+      "default": true
+    },
+    {
+      "id": "position",
+      "label": {
+        "ja-JP": "撮影位置",
+        "en-US": "Camera Position",
+        "zh-CN": "摄像机位置",
+        "ru-RU": "Положение камеры"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "zoom",
+      "label": {
+        "ja-JP": "ズーム",
+        "en-US": "Zoom",
+        "zh-CN": "缩放",
+        "ru-RU": "Масштаб"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 1000 },
+      "ui": { "unit": "%", "step": 1 }
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -360, "max": 360 },
+      "ui": { "unit": "°", "step": 1 }
+    }
+  ]
+}

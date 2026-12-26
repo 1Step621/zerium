@@ -1,0 +1,385 @@
+{
+  "$schema": "../../../item.schema.json",
+  "id": "spline_path",
+  "icon": "ease-curve-control-points",
+  "label": {
+    "ja-JP": "スプラインパス",
+    "en-US": "Spline Path",
+    "zh-CN": "样条路径",
+    "ru-RU": "Сплайновый контур"
+  },
+  "category": "shape",
+  "tags": ["曲線", "パス", "スプライン", "spline", "path"],
+  "render": {
+    "properties": [
+      "position",
+      "origin",
+      "size",
+      "points",
+      "tension",
+      "width",
+      "color",
+      "closed",
+      "fill_enabled",
+      "fill_color",
+      "stroke_start",
+      "stroke_end"
+    ],
+    "shader": { "module": "items::spline_path::render" },
+    "bounds": {
+      "script": "#{ min: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) - (abs(p.get(\"size\", 0, 0)) * 1.504 / 2 + abs(p.get(\"width\"))), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) - (abs(p.get(\"size\", 0, 1)) * 1.504 / 2 + abs(p.get(\"width\")))], max: [placement_center(p.get(\"position\", 0, 0), p.get(\"size\", 0, 0), p.get(\"origin\", 0, 0)) + (abs(p.get(\"size\", 0, 0)) * 1.504 / 2 + abs(p.get(\"width\"))), placement_center(p.get(\"position\", 0, 1), p.get(\"size\", 0, 1), p.get(\"origin\", 0, 1)) + (abs(p.get(\"size\", 0, 1)) * 1.504 / 2 + abs(p.get(\"width\")))] }"
+    }
+  },
+  "editor": [
+    { "type": "position", "property": "position" },
+    {
+      "type": "size",
+      "property": "size",
+      "position": "position",
+      "origin": "origin"
+    },
+    {
+      "type": "spline",
+      "points": "points",
+      "position": "position",
+      "size": "size",
+      "tension": "tension",
+      "closed": "closed",
+      "origin": "origin"
+    },
+    {
+      "type": "points",
+      "property": "points",
+      "position": "position",
+      "size": "size",
+      "origin": "origin"
+    }
+  ],
+  "properties": [
+    {
+      "id": "position",
+      "label": {
+        "ja-JP": "経路の位置",
+        "en-US": "Path Position",
+        "zh-CN": "路径位置",
+        "ru-RU": "Положение контура"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "origin",
+      "label": {
+        "ja-JP": "原点",
+        "en-US": "Origin",
+        "zh-CN": "原点",
+        "ru-RU": "Начало координат"
+      },
+      "tuple": [
+        {
+          "type": "enum",
+          "variants": [
+            {
+              "value": 0,
+              "label": {
+                "ja-JP": "左",
+                "en-US": "Left",
+                "zh-CN": "左",
+                "ru-RU": "Слева"
+              }
+            },
+            {
+              "value": 1,
+              "label": {
+                "ja-JP": "中央",
+                "en-US": "Center",
+                "zh-CN": "居中",
+                "ru-RU": "По центру"
+              }
+            },
+            {
+              "value": 2,
+              "label": {
+                "ja-JP": "右",
+                "en-US": "Right",
+                "zh-CN": "右",
+                "ru-RU": "Справа"
+              }
+            }
+          ],
+          "default": 1,
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            }
+          }
+        },
+        {
+          "type": "enum",
+          "variants": [
+            {
+              "value": 0,
+              "label": {
+                "ja-JP": "上",
+                "en-US": "Top",
+                "zh-CN": "上",
+                "ru-RU": "Сверху"
+              }
+            },
+            {
+              "value": 1,
+              "label": {
+                "ja-JP": "中央",
+                "en-US": "Center",
+                "zh-CN": "居中",
+                "ru-RU": "По центру"
+              }
+            },
+            {
+              "value": 2,
+              "label": {
+                "ja-JP": "下",
+                "en-US": "Bottom",
+                "zh-CN": "下",
+                "ru-RU": "Снизу"
+              }
+            }
+          ],
+          "default": 1,
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "size",
+      "label": {
+        "ja-JP": "経路のサイズ",
+        "en-US": "Path Size",
+        "zh-CN": "路径尺寸",
+        "ru-RU": "Размер контура"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 320,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "幅",
+              "en-US": "Width",
+              "zh-CN": "宽度",
+              "ru-RU": "Ширина"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 240,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "高さ",
+              "en-US": "Height",
+              "zh-CN": "高度",
+              "ru-RU": "Высота"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "points",
+      "label": {
+        "ja-JP": "経路の点",
+        "en-US": "Path Points",
+        "zh-CN": "路径点",
+        "ru-RU": "Точки контура"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 50,
+          "animatable": true,
+          "constraints": { "min": 0, "max": 100 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "%",
+            "step": 1
+          }
+        },
+        {
+          "type": "f32",
+          "default": 50,
+          "animatable": true,
+          "constraints": { "min": 0, "max": 100 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "%",
+            "step": 1
+          }
+        }
+      ],
+      "array": {
+        "max_items": 64,
+        "min_items": 2,
+        "default": [[0, 70], [30, 25], [70, 75], [100, 30]]
+      }
+    },
+    {
+      "id": "tension",
+      "label": {
+        "ja-JP": "テンション",
+        "en-US": "Tension",
+        "zh-CN": "张力",
+        "ru-RU": "Натяжение"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -100, "max": 100 },
+      "ui": { "unit": "%", "step": 1 }
+    },
+    {
+      "id": "width",
+      "label": {
+        "ja-JP": "線幅",
+        "en-US": "Stroke Width",
+        "zh-CN": "描边宽度",
+        "ru-RU": "Толщина обводки"
+      },
+      "type": "f32",
+      "default": 8,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000 },
+      "ui": { "unit": "px", "step": 1 }
+    },
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "線の色",
+        "en-US": "Stroke Color",
+        "zh-CN": "描边颜色",
+        "ru-RU": "Цвет обводки"
+      },
+      "type": "color",
+      "default": [1, 0.52, 0.06, 1],
+      "animatable": true
+    },
+    {
+      "id": "closed",
+      "label": {
+        "ja-JP": "パスを閉じる",
+        "en-US": "Close Path",
+        "zh-CN": "闭合路径",
+        "ru-RU": "Замкнуть контур"
+      },
+      "type": "bool",
+      "default": false
+    },
+    {
+      "id": "fill_enabled",
+      "label": {
+        "ja-JP": "塗りつぶす",
+        "en-US": "Fill",
+        "zh-CN": "填充",
+        "ru-RU": "Заливка"
+      },
+      "type": "bool",
+      "default": false
+    },
+    {
+      "id": "fill_color",
+      "label": {
+        "ja-JP": "塗りの色",
+        "en-US": "Fill Color",
+        "zh-CN": "填充颜色",
+        "ru-RU": "Цвет заливки"
+      },
+      "type": "color",
+      "default": [1, 0.52, 0.06, 1],
+      "animatable": true
+    },
+    {
+      "id": "stroke_start",
+      "label": {
+        "ja-JP": "線の開始",
+        "en-US": "Stroke Start",
+        "zh-CN": "描边起点",
+        "ru-RU": "Начало обводки"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%", "step": 1 }
+    },
+    {
+      "id": "stroke_end",
+      "label": {
+        "ja-JP": "線の終了",
+        "en-US": "Stroke End",
+        "zh-CN": "描边终点",
+        "ru-RU": "Конец обводки"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%", "step": 1 }
+    }
+  ]
+}

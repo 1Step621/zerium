@@ -1,0 +1,80 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "chroma_key",
+  "icon": "color-picker",
+  "label": {
+    "ja-JP": "クロマキー",
+    "en-US": "Chroma Key",
+    "zh-CN": "色度键",
+    "ru-RU": "Хромакей"
+  },
+  "category": "mask",
+  "tags": ["色抜き", "背景抜き", "グリーンバック", "chroma key"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::chroma_key::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "抜く色",
+        "en-US": "Key Color",
+        "zh-CN": "抠像颜色",
+        "ru-RU": "Ключевой цвет"
+      },
+      "type": "color",
+      "default": [0, 1, 0, 1],
+      "animatable": true
+    },
+    {
+      "id": "tolerance",
+      "label": {
+        "ja-JP": "許容範囲",
+        "en-US": "Tolerance",
+        "zh-CN": "容差",
+        "ru-RU": "Допуск"
+      },
+      "type": "f32",
+      "default": 15,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "softness",
+      "label": {
+        "ja-JP": "境界のぼかし",
+        "en-US": "Softness",
+        "zh-CN": "柔和度",
+        "ru-RU": "Мягкость"
+      },
+      "type": "f32",
+      "default": 10,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "spill",
+      "label": {
+        "ja-JP": "色かぶりの除去",
+        "en-US": "Spill Suppression",
+        "zh-CN": "溢色抑制",
+        "ru-RU": "Подавление цветового ореола"
+      },
+      "type": "f32",
+      "default": 50,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

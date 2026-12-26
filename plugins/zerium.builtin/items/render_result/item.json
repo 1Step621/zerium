@@ -1,0 +1,68 @@
+{
+  "$schema": "../../../item.schema.json",
+  "id": "render_result",
+  "icon": "frame",
+  "label": {
+    "ja-JP": "レンダー結果",
+    "en-US": "Render Result",
+    "zh-CN": "渲染结果",
+    "ru-RU": "Результат рендеринга"
+  },
+  "category": "scene",
+  "tags": ["レイヤー", "範囲", "render", "composite"],
+  "render": {
+    "properties": ["start_offset", "end_offset", "hide_original"],
+    "shader": { "module": "items::render_result::render" },
+    "bounds": {
+      "script": "#{ min: [images.render_result.min.x, images.render_result.min.y], max: [images.render_result.max.x, images.render_result.max.y] }"
+    },
+    "inputs": [
+      {
+        "type": "render_result",
+        "id": "render_result",
+        "start_offset": "start_offset",
+        "end_offset": "end_offset",
+        "hide_original": "hide_original"
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "start_offset",
+      "label": {
+        "ja-JP": "開始オフセット",
+        "en-US": "Start Offset",
+        "zh-CN": "起始偏移",
+        "ru-RU": "Начальное смещение"
+      },
+      "type": "u32",
+      "default": 1,
+      "constraints": { "min": 1, "max": 30 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "end_offset",
+      "label": {
+        "ja-JP": "終了オフセット",
+        "en-US": "End Offset",
+        "zh-CN": "结束偏移",
+        "ru-RU": "Конечное смещение"
+      },
+      "type": "u32",
+      "default": 1,
+      "constraints": { "min": 1, "max": 30 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "hide_original",
+      "label": {
+        "ja-JP": "原本を隠す",
+        "en-US": "Hide Original",
+        "zh-CN": "隐藏原始图层",
+        "ru-RU": "Скрыть оригинал"
+      },
+      "type": "bool",
+      "default": false
+    }
+  ]
+}

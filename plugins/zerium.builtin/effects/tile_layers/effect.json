@@ -1,0 +1,297 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "tile_layers",
+  "icon": "view-grid",
+  "label": {
+    "ja-JP": "タイル配置",
+    "en-US": "Tile Repeat",
+    "zh-CN": "平铺重复",
+    "ru-RU": "Повторение плиткой"
+  },
+  "category": "transform",
+  "tags": [
+    "繰り返し",
+    "タイル",
+    "複製",
+    "整列",
+    "repeat",
+    "tile",
+    "grid",
+    "モーションタイル",
+    "Motion Tile"
+  ],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::tile_layers::render" },
+        "bounds": {
+          "script": "#{ min: [placement_center(input.center.x + p.get(\"offset\", 0, 0), abs(input.size.x * p.get(\"scale\", 0, 0) / 100 + p.get(\"padding\", 0, 0)) * (p.get(\"count\", 0, 0) - 1), p.get(\"origin\", 0, 0)) - (input.size.x * p.get(\"scale\", 0, 0) / 100 + abs(input.size.x * p.get(\"scale\", 0, 0) / 100 + p.get(\"padding\", 0, 0)) * (p.get(\"count\", 0, 0) - 1)) / 2, placement_center(input.center.y + p.get(\"offset\", 0, 1), abs(input.size.y * p.get(\"scale\", 0, 1) / 100 + p.get(\"padding\", 0, 1)) * (p.get(\"count\", 0, 1) - 1), p.get(\"origin\", 0, 1)) - (input.size.y * p.get(\"scale\", 0, 1) / 100 + abs(input.size.y * p.get(\"scale\", 0, 1) / 100 + p.get(\"padding\", 0, 1)) * (p.get(\"count\", 0, 1) - 1)) / 2], max: [placement_center(input.center.x + p.get(\"offset\", 0, 0), abs(input.size.x * p.get(\"scale\", 0, 0) / 100 + p.get(\"padding\", 0, 0)) * (p.get(\"count\", 0, 0) - 1), p.get(\"origin\", 0, 0)) + (input.size.x * p.get(\"scale\", 0, 0) / 100 + abs(input.size.x * p.get(\"scale\", 0, 0) / 100 + p.get(\"padding\", 0, 0)) * (p.get(\"count\", 0, 0) - 1)) / 2, placement_center(input.center.y + p.get(\"offset\", 0, 1), abs(input.size.y * p.get(\"scale\", 0, 1) / 100 + p.get(\"padding\", 0, 1)) * (p.get(\"count\", 0, 1) - 1), p.get(\"origin\", 0, 1)) + (input.size.y * p.get(\"scale\", 0, 1) / 100 + abs(input.size.y * p.get(\"scale\", 0, 1) / 100 + p.get(\"padding\", 0, 1)) * (p.get(\"count\", 0, 1) - 1)) / 2] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "count",
+      "label": {
+        "ja-JP": "個数",
+        "en-US": "Count",
+        "zh-CN": "数量",
+        "ru-RU": "Количество"
+      },
+      "tuple": [
+        {
+          "type": "u32",
+          "default": 3,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 100 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "step": 1
+          }
+        },
+        {
+          "type": "u32",
+          "default": 3,
+          "animatable": true,
+          "constraints": { "min": 1, "max": 100 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "offset",
+      "label": {
+        "ja-JP": "移動量",
+        "en-US": "Offset",
+        "zh-CN": "偏移",
+        "ru-RU": "Смещение"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "origin",
+      "label": {
+        "ja-JP": "原点",
+        "en-US": "Origin",
+        "zh-CN": "原点",
+        "ru-RU": "Начало координат"
+      },
+      "tuple": [
+        {
+          "type": "enum",
+          "variants": [
+            {
+              "value": 0,
+              "label": {
+                "ja-JP": "左",
+                "en-US": "Left",
+                "zh-CN": "左",
+                "ru-RU": "Слева"
+              }
+            },
+            {
+              "value": 1,
+              "label": {
+                "ja-JP": "中央",
+                "en-US": "Center",
+                "zh-CN": "居中",
+                "ru-RU": "По центру"
+              }
+            },
+            {
+              "value": 2,
+              "label": {
+                "ja-JP": "右",
+                "en-US": "Right",
+                "zh-CN": "右",
+                "ru-RU": "Справа"
+              }
+            }
+          ],
+          "default": 1,
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            }
+          }
+        },
+        {
+          "type": "enum",
+          "variants": [
+            {
+              "value": 0,
+              "label": {
+                "ja-JP": "上",
+                "en-US": "Top",
+                "zh-CN": "上",
+                "ru-RU": "Сверху"
+              }
+            },
+            {
+              "value": 1,
+              "label": {
+                "ja-JP": "中央",
+                "en-US": "Center",
+                "zh-CN": "居中",
+                "ru-RU": "По центру"
+              }
+            },
+            {
+              "value": 2,
+              "label": {
+                "ja-JP": "下",
+                "en-US": "Bottom",
+                "zh-CN": "下",
+                "ru-RU": "Снизу"
+              }
+            }
+          ],
+          "default": 1,
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "scale",
+      "label": {
+        "ja-JP": "拡大率",
+        "en-US": "Scale",
+        "zh-CN": "缩放",
+        "ru-RU": "Масштабирование"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 100,
+          "animatable": true,
+          "constraints": { "min": 0, "max": 1000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "%",
+            "step": 1
+          }
+        },
+        {
+          "type": "f32",
+          "default": 100,
+          "animatable": true,
+          "constraints": { "min": 0, "max": 1000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "%",
+            "step": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "padding",
+      "label": {
+        "ja-JP": "余白",
+        "en-US": "Padding",
+        "zh-CN": "间距",
+        "ru-RU": "Отступ"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px",
+            "step": 1
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -10000, "max": 10000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px",
+            "step": 1
+          }
+        }
+      ]
+    }
+  ]
+}

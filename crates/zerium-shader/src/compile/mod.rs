@@ -1,10 +1,8 @@
 //! Translate WESL modules and their imports into WGSL.
 
-pub(crate) mod source;
+use wesl::{CompileOptions, Compiler, resolver::Resolver, syntax::ModulePath};
+use zerium_core::plugin::PluginError;
 
-use wesl::{CompileOptions, Compiler, resolver::Resolver};
-
-use self::source::module_path;
 use crate::ShaderError;
 
 pub(crate) fn compile_module(resolver: &dyn Resolver, module: &str) -> Result<String, ShaderError> {
@@ -19,4 +17,10 @@ pub(crate) fn compile_module(resolver: &dyn Resolver, module: &str) -> Result<St
             module: module.to_owned(),
             diagnostic: error.to_string(),
         })
+}
+
+pub(crate) fn module_path(module: &str) -> Result<ModulePath, PluginError> {
+    format!("package::{module}").parse().map_err(|error| {
+        PluginError::InvalidDefinition(format!("invalid WESL module path '{module}': {error}"))
+    })
 }

@@ -1,10 +1,8 @@
 //! Plugin contracts and their semantic validation.
-use std::{collections::BTreeSet, sync::Arc};
-
 use serde::Deserialize;
 
-use self::validation::{validate_logical_id, validate_unique_ids, validate_wgsl_identifier};
-use crate::plugin::{EffectSchema, ItemSchema, PluginError};
+use self::validation::validate_wgsl_identifier;
+use crate::plugin::PluginError;
 
 pub(crate) mod bounds;
 pub(crate) mod capability;
@@ -16,52 +14,12 @@ pub(crate) mod validation;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginManifest {
-    id: String,
-    items: Vec<Arc<ItemSchema>>,
-    effects: Vec<Arc<EffectSchema>>,
+    pub(super) id: String,
 }
 
 impl PluginManifest {
-    fn validate(&self) -> Result<(), PluginError> {
-        validate_logical_id("plugin", &self.id)?;
-        if self.items.is_empty() && self.effects.is_empty() {
-            return Err(PluginError::InvalidDefinition(
-                "plugin must define at least one item or effect".into(),
-            ));
-        }
-
-        validate_unique_ids("item", self.items.iter().map(|schema| schema.id()))?;
-        validate_unique_ids("effect", self.effects.iter().map(|schema| schema.id()))?;
-        Ok(())
-    }
-
     pub fn id(&self) -> &str {
         &self.id
-    }
-
-    pub fn items(&self) -> &[Arc<ItemSchema>] {
-        &self.items
-    }
-
-    pub fn effects(&self) -> &[Arc<EffectSchema>] {
-        &self.effects
-    }
-
-    pub fn shader_modules(&self) -> BTreeSet<&str> {
-        let mut modules = BTreeSet::new();
-        for item in self.items() {
-            if let Some(render) = item.render() {
-                modules.insert(render.shader().module());
-            }
-        }
-        for effect in self.effects() {
-            for pass in effect.render().passes() {
-                if let Some(module) = pass.shader_module() {
-                    modules.insert(module);
-                }
-            }
-        }
-        modules
     }
 }
 

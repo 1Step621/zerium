@@ -1,0 +1,68 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "vignette",
+  "icon": "circle",
+  "label": {
+    "ja-JP": "ビネット",
+    "en-US": "Vignette",
+    "zh-CN": "暗角",
+    "ru-RU": "Виньетка"
+  },
+  "category": "light",
+  "tags": ["周辺減光", "vignette"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::vignette::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "強さ",
+        "en-US": "Strength",
+        "zh-CN": "强度",
+        "ru-RU": "Сила"
+      },
+      "type": "f32",
+      "default": 0.45,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1 },
+      "ui": { "step": 0.01 }
+    },
+    {
+      "id": "softness",
+      "label": {
+        "ja-JP": "ぼかし",
+        "en-US": "Blur",
+        "zh-CN": "模糊",
+        "ru-RU": "Размытие"
+      },
+      "type": "f32",
+      "default": 0.5,
+      "animatable": true,
+      "constraints": { "min": 0.01, "max": 1 },
+      "ui": { "step": 0.01 }
+    },
+    {
+      "id": "roundness",
+      "label": {
+        "ja-JP": "丸み",
+        "en-US": "Roundness",
+        "zh-CN": "圆度",
+        "ru-RU": "Округлость"
+      },
+      "type": "f32",
+      "default": 1,
+      "animatable": true,
+      "constraints": { "min": 0.25, "max": 4 },
+      "ui": { "step": 0.01 }
+    }
+  ]
+}

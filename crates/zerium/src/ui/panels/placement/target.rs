@@ -37,7 +37,6 @@ impl TextTarget {
         let mut plugins = editor
             .plugin_registry()
             .items()
-            .iter()
             .filter(|(_, schema)| schema.render().is_some() && schema.playback().is_none())
             .collect::<Vec<_>>();
         plugins.sort_by_key(|(_, schema)| {
@@ -48,11 +47,11 @@ impl TextTarget {
         });
         let mut targets = plugins
             .into_iter()
-            .flat_map(|((plugin_id, item_id), schema)| {
+            .flat_map(|(plugin_id, schema)| {
                 Self::choices(
                     ItemSource::Plugin {
                         plugin_id: plugin_id.to_owned(),
-                        item_id: item_id.to_owned(),
+                        item_id: schema.id().to_owned(),
                     },
                     schema.label().to_owned(),
                     schema.properties().iter().collect(),

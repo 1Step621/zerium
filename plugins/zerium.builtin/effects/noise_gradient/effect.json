@@ -1,0 +1,179 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "noise_gradient",
+  "icon": "dots-grid-3x3",
+  "label": {
+    "ja-JP": "ノイズグラデーション",
+    "en-US": "Noise Gradient",
+    "zh-CN": "噪声渐变",
+    "ru-RU": "Шумовой градиент"
+  },
+  "category": "fill",
+  "tags": [
+    "グラデーション",
+    "粒",
+    "粒状",
+    "ディザ",
+    "gradient",
+    "grain",
+    "stipple"
+  ],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::noise_gradient::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "stops",
+      "label": {
+        "ja-JP": "カラーストップ",
+        "en-US": "Color Stops",
+        "zh-CN": "色标",
+        "ru-RU": "Цветовые точки"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 50,
+          "animatable": true,
+          "constraints": { "min": 0, "max": 100 },
+          "ui": {
+            "label": {
+              "ja-JP": "位置",
+              "en-US": "Position",
+              "zh-CN": "位置",
+              "ru-RU": "Положение"
+            },
+            "unit": "%",
+            "step": 1
+          }
+        },
+        {
+          "type": "color",
+          "default": [1, 1, 1, 1],
+          "animatable": true,
+          "ui": {
+            "label": {
+              "ja-JP": "色",
+              "en-US": "Color",
+              "zh-CN": "颜色",
+              "ru-RU": "Цвет"
+            }
+          }
+        }
+      ],
+      "array": {
+        "min_items": 2,
+        "max_items": 64,
+        "default": [
+          [0, [0.02, 0.05, 0.2, 1]],
+          [100, [0.1, 0.75, 1, 1]]
+        ]
+      }
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°", "step": 1 }
+    },
+    {
+      "id": "grain_size",
+      "label": {
+        "ja-JP": "粒のサイズ",
+        "en-US": "Grain Size",
+        "zh-CN": "颗粒大小",
+        "ru-RU": "Размер зерна"
+      },
+      "type": "f32",
+      "default": 3,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 128 },
+      "ui": { "unit": "px", "step": 1 }
+    },
+    {
+      "id": "width",
+      "label": {
+        "ja-JP": "グラデーションの幅",
+        "en-US": "Gradient Width",
+        "zh-CN": "渐变宽度",
+        "ru-RU": "Ширина градиента"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 500 },
+      "ui": { "unit": "%", "step": 1 }
+    },
+    {
+      "id": "offset",
+      "label": {
+        "ja-JP": "位置",
+        "en-US": "Offset",
+        "zh-CN": "偏移",
+        "ru-RU": "Смещение"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -200, "max": 200 },
+      "ui": { "unit": "%", "step": 1 }
+    },
+    {
+      "id": "phase",
+      "label": {
+        "ja-JP": "位相",
+        "en-US": "Phase",
+        "zh-CN": "相位",
+        "ru-RU": "Фаза"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -100000, "max": 100000 }
+    },
+    {
+      "id": "seed",
+      "label": {
+        "ja-JP": "乱数シード",
+        "en-US": "Seed",
+        "zh-CN": "随机种子",
+        "ru-RU": "Зерно случайности"
+      },
+      "type": "u32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 65535 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

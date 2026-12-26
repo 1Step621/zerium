@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "pixelate",
+  "icon": "view-grid",
+  "label": {
+    "ja-JP": "ピクセル化",
+    "en-US": "Pixelate",
+    "zh-CN": "像素化",
+    "ru-RU": "Пикселизация"
+  },
+  "category": "texture",
+  "tags": ["モザイク", "ドット", "mosaic", "pixel"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::pixelate::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "block_size",
+      "label": {
+        "ja-JP": "ブロック幅",
+        "en-US": "Block Width",
+        "zh-CN": "块宽度",
+        "ru-RU": "Ширина блока"
+      },
+      "type": "f32",
+      "default": 12,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 256 },
+      "ui": { "unit": "px", "step": 1 }
+    }
+  ]
+}

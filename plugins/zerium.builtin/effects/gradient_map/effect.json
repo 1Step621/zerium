@@ -1,0 +1,88 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "gradient_map",
+  "icon": "color-filter",
+  "label": {
+    "ja-JP": "グラデーションマップ",
+    "en-US": "Gradient Map",
+    "zh-CN": "渐变映射",
+    "ru-RU": "Карта градиента"
+  },
+  "category": "color",
+  "tags": ["デュオトーン", "duotone", "階調", "色付け"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::gradient_map::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "stops",
+      "label": {
+        "ja-JP": "カラーストップ",
+        "en-US": "Color Stops",
+        "zh-CN": "色标",
+        "ru-RU": "Цветовые точки"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 50,
+          "animatable": true,
+          "constraints": { "min": 0, "max": 100 },
+          "ui": {
+            "label": {
+              "ja-JP": "位置",
+              "en-US": "Position",
+              "zh-CN": "位置",
+              "ru-RU": "Положение"
+            },
+            "unit": "%",
+            "step": 1
+          }
+        },
+        {
+          "type": "color",
+          "default": [1, 1, 1, 1],
+          "animatable": true,
+          "ui": {
+            "label": {
+              "ja-JP": "色",
+              "en-US": "Color",
+              "zh-CN": "颜色",
+              "ru-RU": "Цвет"
+            }
+          }
+        }
+      ],
+      "array": {
+        "min_items": 2,
+        "max_items": 64,
+        "default": [
+          [0, [0, 0, 0, 1]],
+          [100, [1, 1, 1, 1]]
+        ]
+      }
+    },
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

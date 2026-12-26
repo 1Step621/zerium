@@ -16,6 +16,8 @@ use crate::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EffectDeclaration {
+    #[serde(rename = "$schema")]
+    _schema: Option<String>,
     id: String,
     label: LocalizedText,
     icon: String,

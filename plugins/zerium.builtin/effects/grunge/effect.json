@@ -1,0 +1,206 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "grunge",
+  "icon": "sparks",
+  "label": {
+    "ja-JP": "グランジ",
+    "en-US": "Grunge",
+    "zh-CN": "污渍",
+    "ru-RU": "Потёртости"
+  },
+  "category": "texture",
+  "tags": ["汚れ", "傷", "かすれ", "grunge"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::grunge::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "mode",
+      "label": {
+        "ja-JP": "処理",
+        "en-US": "Operation",
+        "zh-CN": "操作",
+        "ru-RU": "Операция"
+      },
+      "type": "enum",
+      "default": 0,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "塗りつぶし",
+            "en-US": "Fill",
+            "zh-CN": "填充",
+            "ru-RU": "Заливка"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "かすれ",
+            "en-US": "Erode",
+            "zh-CN": "侵蚀",
+            "ru-RU": "Эрозия"
+          }
+        }
+      ]
+    },
+    {
+      "id": "scale",
+      "label": {
+        "ja-JP": "模様の大きさ",
+        "en-US": "Scale",
+        "zh-CN": "缩放",
+        "ru-RU": "Масштабирование"
+      },
+      "type": "f32",
+      "default": 48,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 2000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "detail",
+      "label": {
+        "ja-JP": "細かさ",
+        "en-US": "Detail",
+        "zh-CN": "细节",
+        "ru-RU": "Детализация"
+      },
+      "type": "u32",
+      "default": 4,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 8 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "phase",
+      "label": {
+        "ja-JP": "位相",
+        "en-US": "Phase",
+        "zh-CN": "相位",
+        "ru-RU": "Фаза"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -100000, "max": 100000 }
+    },
+    {
+      "id": "seed",
+      "label": {
+        "ja-JP": "乱数シード",
+        "en-US": "Seed",
+        "zh-CN": "随机种子",
+        "ru-RU": "Зерно случайности"
+      },
+      "type": "u32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 65535 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "density",
+      "label": {
+        "ja-JP": "汚れの密度",
+        "en-US": "Density",
+        "zh-CN": "密度",
+        "ru-RU": "Плотность"
+      },
+      "type": "f32",
+      "default": 45,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "speckles",
+      "label": {
+        "ja-JP": "粒状の汚れ",
+        "en-US": "Speckles",
+        "zh-CN": "斑点",
+        "ru-RU": "Крапинки"
+      },
+      "type": "f32",
+      "default": 40,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "scratches",
+      "label": {
+        "ja-JP": "傷",
+        "en-US": "Scratches",
+        "zh-CN": "划痕",
+        "ru-RU": "Царапины"
+      },
+      "type": "f32",
+      "default": 25,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "角度",
+        "en-US": "Angle",
+        "zh-CN": "角度",
+        "ru-RU": "Угол"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "dark",
+      "label": {
+        "ja-JP": "汚れの色",
+        "en-US": "Dirt Color",
+        "zh-CN": "污渍颜色",
+        "ru-RU": "Цвет загрязнений"
+      },
+      "type": "color",
+      "default": [0.08, 0.06, 0.035, 1],
+      "animatable": true
+    },
+    {
+      "id": "light",
+      "label": {
+        "ja-JP": "地の色",
+        "en-US": "Base Color",
+        "zh-CN": "底色",
+        "ru-RU": "Базовый цвет"
+      },
+      "type": "color",
+      "default": [0.85, 0.8, 0.7, 1],
+      "animatable": true
+    },
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

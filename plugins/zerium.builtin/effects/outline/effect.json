@@ -1,0 +1,117 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "outline",
+  "icon": "border-out",
+  "label": {
+    "ja-JP": "枠線",
+    "en-US": "Outline",
+    "zh-CN": "轮廓",
+    "ru-RU": "Контур"
+  },
+  "category": "fill",
+  "tags": ["縁取り", "ストローク", "border", "stroke"],
+  "render": {
+    "passes": [
+      {
+        "type": "compute",
+        "shader": { "module": "effects::outline::distance_field" },
+        "overrides": { "phase": 0 },
+        "bounds": {
+          "script": "#{ min: [source.min.x - abs(p.get(\"width\")) * 1, source.min.y - abs(p.get(\"width\")) * 1], max: [source.max.x + abs(p.get(\"width\")) * 1, source.max.y + abs(p.get(\"width\")) * 1] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::outline::distance_field" },
+        "overrides": { "phase": 1 },
+        "bounds": {
+          "script": "#{ min: [source.min.x - abs(p.get(\"width\")) * 1, source.min.y - abs(p.get(\"width\")) * 1], max: [source.max.x + abs(p.get(\"width\")) * 1, source.max.y + abs(p.get(\"width\")) * 1] }"
+        }
+      },
+      {
+        "type": "compute",
+        "shader": { "module": "effects::outline::distance_field" },
+        "overrides": { "phase": 2 },
+        "bounds": {
+          "script": "#{ min: [source.min.x - abs(p.get(\"width\")) * 1, source.min.y - abs(p.get(\"width\")) * 1], max: [source.max.x + abs(p.get(\"width\")) * 1, source.max.y + abs(p.get(\"width\")) * 1] }"
+        }
+      },
+      {
+        "type": "render",
+        "shader": { "module": "effects::outline::render" },
+        "bounds": {
+          "script": "#{ min: [source.min.x - abs(p.get(\"width\")) * 1, source.min.y - abs(p.get(\"width\")) * 1], max: [source.max.x + abs(p.get(\"width\")) * 1, source.max.y + abs(p.get(\"width\")) * 1] }"
+        }
+      }
+    ],
+    "scale": 2
+  },
+  "properties": [
+    {
+      "id": "width",
+      "label": {
+        "ja-JP": "太さ",
+        "en-US": "Thickness",
+        "zh-CN": "粗细",
+        "ru-RU": "Толщина"
+      },
+      "type": "f32",
+      "default": 4,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 64 },
+      "ui": { "unit": "px", "step": 1 }
+    },
+    {
+      "id": "position",
+      "label": {
+        "ja-JP": "位置",
+        "en-US": "Position",
+        "zh-CN": "位置",
+        "ru-RU": "Положение"
+      },
+      "type": "enum",
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "外側",
+            "en-US": "Outside",
+            "zh-CN": "外部",
+            "ru-RU": "Снаружи"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "中央",
+            "en-US": "Center",
+            "zh-CN": "居中",
+            "ru-RU": "По центру"
+          }
+        },
+        {
+          "value": 2,
+          "label": {
+            "ja-JP": "内側",
+            "en-US": "Inside",
+            "zh-CN": "内部",
+            "ru-RU": "Внутри"
+          }
+        }
+      ],
+      "default": 0
+    },
+    {
+      "id": "color",
+      "label": {
+        "ja-JP": "色",
+        "en-US": "Color",
+        "zh-CN": "颜色",
+        "ru-RU": "Цвет"
+      },
+      "type": "color",
+      "default": [1, 1, 1, 1],
+      "animatable": true
+    }
+  ]
+}

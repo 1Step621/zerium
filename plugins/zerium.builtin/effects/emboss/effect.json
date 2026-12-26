@@ -1,0 +1,79 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "emboss",
+  "icon": "square-3d-corner-to-corner",
+  "label": {
+    "ja-JP": "エンボス",
+    "en-US": "Emboss",
+    "zh-CN": "浮雕",
+    "ru-RU": "Тиснение"
+  },
+  "category": "texture",
+  "tags": ["浮き彫り", "relief"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::emboss::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "angle",
+      "label": {
+        "ja-JP": "光の方向",
+        "en-US": "Light Direction",
+        "zh-CN": "光照方向",
+        "ru-RU": "Направление света"
+      },
+      "type": "f32",
+      "default": 135,
+      "animatable": true,
+      "constraints": { "min": -3600, "max": 3600 },
+      "ui": { "unit": "°" }
+    },
+    {
+      "id": "distance",
+      "label": {
+        "ja-JP": "幅",
+        "en-US": "Width",
+        "zh-CN": "宽度",
+        "ru-RU": "Ширина"
+      },
+      "type": "f32",
+      "default": 2,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 50 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "strength",
+      "label": {
+        "ja-JP": "強さ",
+        "en-US": "Strength",
+        "zh-CN": "强度",
+        "ru-RU": "Сила"
+      },
+      "type": "f32",
+      "default": 200,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 1000 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "preserve_color",
+      "label": {
+        "ja-JP": "元の色を残す",
+        "en-US": "Preserve Color",
+        "zh-CN": "保留颜色",
+        "ru-RU": "Сохранять цвет"
+      },
+      "type": "bool",
+      "default": true
+    }
+  ]
+}

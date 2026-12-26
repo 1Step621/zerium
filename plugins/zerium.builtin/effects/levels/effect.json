@@ -1,0 +1,104 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "levels",
+  "icon": "filter",
+  "label": {
+    "ja-JP": "レベル補正",
+    "en-US": "Levels",
+    "zh-CN": "色阶",
+    "ru-RU": "Уровни"
+  },
+  "category": "color",
+  "tags": [
+    "黒レベル",
+    "白レベル",
+    "ガンマ",
+    "階調",
+    "gamma",
+    "black point",
+    "white point"
+  ],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::levels::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "input_black",
+      "label": {
+        "ja-JP": "入力黒レベル",
+        "en-US": "Input Black",
+        "zh-CN": "输入黑场",
+        "ru-RU": "Входной уровень чёрного"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "input_white",
+      "label": {
+        "ja-JP": "入力白レベル",
+        "en-US": "Input White",
+        "zh-CN": "输入白场",
+        "ru-RU": "Входной уровень белого"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "gamma",
+      "label": {
+        "ja-JP": "ガンマ",
+        "en-US": "Gamma",
+        "zh-CN": "伽马",
+        "ru-RU": "Гамма"
+      },
+      "type": "f32",
+      "default": 1,
+      "animatable": true,
+      "constraints": { "min": 0.1, "max": 10 },
+      "ui": { "step": 0.01 }
+    },
+    {
+      "id": "output_black",
+      "label": {
+        "ja-JP": "出力黒レベル",
+        "en-US": "Output Black",
+        "zh-CN": "输出黑场",
+        "ru-RU": "Выходной уровень чёрного"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "output_white",
+      "label": {
+        "ja-JP": "出力白レベル",
+        "en-US": "Output White",
+        "zh-CN": "输出白场",
+        "ru-RU": "Выходной уровень белого"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}

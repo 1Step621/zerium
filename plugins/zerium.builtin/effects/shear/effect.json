@@ -1,0 +1,109 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "shear",
+  "icon": "perspective-view",
+  "label": {
+    "ja-JP": "スキュー",
+    "en-US": "Skew",
+    "zh-CN": "斜切",
+    "ru-RU": "Наклон"
+  },
+  "category": "transform",
+  "tags": ["スキュー", "skew", "せん断", "Shear", "シアー", "歪み"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::shear::render" },
+        "bounds": {
+          "script": "let sx = p.get(\"amount\", 0, 0) / 100; let sy = p.get(\"amount\", 0, 1) / 100; let cx = input.center.x + sx * (input.center.y - p.get(\"center\", 0, 1)); let cy = input.center.y + sy * (cx - p.get(\"center\", 0, 0)); #{ min: [cx - (input.size.x / 2 + abs(sx) * input.size.y / 2), cy - (abs(sy) * input.size.x / 2 + abs(1 + sx * sy) * input.size.y / 2)], max: [cx + (input.size.x / 2 + abs(sx) * input.size.y / 2), cy + (abs(sy) * input.size.x / 2 + abs(1 + sx * sy) * input.size.y / 2)] }"
+        }
+      }
+    ]
+  },
+  "editor": [{ "type": "position", "property": "center" }],
+  "properties": [
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "傾き",
+        "en-US": "Shear",
+        "zh-CN": "倾斜量",
+        "ru-RU": "Сдвиг"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 20,
+          "animatable": true,
+          "constraints": { "min": -500, "max": 500 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "%"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -500, "max": 500 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "%"
+          }
+        }
+      ]
+    },
+    {
+      "id": "center",
+      "label": {
+        "ja-JP": "中心",
+        "en-US": "Center",
+        "zh-CN": "居中",
+        "ru-RU": "По центру"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 0,
+          "animatable": true,
+          "constraints": { "min": -1000000, "max": 1000000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    }
+  ]
+}

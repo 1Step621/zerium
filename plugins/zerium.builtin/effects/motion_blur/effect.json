@@ -1,0 +1,73 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "motion_blur",
+  "icon": "expand-lines",
+  "label": {
+    "ja-JP": "モーションブラー",
+    "en-US": "Motion Blur",
+    "zh-CN": "运动模糊",
+    "ru-RU": "Размытие в движении"
+  },
+  "category": "blur",
+  "tags": ["残像", "動き", "速度", "motion blur", "temporal"],
+  "render": {
+    "passes": [
+      {
+        "type": "temporal",
+        "sampling": {
+          "type": "range",
+          "sample_count": "samples",
+          "start_offset": "start_offset",
+          "end_offset": "end_offset"
+        },
+        "reducer": { "module": "effects::motion_blur::reduce" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "samples",
+      "label": {
+        "ja-JP": "サンプル数",
+        "en-US": "Samples",
+        "zh-CN": "采样数",
+        "ru-RU": "Число выборок"
+      },
+      "type": "u32",
+      "default": 8,
+      "constraints": { "min": 1, "max": 16 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "start_offset",
+      "label": {
+        "ja-JP": "開始位置",
+        "en-US": "Start Position",
+        "zh-CN": "起始位置",
+        "ru-RU": "Начальное положение"
+      },
+      "type": "f32",
+      "default": -0.25,
+      "animatable": true,
+      "constraints": { "min": -32, "max": 32 },
+      "ui": { "unit": "F", "step": 0.01 }
+    },
+    {
+      "id": "end_offset",
+      "label": {
+        "ja-JP": "終了位置",
+        "en-US": "End Position",
+        "zh-CN": "结束位置",
+        "ru-RU": "Конечное положение"
+      },
+      "type": "f32",
+      "default": 0.25,
+      "animatable": true,
+      "constraints": { "min": -32, "max": 32 },
+      "ui": { "unit": "F", "step": 0.01 }
+    }
+  ]
+}

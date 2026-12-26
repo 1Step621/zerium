@@ -8,41 +8,32 @@ use std::{
     sync::Arc,
 };
 
-use generate::contract::shader_contracts;
-use wesl::resolver::FileResolver;
 use zerium_core::plugin::PluginRegistry;
-
-use self::compile::source::{read_manifest, require_shader_modules};
 
 mod compile;
 mod generate;
+mod loader;
 mod validate;
 
-pub use compile::source::{
-    PluginBundle, PluginLibrary, load_embedded_plugin, load_filesystem_plugin,
-};
 pub use generate::{IMAGE_SAMPLER_BINDING, ImageBinding};
+pub use loader::PluginLibrary;
 pub use validate::{
     EffectShader, EffectShaderId, ItemShader, ItemShaderId, RasterShader, ValidatedPluginShaders,
     WgslModule, validate_plugins,
 };
-pub use wesl::syntax::ModulePath;
 pub use zerium_core::plugin::MAX_TEXTURE_INPUTS;
 
-/// Generate host and property interfaces from the plugin manifest.
+/// Generate host and property interfaces from the plugin declarations.
 pub fn generate(path: Option<&Path>) -> Result<PathBuf, ShaderError> {
     let root = plugin_directory(path)?;
-    let manifest = read_manifest(&root)?;
-    require_shader_modules(&manifest, &FileResolver::new(&root))?;
-    let contracts = shader_contracts(&manifest)?;
-    let modules = generate::generated_modules(&contracts);
+    let modules = loader::generate_interfaces(&root)?;
     generate::install(&root, &modules)
 }
 
 /// Validate a plugin's shaders and return its editing catalog for host-specific checks.
 pub fn validate(path: Option<&Path>) -> Result<Arc<PluginRegistry>, ShaderError> {
     let root = plugin_directory(path)?;
-    let plugins = PluginLibrary::new([load_filesystem_plugin(&root)?])?;
+    let plugins = PluginLibrary::from_directory(&root)?;
     validate_plugins(&plugins)?;
     Ok(plugins.registry())
 }

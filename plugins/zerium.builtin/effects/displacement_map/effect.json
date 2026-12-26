@@ -1,0 +1,240 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "displacement_map",
+  "icon": "position-align",
+  "label": {
+    "ja-JP": "ディスプレイスメントマップ",
+    "en-US": "Displacement Map",
+    "zh-CN": "置换贴图",
+    "ru-RU": "Карта смещения"
+  },
+  "category": "distortion",
+  "tags": ["変位", "歪み", "マップ", "displacement map"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::displacement_map::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x - (max(abs(p.get(\"displacement\", 0, 0)),abs(p.get(\"displacement\", 0, 1)))), input.min.y - (max(abs(p.get(\"displacement\", 0, 0)),abs(p.get(\"displacement\", 0, 1))))], max: [input.max.x + (max(abs(p.get(\"displacement\", 0, 0)),abs(p.get(\"displacement\", 0, 1)))), input.max.y + (max(abs(p.get(\"displacement\", 0, 0)),abs(p.get(\"displacement\", 0, 1))))] }"
+        }
+      }
+    ],
+    "inputs": [
+      {
+        "type": "render_result",
+        "id": "map",
+        "start_offset": "start_offset",
+        "end_offset": "end_offset",
+        "hide_original": "hide_original"
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "start_offset",
+      "label": {
+        "ja-JP": "マップの開始オフセット",
+        "en-US": "Map Start Offset",
+        "zh-CN": "贴图起始偏移",
+        "ru-RU": "Начальное смещение карты"
+      },
+      "type": "u32",
+      "default": 1,
+      "constraints": { "min": 1, "max": 30 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "end_offset",
+      "label": {
+        "ja-JP": "マップの終了オフセット",
+        "en-US": "Map End Offset",
+        "zh-CN": "贴图结束偏移",
+        "ru-RU": "Конечное смещение карты"
+      },
+      "type": "u32",
+      "default": 1,
+      "constraints": { "min": 1, "max": 30 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "hide_original",
+      "label": {
+        "ja-JP": "マップの原本を隠す",
+        "en-US": "Hide Map Layers",
+        "zh-CN": "隐藏贴图图层",
+        "ru-RU": "Скрыть слои карты"
+      },
+      "type": "bool",
+      "default": true
+    },
+    {
+      "id": "displacement",
+      "label": {
+        "ja-JP": "変位量",
+        "en-US": "Displacement",
+        "zh-CN": "位移",
+        "ru-RU": "Смещение"
+      },
+      "tuple": [
+        {
+          "type": "f32",
+          "default": 24,
+          "animatable": true,
+          "constraints": { "min": -1000, "max": 1000 },
+          "ui": {
+            "label": {
+              "ja-JP": "X",
+              "en-US": "X",
+              "zh-CN": "X",
+              "ru-RU": "X"
+            },
+            "unit": "px"
+          }
+        },
+        {
+          "type": "f32",
+          "default": 24,
+          "animatable": true,
+          "constraints": { "min": -1000, "max": 1000 },
+          "ui": {
+            "label": {
+              "ja-JP": "Y",
+              "en-US": "Y",
+              "zh-CN": "Y",
+              "ru-RU": "Y"
+            },
+            "unit": "px"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fit_map",
+      "label": {
+        "ja-JP": "マップを入力に合わせる",
+        "en-US": "Fit Map to Input",
+        "zh-CN": "贴图适应输入",
+        "ru-RU": "Подогнать карту под вход"
+      },
+      "type": "bool",
+      "default": true
+    },
+    {
+      "id": "channel_x",
+      "label": {
+        "ja-JP": "横方向のチャンネル",
+        "en-US": "Horizontal Channel",
+        "zh-CN": "水平通道",
+        "ru-RU": "Горизонтальный канал"
+      },
+      "type": "enum",
+      "default": 0,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "赤",
+            "en-US": "Red",
+            "zh-CN": "红",
+            "ru-RU": "Красный"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "緑",
+            "en-US": "Green",
+            "zh-CN": "绿",
+            "ru-RU": "Зелёный"
+          }
+        },
+        {
+          "value": 2,
+          "label": {
+            "ja-JP": "青",
+            "en-US": "Blue",
+            "zh-CN": "蓝",
+            "ru-RU": "Синий"
+          }
+        },
+        {
+          "value": 3,
+          "label": {
+            "ja-JP": "明るさ",
+            "en-US": "Luminance",
+            "zh-CN": "亮度",
+            "ru-RU": "Яркость"
+          }
+        },
+        {
+          "value": 4,
+          "label": {
+            "ja-JP": "アルファ",
+            "en-US": "Alpha",
+            "zh-CN": "透明度",
+            "ru-RU": "Альфа"
+          }
+        }
+      ]
+    },
+    {
+      "id": "channel_y",
+      "label": {
+        "ja-JP": "縦方向のチャンネル",
+        "en-US": "Vertical Channel",
+        "zh-CN": "垂直通道",
+        "ru-RU": "Вертикальный канал"
+      },
+      "type": "enum",
+      "default": 1,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "赤",
+            "en-US": "Red",
+            "zh-CN": "红",
+            "ru-RU": "Красный"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "緑",
+            "en-US": "Green",
+            "zh-CN": "绿",
+            "ru-RU": "Зелёный"
+          }
+        },
+        {
+          "value": 2,
+          "label": {
+            "ja-JP": "青",
+            "en-US": "Blue",
+            "zh-CN": "蓝",
+            "ru-RU": "Синий"
+          }
+        },
+        {
+          "value": 3,
+          "label": {
+            "ja-JP": "明るさ",
+            "en-US": "Luminance",
+            "zh-CN": "亮度",
+            "ru-RU": "Яркость"
+          }
+        },
+        {
+          "value": 4,
+          "label": {
+            "ja-JP": "アルファ",
+            "en-US": "Alpha",
+            "zh-CN": "透明度",
+            "ru-RU": "Альфа"
+          }
+        }
+      ]
+    }
+  ]
+}

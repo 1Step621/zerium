@@ -1,0 +1,173 @@
+{
+  "$schema": "../../../effect.schema.json",
+  "id": "noise_fill",
+  "icon": "dots-grid-3x3",
+  "label": {
+    "ja-JP": "ノイズ",
+    "en-US": "Noise Fill",
+    "zh-CN": "噪声填充",
+    "ru-RU": "Шумовая заливка"
+  },
+  "category": "fill",
+  "tags": ["フラクタル", "雲", "粒", "セル", "noise"],
+  "render": {
+    "passes": [
+      {
+        "type": "render",
+        "shader": { "module": "effects::noise_fill::render" },
+        "bounds": {
+          "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+        }
+      }
+    ]
+  },
+  "properties": [
+    {
+      "id": "mode",
+      "label": {
+        "ja-JP": "模様",
+        "en-US": "Pattern",
+        "zh-CN": "图案",
+        "ru-RU": "Узор"
+      },
+      "type": "enum",
+      "default": 0,
+      "variants": [
+        {
+          "value": 0,
+          "label": {
+            "ja-JP": "粒",
+            "en-US": "Grain",
+            "zh-CN": "颗粒",
+            "ru-RU": "Зерно"
+          }
+        },
+        {
+          "value": 1,
+          "label": {
+            "ja-JP": "雲",
+            "en-US": "Clouds",
+            "zh-CN": "云彩",
+            "ru-RU": "Облака"
+          }
+        },
+        {
+          "value": 2,
+          "label": {
+            "ja-JP": "セル",
+            "en-US": "Cells",
+            "zh-CN": "单元",
+            "ru-RU": "Ячейки"
+          }
+        }
+      ]
+    },
+    {
+      "id": "scale",
+      "label": {
+        "ja-JP": "模様の大きさ",
+        "en-US": "Scale",
+        "zh-CN": "缩放",
+        "ru-RU": "Масштабирование"
+      },
+      "type": "f32",
+      "default": 4,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 2000 },
+      "ui": { "unit": "px" }
+    },
+    {
+      "id": "detail",
+      "label": {
+        "ja-JP": "細かさ",
+        "en-US": "Detail",
+        "zh-CN": "细节",
+        "ru-RU": "Детализация"
+      },
+      "type": "u32",
+      "default": 4,
+      "animatable": true,
+      "constraints": { "min": 1, "max": 8 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "phase",
+      "label": {
+        "ja-JP": "位相",
+        "en-US": "Phase",
+        "zh-CN": "相位",
+        "ru-RU": "Фаза"
+      },
+      "type": "f32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": -100000, "max": 100000 }
+    },
+    {
+      "id": "seed",
+      "label": {
+        "ja-JP": "乱数シード",
+        "en-US": "Seed",
+        "zh-CN": "随机种子",
+        "ru-RU": "Зерно случайности"
+      },
+      "type": "u32",
+      "default": 0,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 65535 },
+      "ui": { "step": 1 }
+    },
+    {
+      "id": "contrast",
+      "label": {
+        "ja-JP": "コントラスト",
+        "en-US": "Contrast",
+        "zh-CN": "对比度",
+        "ru-RU": "Контраст"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 400 },
+      "ui": { "unit": "%" }
+    },
+    {
+      "id": "dark",
+      "label": {
+        "ja-JP": "暗部の色",
+        "en-US": "Dark Color",
+        "zh-CN": "暗部颜色",
+        "ru-RU": "Цвет теней"
+      },
+      "type": "color",
+      "default": [0, 0, 0, 1],
+      "animatable": true
+    },
+    {
+      "id": "light",
+      "label": {
+        "ja-JP": "明部の色",
+        "en-US": "Light Color",
+        "zh-CN": "亮部颜色",
+        "ru-RU": "Цвет светлых областей"
+      },
+      "type": "color",
+      "default": [1, 1, 1, 1],
+      "animatable": true
+    },
+    {
+      "id": "amount",
+      "label": {
+        "ja-JP": "適用量",
+        "en-US": "Amount",
+        "zh-CN": "程度",
+        "ru-RU": "Степень"
+      },
+      "type": "f32",
+      "default": 100,
+      "animatable": true,
+      "constraints": { "min": 0, "max": 100 },
+      "ui": { "unit": "%" }
+    }
+  ]
+}
