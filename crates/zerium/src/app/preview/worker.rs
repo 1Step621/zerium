@@ -1,137 +1,110 @@
-//! One persistent media decode worker per consumer stream, driven by scene demand.
+//! A worker owns its producer and processes at most one outstanding job.
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
+    thread,
 };
 
 use futures::channel::mpsc::UnboundedSender;
 
-use crate::{
-    app::preview::PreviewFrameEvent,
-    engine::{
-        input::{FrameRequest, MediaError, VisualDecodeSession},
-        processing::visual::{DecodeStreamKey, VideoFrameUploader},
-    },
+use super::{PreviewFrameEvent, WorkerKey, demand::Job};
+use crate::engine::{
+    input::{FrameCache, FrameProducer, FrameRequest},
+    processing::visual::{RenderError, VideoFrameUploader},
 };
 
-#[derive(Clone)]
-struct DecodeRequest {
-    generation: u64,
-    frame: FrameRequest,
-    cancel: Arc<AtomicBool>,
+pub(super) struct FrameWorker {
+    sender: mpsc::SyncSender<(u64, FrameRequest)>,
+    active: Option<(u64, Job)>,
+    cancelled: Arc<AtomicBool>,
+    handle: thread::JoinHandle<()>,
+    pub(super) cursor: usize,
 }
 
-pub(crate) struct DecodeWorker {
-    requests: std::sync::mpsc::SyncSender<DecodeRequest>,
-    active: Option<DecodeRequest>,
-    handle: std::thread::JoinHandle<()>,
-}
-
-impl DecodeWorker {
-    pub(crate) fn spawn(
-        stream: DecodeStreamKey,
+impl FrameWorker {
+    pub(super) fn spawn(
+        key: WorkerKey,
+        cache: FrameCache,
         uploader: Option<Arc<VideoFrameUploader>>,
         events: UnboundedSender<PreviewFrameEvent>,
-    ) -> Result<Self, MediaError> {
-        let (requests, receiver) = std::sync::mpsc::sync_channel(1);
-        let handle = std::thread::Builder::new()
-            .name("zerium-media-worker".to_owned())
-            .spawn(move || run_decode_worker(stream, uploader, receiver, events))
-            .map_err(|error| {
-                MediaError::External(format!("Failed to start media decoder: {error}"))
-            })?;
+    ) -> Result<Self, RenderError> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stop = cancelled.clone();
+        let handle = thread::Builder::new()
+            .name("zerium-frame-worker".into())
+            .spawn(move || {
+                let mut producer = FrameProducer::new(cache.clone());
+                while let Ok((generation, request)) = receiver.recv() {
+                    let result = catch_unwind(AssertUnwindSafe(|| {
+                        let frame = producer.produce(
+                            &request,
+                            uploader.as_ref().map(|u| u.gpu()),
+                            &stop,
+                        )?;
+                        if let Some(uploader) = &uploader {
+                            uploader.prepare(&frame.frame)?;
+                        }
+                        Ok(frame)
+                    }))
+                    .unwrap_or_else(|_| {
+                        // Never reuse a producer after an unwind. Wake unchanged
+                        // previews with a terminal result for this request.
+                        producer = FrameProducer::new(cache.clone());
+                        Err(RenderError::Backend("Preview frame worker panicked".into()))
+                    });
+                    if events
+                        .unbounded_send(PreviewFrameEvent {
+                            key: key.clone(),
+                            generation,
+                            result,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| RenderError::Backend(format!("Cannot start frame worker: {error}")))?;
         Ok(Self {
-            requests,
+            sender,
             active: None,
+            cancelled,
             handle,
+            cursor: 0,
         })
     }
 
-    pub(crate) fn is_pending(&self) -> bool {
-        self.active.is_some()
+    pub(super) fn pending(&self) -> Option<&FrameRequest> {
+        self.active.as_ref().map(|(_, job)| &job.request)
     }
 
-    pub(crate) fn decode(&mut self, generation: u64, frame: FrameRequest) -> bool {
+    pub(super) fn start(&mut self, generation: u64, job: Job) -> Result<(), Job> {
         debug_assert!(self.active.is_none());
-        let request = DecodeRequest {
-            generation,
-            frame,
-            cancel: Arc::new(AtomicBool::new(false)),
-        };
-        self.active = Some(request.clone());
-        self.requests.try_send(request).is_ok()
-    }
-
-    pub(crate) fn is_finished(&self) -> bool {
-        self.handle.is_finished()
-    }
-
-    pub(crate) fn unfinished_request(&mut self) -> Option<FrameRequest> {
-        debug_assert!(self.is_finished());
-        self.active.take().map(|active| active.frame)
-    }
-
-    pub(crate) fn complete(&mut self, generation: u64) -> Option<FrameRequest> {
         if self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.generation == generation)
+            .sender
+            .try_send((generation, job.request.clone()))
+            .is_err()
         {
-            self.active.take().map(|active| active.frame)
-        } else {
-            None
+            return Err(job);
         }
+        self.active = Some((generation, job));
+        Ok(())
     }
 
-    pub(super) fn stop(self) -> std::thread::JoinHandle<()> {
-        if let Some(active) = self.active {
-            active.cancel.store(true, Ordering::Release);
-        }
-        drop(self.requests);
+    pub(super) fn complete(&mut self, generation: u64) -> Option<Job> {
+        self.active
+            .take_if(|(active, _)| *active == generation)
+            .map(|(_, job)| job)
+    }
+
+    pub(super) fn stop(self) -> thread::JoinHandle<()> {
+        self.cancelled.store(true, Ordering::Release);
+        drop(self.sender);
         self.handle
-    }
-}
-
-fn run_decode_worker(
-    stream: DecodeStreamKey,
-    uploader: Option<Arc<VideoFrameUploader>>,
-    requests: std::sync::mpsc::Receiver<DecodeRequest>,
-    events: UnboundedSender<PreviewFrameEvent>,
-) {
-    let mut decoder = VisualDecodeSession::default();
-    while let Ok(request) = requests.recv() {
-        // Send a terminal event even on panic so an unchanged preview wakes.
-        // Never use a decoder again after an unwind.
-        let attempt = catch_unwind(AssertUnwindSafe(|| {
-            decoder
-                .decode(
-                    &request.frame,
-                    uploader.as_ref().map(|uploader| uploader.gpu()),
-                    &request.cancel,
-                )
-                .and_then(|decoded| {
-                    if request.cancel.load(Ordering::Acquire) {
-                        return Err(MediaError::Cancelled);
-                    }
-                    if let Some(uploader) = &uploader {
-                        uploader
-                            .prepare(&decoded.frame)
-                            .map_err(|error| MediaError::External(error.to_string()))?;
-                    }
-                    Ok(decoded)
-                })
-        }));
-        let panicked = attempt.is_err();
-        let sent = events.unbounded_send(PreviewFrameEvent {
-            stream: stream.clone(),
-            generation: request.generation,
-            result: attempt.unwrap_or(Err(MediaError::WorkerStopped)),
-        });
-        if panicked || sent.is_err() {
-            break;
-        }
     }
 }

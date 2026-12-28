@@ -1,14 +1,65 @@
 use gpui::{
     DispatchPhase, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathBuilder, canvas, fill,
+    PathBuilder, Window, canvas, fill, quad,
 };
 
-use crate::ui::panels::preview::overlays::editor::*;
+use crate::ui::components::operation_hints::register_hints;
+
+use super::*;
+use kurbo::PathEl;
+
+impl PreviewEditorOverlay {
+    fn paint(
+        &self,
+        screen: Affine,
+        bounds: Bounds<Pixels>,
+        color: Hsla,
+        target: Option<&Hit>,
+        window: &mut Window,
+    ) {
+        for guide in &self.guides {
+            paint_guide(guide, screen, color, window);
+        }
+        if let Some(rect) = self.bounds {
+            window.paint_quad(quad(
+                Bounds::from_corners(
+                    pixels(screen * rect.origin()),
+                    pixels(screen * Vertex::new(rect.x1, rect.y1)),
+                ),
+                px(0.),
+                gpui::transparent_black(),
+                px(1.),
+                color.opacity(0.6),
+                Default::default(),
+            ));
+        }
+        for &p in &self.points {
+            paint_point(pixels(screen * p), color, window);
+        }
+        for handle in &self.handles {
+            let pos = pixels(screen * handle.position);
+            let highlighted = match target {
+                Some(Hit::Handle(target, axes)) if handle.target.same_target(target) => Some(*axes),
+                _ => None,
+            };
+            if matches!(handle.target.value_kind(), Some(ValueKind::Corner { .. })) {
+                paint_control(pos, None, highlighted.map(|_| bounds), color, window);
+            } else {
+                for axis in 0..2 {
+                    if handle.target.axes().includes(axis) {
+                        let active = highlighted.is_some_and(|axes| axes.includes(axis));
+                        paint_control(pos, Some(axis), active.then_some(bounds), color, window);
+                    }
+                }
+            }
+        }
+    }
+}
 
 impl Preview {
     fn editor_controls(
         &self,
-        controls: Vec<PreviewControl>,
+        overlay: PreviewEditorOverlay,
         resolution: ProjectResolution,
         color: Hsla,
         cx: &Context<Self>,
@@ -17,59 +68,31 @@ impl Preview {
         let editor = self.editor.read(cx);
         let context = editor.edit_context();
         let frame = editor.playhead();
-        let active = self.editor_drag.as_ref().map(|drag| drag.controls.clone());
+        let active = self.editor_drag.as_ref().map(|drag| drag.drag.hit());
+        let overlay = Rc::new(overlay);
         canvas(
             move |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-            move |bounds, hitbox, window, _| {
-                let hovered = if hitbox.is_hovered(window) {
-                    PreviewControl::at_pointer(
-                        &controls,
-                        window.mouse_position(),
-                        bounds,
-                        resolution,
-                    )
+            move |bounds, hitbox, window, cx| {
+                let screen = scene_to_screen(bounds, resolution);
+                let hovered = if active.is_none() && hitbox.is_hovered(window) {
+                    overlay.hit(screen, window.mouse_position())
                 } else {
-                    Vec::new()
+                    None
                 };
-                let highlighted = active.as_ref().unwrap_or(&hovered);
-                let cursor = PreviewControl::cursor(highlighted);
+                let target = active.as_ref().or(hovered.as_ref());
+                if let Some(hit) = target {
+                    register_hints(&hitbox, hit.hints(), window, cx);
+                }
+                let cursor = target.map_or(CursorStyle::Arrow, Hit::cursor);
                 if active.is_some() {
                     window.set_window_cursor_style(cursor);
                 } else {
                     window.set_cursor_style(cursor, &hitbox);
                 }
-                for control in &controls {
-                    let position = control.screen_position(bounds, resolution);
-                    let extent = control.handle_size();
-                    let handle_bounds = Bounds::new(
-                        position - point(extent.width / 2., extent.height / 2.),
-                        extent,
-                    );
-                    let highlighted = highlighted.iter().any(|target| control.same_target(target));
-                    if highlighted {
-                        for axis in 0..2 {
-                            if control.axis().is_some_and(|target| target != axis) {
-                                continue;
-                            }
-                            let guide_bounds = if axis == 0 {
-                                Bounds::new(
-                                    point(position.x, bounds.origin.y),
-                                    size(px(1.), bounds.size.height),
-                                )
-                            } else {
-                                Bounds::new(
-                                    point(bounds.origin.x, position.y),
-                                    size(bounds.size.width, px(1.)),
-                                )
-                            };
-                            window.paint_quad(fill(guide_bounds, color.opacity(0.6)));
-                        }
-                    }
-                    window.paint_quad(fill(handle_bounds, color));
-                }
+                overlay.paint(screen, bounds, color, target, window);
                 window.on_mouse_event({
                     let preview = preview.clone();
-                    let controls = controls.clone();
+                    let overlay = overlay.clone();
                     let hitbox = hitbox.clone();
                     move |event: &MouseDownEvent, phase, window, cx| {
                         if phase != DispatchPhase::Bubble
@@ -78,26 +101,18 @@ impl Preview {
                         {
                             return;
                         }
-                        let targets = PreviewControl::at_pointer(
-                            &controls,
-                            event.position,
-                            bounds,
-                            resolution,
-                        );
-                        if targets.is_empty() {
+                        let Some(op) = overlay
+                            .hit(screen, event.position)
+                            .and_then(|hit| hit.operation(event))
+                        else {
                             return;
-                        }
+                        };
                         preview.update(cx, |preview, cx| {
                             let editor = preview.editor.read(cx);
                             if !context.is_current(editor) || editor.playhead() != frame {
                                 return;
                             }
-                            preview.begin_editor_drag(
-                                targets,
-                                event.position,
-                                resolution.width() as f32 / f32::from(bounds.size.width),
-                                cx,
-                            );
+                            preview.begin_editor_edit(op, screen, event, cx);
                         });
                         cx.stop_propagation();
                     }
@@ -117,7 +132,7 @@ impl Preview {
                     if preview.read(cx).editor_drag.is_some() {
                         preview.update(cx, |preview, cx| {
                             if event.pressed_button == Some(MouseButton::Left) {
-                                preview.update_handle_drag(event.position, cx);
+                                preview.update_handle_drag(event.position, event.modifiers, cx);
                             } else {
                                 preview.end_editor_drag(cx);
                             }
@@ -125,14 +140,17 @@ impl Preview {
                         cx.stop_propagation();
                         return;
                     }
-                    let targets = if hitbox.is_hovered(window) {
-                        PreviewControl::at_pointer(&controls, event.position, bounds, resolution)
+                    let target = if hitbox.is_hovered(window) {
+                        overlay.hit(screen, event.position)
                     } else {
-                        Vec::new()
+                        None
                     };
-                    if targets.len() != hovered.len()
-                        || !targets.iter().zip(&hovered).all(|(a, b)| a.same_target(b))
-                    {
+                    let changed = match (&hovered, &target) {
+                        (None, None) => false,
+                        (Some(a), Some(b)) => !a.same_target(b),
+                        _ => true,
+                    };
+                    if changed {
                         cx.notify(preview.entity_id());
                     }
                 });
@@ -150,12 +168,10 @@ impl Preview {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
         let overlay = self.selected_editor_overlay(cx);
-        if overlay.is_none()
-            || self
-                .editor_drag
-                .as_ref()
-                .is_some_and(|drag| !drag.edit.is_current(self.editor.read(cx)))
-        {
+        if self.editor_drag.as_ref().is_some_and(|drag| {
+            !drag.is_current(self.editor.read(cx))
+                || overlay.as_ref().is_none_or(|o| !drag.matches_overlay(o))
+        }) {
             self.end_editor_drag(cx);
         }
         let overlay = overlay?;
@@ -163,87 +179,64 @@ impl Preview {
             div()
                 .absolute()
                 .inset_0()
-                .children(
-                    overlay
-                        .motion_paths
-                        .into_iter()
-                        .map(|path| path_overlay(path, resolution, color)),
-                )
-                .when(!overlay.spline_path.is_empty(), |this| {
-                    this.child(path_overlay(overlay.spline_path, resolution, color))
-                })
-                .when_some(overlay.bounds, |this, bounds| {
-                    this.child(size_overlay(bounds, resolution, color))
-                })
-                .children(overlay.points.into_iter().map(|point| {
-                    let [x, y] = normalized_position(point, resolution);
-                    div()
-                        .absolute()
-                        .left(relative(x))
-                        .top(relative(y))
-                        .ml(px(-2.5))
-                        .mt(px(-2.5))
-                        .size(px(5.))
-                        .rounded_full()
-                        .bg(color)
-                }))
-                .child(self.editor_controls(overlay.controls, resolution, color, cx)),
+                .child(self.editor_controls(overlay, resolution, color, cx)),
         )
     }
 }
 
-fn size_overlay(
-    bounds: PreviewBounds,
-    resolution: zerium_core::project::ProjectResolution,
-    color: Hsla,
-) -> impl IntoElement {
-    let [x, y] = normalized_position(
-        [0, 1].map(|axis| bounds.center[axis] - bounds.size[axis] * 0.5),
-        resolution,
-    );
-    div()
-        .absolute()
-        .left(relative(x))
-        .top(relative(y))
-        .w(relative(bounds.size[0] / resolution.width() as f32))
-        .h(relative(bounds.size[1] / resolution.height() as f32))
-        .border_1()
-        .border_color(color.opacity(0.6))
+fn paint_point(position: Point<Pixels>, color: Hsla, window: &mut Window) {
+    let diameter = px(5.);
+    let dot = Bounds::centered_at(position, size(diameter, diameter));
+    window.paint_quad(fill(dot, color).corner_radii(diameter / 2.));
 }
 
-fn path_overlay(
-    positions: Vec<[f32; 2]>,
-    resolution: zerium_core::project::ProjectResolution,
+fn paint_control(
+    position: Point<Pixels>,
+    axis: Option<usize>,
+    guides: Option<Bounds<Pixels>>,
     color: Hsla,
-) -> impl IntoElement {
-    let positions = positions
-        .into_iter()
-        .map(|position| normalized_position(position, resolution))
-        .collect::<Vec<_>>();
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
-            let to_point = |position: [f32; 2]| {
-                bounds.origin
-                    + point(
-                        bounds.size.width * position[0],
-                        bounds.size.height * position[1],
-                    )
-            };
-            let mut builder = PathBuilder::stroke(px(1.5));
-            let mut positions = positions.iter().copied();
-            if let Some(first) = positions.next() {
-                builder.move_to(to_point(first));
-                for position in positions {
-                    builder.line_to(to_point(position));
-                }
-                if let Ok(path) = builder.build() {
-                    window.paint_path(path, color.opacity(0.75));
-                }
+    window: &mut Window,
+) {
+    if let Some(bounds) = guides {
+        for direction in 0..2 {
+            if axis.is_some_and(|axis| axis != direction) {
+                continue;
             }
-        },
-    )
-    .absolute()
-    .inset_0()
-    .size_full()
+            let line = if direction == 0 {
+                Bounds::new(
+                    point(position.x, bounds.origin.y),
+                    size(px(1.), bounds.size.height),
+                )
+            } else {
+                Bounds::new(
+                    point(bounds.origin.x, position.y),
+                    size(bounds.size.width, px(1.)),
+                )
+            };
+            window.paint_quad(fill(line, color.opacity(0.6)));
+        }
+    }
+    let extent = match axis {
+        Some(0) => size(px(2.), px(12.)),
+        Some(_) => size(px(12.), px(2.)),
+        None => size(px(6.), px(6.)),
+    };
+    window.paint_quad(fill(Bounds::centered_at(position, extent), color));
+}
+
+fn paint_guide(guide: &BezPath, screen: Affine, color: Hsla, window: &mut Window) {
+    let pos = |p: Vertex| pixels(screen * p);
+    let mut builder = PathBuilder::stroke(px(1.5));
+    for el in guide.iter() {
+        match el {
+            PathEl::MoveTo(p) => builder.move_to(pos(p)),
+            PathEl::LineTo(p) => builder.line_to(pos(p)),
+            PathEl::CurveTo(a, b, p) => builder.cubic_bezier_to(pos(p), pos(a), pos(b)),
+            PathEl::QuadTo(a, p) => builder.curve_to(pos(p), pos(a)),
+            PathEl::ClosePath => builder.close(),
+        }
+    }
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color.opacity(0.75));
+    }
 }

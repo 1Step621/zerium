@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use zerium_core::{
-    plugin::{BoundsError, OutputBoundsSchema, program_context},
+    plugin::{BoundsError, OffsetSchema, OutputBoundsSchema, ProgramContext, program_context},
     project::SampledProperties,
 };
 
@@ -16,6 +16,13 @@ pub(crate) struct SurfaceRect {
 }
 
 impl SurfaceRect {
+    pub(crate) fn translated(self, [x, y]: [f64; 2]) -> Self {
+        Self {
+            min: [self.min[0] + x, self.min[1] + y],
+            max: [self.max[0] + x, self.max[1] + y],
+        }
+    }
+
     pub(crate) fn extent(self) -> [f64; 2] {
         [self.max[0] - self.min[0], self.max[1] - self.min[1]]
     }
@@ -194,7 +201,7 @@ impl RenderView {
     }
 }
 
-/// Logical rectangles available to output-bounds programs.
+/// Logical rectangles available to bounds and translation programs.
 pub(crate) struct BoundsContext<'a> {
     pub(crate) input: SurfaceRect,
     pub(crate) source: SurfaceRect,
@@ -203,18 +210,32 @@ pub(crate) struct BoundsContext<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BoundsOperation {
-    schema: OutputBoundsSchema,
+pub(crate) struct GeometryOperation<S> {
+    schema: S,
     values: SampledProperties,
     overrides: BTreeMap<String, f64>,
 }
 
+pub(crate) type BoundsOperation = GeometryOperation<OutputBoundsSchema>;
+pub(crate) type Translation = GeometryOperation<OffsetSchema>;
+
 impl BoundsOperation {
     pub(crate) fn evaluate(&self, rects: &BoundsContext<'_>) -> Result<SurfaceRect, BoundsError> {
+        let [min, max] = self.schema.evaluate(&mut self.context(rects))?;
+        Ok(SurfaceRect { min, max })
+    }
+}
+
+impl Translation {
+    pub(crate) fn evaluate(&self, rects: &BoundsContext<'_>) -> Result<[f64; 2], BoundsError> {
+        self.schema.evaluate(&mut self.context(rects))
+    }
+}
+
+impl<S: Clone> GeometryOperation<S> {
+    fn context(&self, rects: &BoundsContext<'_>) -> ProgramContext {
         let Self {
-            schema,
-            values,
-            overrides,
+            values, overrides, ..
         } = self;
         let mut rectangles = vec![
             ("input".to_owned(), rects.input.min, rects.input.max),
@@ -231,19 +252,17 @@ impl BoundsOperation {
                 .iter()
                 .map(|(id, bounds)| (format!("images::{id}"), bounds.min, bounds.max)),
         );
-        let mut context = program_context(
+        program_context(
             rectangles
                 .iter()
                 .map(|(name, min, max)| (name.as_str(), *min, *max)),
             values,
             overrides,
-        );
-        let [min, max] = schema.evaluate(&mut context)?;
-        Ok(SurfaceRect { min, max })
+        )
     }
 
     pub(crate) fn from_schema(
-        schema: &OutputBoundsSchema,
+        schema: &S,
         values: &SampledProperties,
         overrides: &BTreeMap<String, f64>,
     ) -> Box<Self> {

@@ -63,6 +63,25 @@ struct KeyTiming {
 }
 
 impl ScalarTrack {
+    /// Construct a migrated track. The property loader validates it against
+    /// the destination schema and the item's duration.
+    pub(in crate::project) fn from_keys(
+        repeat: AnimationRepeat,
+        keys: impl IntoIterator<Item = (Frame, ScalarValue, SegmentInterpolation)>,
+    ) -> Self {
+        Self {
+            repeat,
+            stops: keys
+                .into_iter()
+                .map(|(frame, value, interpolation)| AnimationStop {
+                    frame,
+                    value,
+                    interpolation,
+                })
+                .collect(),
+        }
+    }
+
     pub(crate) fn from_value(
         value: ScalarValue,
         schema: &ScalarSchema,

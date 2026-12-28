@@ -16,11 +16,15 @@ pub(super) fn decode(bytes: &[u8]) -> io::Result<AppConfig> {
     let header: Header = serde_json::from_slice(bytes)?;
     match header.format_version {
         FORMAT_VERSION => Ok(serde_json::from_slice(bytes)?),
-        version @ 0..=1 => {
+        version @ 0..=2 => {
             let mut file: Map<String, Value> = serde_json::from_slice(bytes)?;
-            migrate_defaults(&mut file, version);
-            file.insert("format_version".into(), Value::from(FORMAT_VERSION));
-            Ok(serde_json::from_value(Value::Object(file))?)
+            if version < 2 {
+                migrate_defaults(&mut file, version);
+            }
+            let mut config: AppConfig = serde_json::from_value(Value::Object(file))?;
+            config.creation_defaults.migrate_splines();
+            config.format_version = FORMAT_VERSION;
+            Ok(config)
         }
         version => Err(io::Error::new(
             io::ErrorKind::InvalidData,

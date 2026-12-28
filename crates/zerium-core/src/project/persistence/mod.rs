@@ -12,13 +12,14 @@ use std::path::{Path, PathBuf};
 
 pub use clipboard::{decode_timeline_clipboard, encode_timeline_clipboard};
 pub use error::ProjectError;
+pub use migration::migrate_spline_defaults;
 pub use project::{LoadedProject, PROJECT_EXTENSION, decode, encode};
 pub use scene::{LoadedScene, SCENE_FILE_SUFFIX, decode_scene, encode_scene};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::plugin::PluginRegistry;
 
-const FORMAT_VERSION: u32 = 14;
+const FORMAT_VERSION: u32 = 15;
 
 pub enum LoadedDocument {
     Project(LoadedProject),

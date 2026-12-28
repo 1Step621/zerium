@@ -1,6 +1,6 @@
 //! Property rows grouped by the value being edited.
 use ::ui::ThemeColor;
-use gpui::{Div, Entity, div, prelude::*};
+use gpui::{Div, Entity, MouseButton, div, prelude::*};
 use rust_i18n::t;
 use zerium_core::project::{EditContext, ItemId, ScalarAddress, TimelineEditor};
 
@@ -9,10 +9,10 @@ use crate::{
     ui::panels::{
         property_inspector::{
             PropertyInspector,
-            control::{PropertyControl, ScalarControl, ScalarInput},
+            control::{ControlMeta, PropertyControl, ScalarControl, ScalarInput},
             render::animation::{
                 AnimationLabelWidth, animation_container_label, animation_property_label,
-                animation_scalar_label,
+                animation_scalar_label, animation_toggle,
             },
         },
         selection::InspectorSelection,
@@ -47,6 +47,48 @@ pub(super) struct RenderCtx<'a> {
     pub(super) item_id: ItemId,
     pub(super) selecting_file: bool,
     pub(super) file_selection: Entity<FileSelectionController>,
+}
+
+fn scalar_value_row(
+    common: &ControlMeta,
+    value: gpui::AnyElement,
+    label: Option<gpui::AnyElement>,
+    ctx: &RenderCtx,
+) -> PropertyRow {
+    use super::render::binding::control_binding_button;
+    let is_bound = common.is_bound();
+    let binding_button = control_binding_button(common, ctx);
+    let animation_button = animation_toggle(common, ctx);
+    let select_inspector = ctx.inspector.clone();
+    let select_target = common.target.clone();
+    PropertyRow::new(
+        label,
+        div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_1()
+            .when(!is_bound, |this| {
+                this.child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .when(
+                            common.animation.is_enabled() && !common.animation.is_read_only(),
+                            |this| {
+                                this.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                    select_inspector.update(cx, |inspector, cx| {
+                                        inspector.select_animation(&select_target, cx);
+                                    });
+                                })
+                            },
+                        )
+                        .child(value),
+                )
+            })
+            .when_some(animation_button, |this, button| this.child(button))
+            .when_some(binding_button, |this, button| this.child(button)),
+    )
 }
 
 struct PropertyRow {

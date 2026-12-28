@@ -63,9 +63,11 @@ Missing files are created with defaults. The shared
 before replacing the in-memory value. Invalid files remain intact; load errors
 are logged and leave the affected store unavailable.
 
-`config.json` saves `format_version: 2`. The configuration loader migrates
+`config.json` saves `format_version: 3`. The configuration loader migrates
 unversioned files and version 1 by converting saved creation defaults to lists
-of elements and components. The next settings save writes the current format.
+of elements and components. Versions through 2 also convert built-in spline
+defaults to path defaults. Existing path defaults take precedence. The next
+settings save writes the current format.
 Unsupported versions leave the store unavailable. The saved creation defaults
 and their migration live alongside the configuration store.
 

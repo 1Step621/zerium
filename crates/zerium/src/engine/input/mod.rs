@@ -1,4 +1,4 @@
-//! Audio and visual media discovery and reading.
+//! Media discovery, decoding and visual input generation.
 mod error;
 pub(crate) use error::MediaError;
 use std::path::Path;
@@ -18,9 +18,9 @@ pub(crate) use self::{
     audio::{AudioDecodeSession, AudioFormat},
     metadata::{MediaReadings, prepare_import},
     visual::{
-        DecodedFrame, FrameCache, FrameData, FrameRequest, FrameSource, PixelPlane,
-        RASTER_CACHE_BYTES, RasterSize, VideoColor, VideoColorConversion, VideoFrame,
-        VideoGeometry, VideoPixels, VisualDecodeSession, VisualFrame, YuvConversion, YuvFormat,
+        DecodedFrame, FallbackPolicy, FrameCache, FrameData, FrameProducer, FrameRequest,
+        FrameSource, PixelPlane, RasterSize, VideoColor, VideoColorConversion, VideoFrame,
+        VideoGeometry, VideoPixels, VisualFrame, WorkerAffinity, YuvConversion, YuvFormat,
         yuv_format,
     },
 };

@@ -5,14 +5,23 @@
 ## Reader contracts
 
 [`engine/input`](../../crates/zerium/src/engine/input/) owns source discovery and
-audio/visual reader contracts. Native-library adapters live with their readers.
-Scene evaluation requests media by asset, source time, and raster size.
+audio and visual input contracts. Native-library adapters live with their readers.
+The [visual input module](../../crates/zerium/src/engine/input/visual/) supplies
+images, video, text, and paths through one `FrameProducer`. It returns a
+[`DecodedFrame`](../../crates/zerium/src/engine/input/visual/frame.rs) with pixel
+data and a presentation interval, or a `MediaError`. Generated images use the
+same time-zero convention as still media.
+
 `MediaReader` resolves plugin reader IDs and dispatches revision checks and
 metadata probes. `AudioDecodeSession` owns an asset and a fixed output format.
-`VisualDecodeSession` selects a concrete decoder for a video, image sequence,
-raster image, or SVG and reuses it while the requested asset is unchanged.
-Preview and export own separate evaluators and decode sessions. Video selection
-uses presentation timestamps; images are rasterized at the requested size.
+Scene evaluation builds a typed signature for each visual input.
+[`ImageProducer`](../../crates/zerium/src/engine/input/visual/image/mod.rs)
+retains the original raster or parsed SVG for resizing and selects individual
+files for image sequences.
+[`VideoProducer`](../../crates/zerium/src/engine/input/visual/video/mod.rs)
+reuses a decoder for the current asset. Each stream's playback cursor keeps
+the current frame and lookahead to determine presentation intervals.
+
 Source durations and presentation timestamps use `Time` throughout metadata,
 playback mapping, decoder interfaces and preview/export caches. Readers convert
 native timestamps on input and seek positions on output at their library calls.
@@ -20,9 +29,14 @@ Audio sample positions use signed `Frame` values at the stream sample rate.
 Buffer lengths and indices are converted to integers only for buffer accesses;
 source and playback clocks use `Time`.
 Decoded frames retain the same `Arc<VisualFrame>` identity when reusing a
-presentation interval. Raster images, SVG, and text share a byte-budgeted cache
-implementation; keys include raster size and, for text, content and style.
-Live consumers retain their pixel versions, while unused entries can be evicted.
+presentation interval. Each preview scheduler and each export owns a separate
+[`FrameCache`](../../crates/zerium/src/engine/input/visual/cache.rs).
+All workers in that session share a 128 MiB retention budget for completed
+images, including sequence frames, text, and paths. A cache key pairs the
+source signature with the presentation start time. Stills use time zero.
+Live consumers pin their versions. If a result cannot fit after evicting
+unused entries, the caller still receives the result. Video surfaces stay
+with the playback cursor and consumers.
 
 Image sequences share raster decoding and caching with still images. Their source
 FPS is authored independently of project cadence; frame selection uses rational
@@ -153,31 +167,35 @@ including clips whose own speed changes pitch. Export uses the normal mixer rate
 
 ## Preview
 
-[`PreviewFrameScheduler`](../../crates/zerium/src/app/preview/) tracks scene
-demand, including temporal samples. `FrameDemand` owns frame selection, cache
-retention and failure reporting. The scheduler selects requests and reconciles
-replies by generation; `DecodeWorker` owns its thread, request channel and
-cancellation. Each decode stream has at most one outstanding request.
+The [scene planner](rendering.md#scene-evaluation-and-render-planning) identifies
+a consumer by its placed texture input and sampling branch (`FrameStreamKey`).
+A [`FrameRequest`](../../crates/zerium/src/engine/input/visual/request.rs)
+identifies the pixels. Video and image sequences use source time. Raster
+images use the fitted pixel dimensions. SVG preview sizes round up in steps
+of 64 pixels per axis, while export uses the exact requested size.
+Paths, text, and numbers use their raster signature at time zero.
 
-Preview displays the requested frame or retains a candidate while waiting.
-Unchanged images skip scene construction and rendering. Workers share a
-`VideoFrameUploader` that serializes conversion scratch access and submits
-uploads before publication. Drawing uses the same GPU queue ordering. Worker
-cancellation releases resources on the worker thread without blocking UI teardown;
-unexpected termination is reported against the pending request.
+[`PreviewFrameScheduler`](../../crates/zerium/src/app/preview/) uses one
+`FrameDemand` for all inputs. Each `FrameWorker` owns a `FrameProducer` and
+processes one request at a time. Equal requests across consumers share
+in-flight work. After each completion the scheduler picks missing frames from
+the current scene. A generation check discards late replies after reset.
 
-The scene planner assigns a `DecodeStreamKey` from the placed texture input and
-its sampling branch. This key chooses a decoder session; it is not part of the
-`FrameRequest` that a decoder receives. A frame request specifies only the asset,
-raster size, and source time. All samples of one temporal reduction share a
-branch and are requested in source-time order in both preview and export. Decode
-sessions are released when their streams leave current demand.
+`WorkerAffinity` groups requests for scheduling and resource reuse. The scene
+planner supplies the stream identity. Each media stream has its own worker
+and processes samples in source-time order. When a stream leaves the scene, its worker stops without blocking the
+UI. Generated images share a persistent worker that rotates through visible
+inputs to keep animated items progressing. Workers use the same
+`VideoFrameUploader` for video conversion and submit uploads before publication.
 
-The ready-frame cache shares images by asset, raster size and presentation
-interval across streams. Redraw compares what was presented for each stream with
-the current image. Worker replies return the stream, request generation, and
-outcome; the scheduler already has the original frame request. Decode failures
-remain associated with current demand.
+[Frame selection](../../crates/zerium/src/app/preview/selection.rs) keeps one
+candidate per visible sample. A decoded interval can satisfy several source
+times. Generated pixels match by signature. The source supplies a
+`FallbackPolicy` for pending requests. A sample can show a nearby video
+frame, another size of the same still image, or the previous generated image
+for that input and sample slot. Missing pixels are transparent.
+Only exact matches satisfy demand. Failures stay associated with visible
+requests and clear when valid pixels arrive or the request leaves the scene.
 
 ## Export
 
@@ -209,6 +227,10 @@ positions. Encoded timestamps and progress start at zero for the chosen interval
 
 Export preserves media, audio timeline and visual calculation errors as distinct
 typed causes. It freezes the timeline and processes output frames in order.
+`ExportFrames` uses the same `FrameProducer` as preview. It
+resolves every input at the requested time and resolution before submission.
+Identical requests share pixels within a scene. Video export runs this step in
+the scene prefetch thread.
 Evaluation, decoding, rendering, and encoding overlap through bounded queues.
 Export consumes RGBA16Float scene-linear output before the display transform.
 The selected color standard, range, and precision determine conversion to NV12

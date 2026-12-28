@@ -188,17 +188,28 @@ impl Element for HintScope {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(regions) = cx
-            .try_global::<HintFrame>()
-            .filter(|frame| frame.window == window.window_handle().window_id())
-            .and_then(|frame| frame.regions.upgrade())
-        {
-            regions.borrow_mut().push(Region {
-                hitbox: hitbox.clone(),
-                hints: self.hints.clone(),
-            });
-        }
+        register_hints(hitbox, self.hints.clone(), window, cx);
         self.element.paint(window, cx);
+    }
+}
+
+/// Let a canvas reuse its own hitbox when the available gestures depend on
+/// what is under the pointer inside it.
+pub(crate) fn register_hints(
+    hitbox: &Hitbox,
+    hints: impl Into<Rc<[Hint]>>,
+    window: &Window,
+    cx: &App,
+) {
+    if let Some(regions) = cx
+        .try_global::<HintFrame>()
+        .filter(|frame| frame.window == window.window_handle().window_id())
+        .and_then(|frame| frame.regions.upgrade())
+    {
+        regions.borrow_mut().push(Region {
+            hitbox: hitbox.clone(),
+            hints: hints.into(),
+        });
     }
 }
 

@@ -116,68 +116,84 @@ impl PropertyInspector {
         }
     }
 
-    pub(super) fn animation_stop_value(&self, id: &ControlId, cx: &App) -> Option<ScalarValue> {
-        let ControlId::AnimationStop { property, stop } = id else {
-            return None;
-        };
-        (self.inspector_item_id(cx) == Some(property.item_id())).then_some(())?;
-        let track = self.editor.read(cx).animation_track(property)?;
-        Some(track.stops().get(*stop)?.value().clone())
+    pub(super) fn control_value(&self, id: &ControlId, cx: &App) -> Option<ScalarValue> {
+        match id {
+            ControlId::Property(address) => self.value_at_playhead(address, cx),
+            ControlId::AnimationStop { property, stop } => {
+                (self.inspector_item_id(cx) == Some(property.item_id())).then_some(())?;
+                let track = self.editor.read(cx).animation_track(property)?;
+                Some(track.stops().get(*stop)?.value().clone())
+            }
+        }
     }
 
-    pub(super) fn set_animation_stop_value(
+    pub(super) fn set_control_value(
         &mut self,
         id: &ControlId,
         value: ScalarValue,
         cx: &mut Context<Self>,
     ) -> bool {
-        let ControlId::AnimationStop { property, stop } = id else {
-            return false;
-        };
-        if self.inspector_item_id(cx) != Some(property.item_id()) {
-            return false;
-        }
-        self.apply_property_edit(cx, |editor| {
-            editor.edit_animation_stop_value(property, *stop, value)
-        })
-    }
-
-    pub(super) fn apply_animation_stop_color(
-        &mut self,
-        id: &ControlId,
-        event: &ColorPickerEvent,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(value) = color_input_value(event).map(ScalarValue::Color) {
-            self.set_animation_stop_value(id, value, cx);
+        match id {
+            ControlId::Property(address) => self.set_scalar(address, value, cx),
+            ControlId::AnimationStop { property, stop } => {
+                if self.inspector_item_id(cx) != Some(property.item_id()) {
+                    return false;
+                }
+                self.apply_property_edit(cx, |editor| {
+                    editor.edit_animation_stop_value(property, *stop, value)
+                })
+            }
         }
     }
 
     /// Single update channel for string text input.
-    pub(crate) fn apply_string_text(
+    pub(super) fn apply_string_text(
         &mut self,
-        target: &ScalarAddress,
+        target: &ControlId,
         input: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(event, InputEvent::Blur)
+            && let Some(ScalarValue::Path(data)) = self.control_value(target, cx)
+        {
+            if input.read(cx).value().as_ref() != data {
+                crate::ui::components::input::set_input_text(input, data, window, cx);
+                self.notifications.update(cx, |notifications, cx| {
+                    notifications.push(t!("inspector.invalid_path").to_string(), cx);
+                });
+            }
+            self.editor
+                .update(cx, |editor, _| editor.finish_history_group());
+            return;
+        }
         let InputEvent::Change = event else {
             return;
         };
         let value = input.read(cx).value().to_string();
-        self.set_scalar(target, ScalarValue::String(value), cx);
+        let Some(schema) = self.editor.read(cx).scalar_schema(target.address()) else {
+            return;
+        };
+        let value = match schema.ty() {
+            ScalarPropertyType::Path => ScalarValue::Path(value),
+            ScalarPropertyType::String => ScalarValue::String(value),
+            _ => return,
+        };
+        if !matches!(value, ScalarValue::Path(_)) || schema.accepts(&value) {
+            self.set_control_value(target, value, cx);
+        }
     }
 
     /// Single update channel for color pickers.
-    pub(crate) fn apply_color(
+    pub(super) fn apply_color(
         &mut self,
-        target: &ScalarAddress,
+        target: &ControlId,
         event: &ColorPickerEvent,
         cx: &mut Context<Self>,
     ) {
         if let Some(value) = color_input_value(event).map(ScalarValue::Color) {
-            self.set_scalar(target, value, cx);
+            self.set_control_value(target, value, cx);
         }
     }
 

@@ -19,7 +19,11 @@ pub(crate) enum Scalar {
 }
 
 impl Scalar {
-    pub(super) fn is_valid_for(&self, contract: &ScalarSchema, duration: Frame) -> bool {
+    pub(in crate::project) fn is_valid_for(
+        &self,
+        contract: &ScalarSchema,
+        duration: Frame,
+    ) -> bool {
         match self {
             Self::Constant(value)
             | Self::Bound {

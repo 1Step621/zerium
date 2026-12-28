@@ -34,8 +34,8 @@ mod session;
 
 pub use self::{
     commands::{
-        AnimationStopEdit, AnimationTrackEdit, AnimationValuePlan, ItemMoveEdit, ItemResizeEdit,
-        ValueEdit, ValueEditTarget,
+        AnimationStopEdit, AnimationTrackEdit, AnimationValuePlan, CoordinateEdits,
+        CoordinateValue, ItemMoveEdit, ItemResizeEdit, ValueEdit, ValueEditTarget,
     },
     gesture::{EditContext, EditSession},
 };

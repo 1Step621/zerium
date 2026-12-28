@@ -2,6 +2,7 @@
 
 mod coord;
 mod error;
+pub mod path;
 mod scalar;
 mod schema;
 
@@ -13,4 +14,5 @@ pub use schema::{
     ScalarPropertyType, ScalarSchema, TextEditor,
 };
 
+pub(crate) const MAX_PATH_BYTES: usize = 65_536;
 pub(crate) const MAX_STRING_BYTES: usize = 4_096;

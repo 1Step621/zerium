@@ -1,196 +1,185 @@
-//! Demand, cache selection and publication policy, independent of decoder threads.
+//! Visible requests and the pixels selected for them, independent of worker lifetime.
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
 
-use zerium_core::{media::MediaKind, time::Time};
-
-use crate::{
-    app::preview::PreviewFrameStatus,
-    engine::{
-        input::{DecodedFrame, FrameRequest, FrameSource, MediaError, VisualFrame},
-        processing::visual::DecodeStreamKey,
-    },
+use super::{
+    PreviewFrameStatus, WorkerKey,
+    selection::{Candidate, PreviousFrames, Sample, Slot},
+};
+use crate::engine::{
+    input::{DecodedFrame, FrameRequest, MediaError, VisualFrame},
+    processing::visual::{FrameStreamKey, RenderError},
 };
 
-enum FrameFailure {
-    /// A completed decode returned no interval covering the requested time.
-    NoCoverage,
-    Decode(MediaError),
+/// One job can serve several consumers. The original slots let a result that
+/// arrives after an edit serve as a placeholder only for those consumers.
+pub(super) struct Job {
+    pub(super) request: FrameRequest,
+    slots: HashSet<Slot>,
 }
 
-pub(crate) struct FrameDemand {
-    ready_frames: HashMap<FrameSource, Vec<DecodedFrame>>,
-    requested_frames: HashMap<DecodeStreamKey, Vec<FrameRequest>>,
-    last_presented_frames: HashMap<DecodeStreamKey, HashMap<FrameRequest, Arc<VisualFrame>>>,
-    failed_frames: HashMap<FrameRequest, FrameFailure>,
+enum Failure {
+    NoCoverage,
+    Production(RenderError),
+}
+
+#[derive(Default)]
+pub(super) struct FrameDemand {
+    samples: HashMap<WorkerKey, Vec<Sample>>,
+    counts: HashMap<FrameStreamKey, usize>,
+    previous: PreviousFrames,
+    failures: HashMap<FrameRequest, Failure>,
     notifications: Vec<String>,
     revision: u64,
+    pub(super) dirty: bool,
 }
 
 impl FrameDemand {
-    pub(crate) fn new() -> Self {
-        Self {
-            ready_frames: HashMap::new(),
-            requested_frames: HashMap::new(),
-            last_presented_frames: HashMap::new(),
-            failed_frames: HashMap::new(),
-            notifications: Vec::new(),
-            revision: 0,
+    pub(super) fn begin(&mut self) {
+        for sample in self.samples.drain().flat_map(|(_, samples)| samples) {
+            self.previous.insert(sample);
         }
+        self.counts.clear();
+        self.dirty = false;
     }
 
-    pub(crate) fn begin_frame_demand(&mut self) {
-        self.requested_frames.clear();
-    }
-
-    pub(crate) fn request_frame(
+    pub(super) fn request(
         &mut self,
-        stream: DecodeStreamKey,
+        stream: FrameStreamKey,
         request: FrameRequest,
     ) -> Option<Arc<VisualFrame>> {
-        let requests = self.requested_frames.entry(stream.clone()).or_default();
-        if !requests.contains(&request) {
-            requests.push(request.clone());
-        }
-        let frame = self
-            .frame_candidate(&request)
-            .map(|(_, ready)| ready.frame.clone());
-        let presented = self.last_presented_frames.entry(stream).or_default();
-        let Some(frame) = frame else {
-            if presented.remove(&request).is_some() {
-                self.revision = self.revision.saturating_add(1);
-            }
-            return None;
+        let key = request.affinity(&stream);
+        let count = self.counts.entry(stream.clone()).or_default();
+        let slot = Slot {
+            stream,
+            index: *count,
         };
-        let changed = presented
-            .get(&request)
-            .is_none_or(|presented| !Arc::ptr_eq(presented, &frame));
-        presented.insert(request, frame.clone());
-        if changed {
-            self.revision = self.revision.saturating_add(1);
+        *count += 1;
+        let mut sample = Sample::new(slot, request);
+        if !matches!(
+            self.failures.get(&sample.request),
+            Some(Failure::Production(_))
+        ) {
+            self.previous.select(&mut sample);
         }
-        Some(frame)
+        let pixels = sample.pixels();
+        self.samples.entry(key).or_default().push(sample);
+        pixels
     }
 
-    pub(crate) fn needs_redraw(&self) -> bool {
-        self.requested_frames.iter().any(|(stream, requests)| {
-            requests.iter().any(|request| {
-                let presented = self
-                    .last_presented_frames
-                    .get(stream)
-                    .and_then(|frames| frames.get(request));
-                match self.frame_candidate(request) {
-                    Some((_, ready)) => {
-                        presented.is_none_or(|presented| !Arc::ptr_eq(presented, &ready.frame))
-                    }
-                    None => presented.is_some(),
-                }
-            })
-        })
-    }
-
-    fn frame_for(&self, request: &FrameRequest) -> Option<(&FrameSource, &DecodedFrame)> {
-        let (source, frames) = self.ready_frames.get_key_value(&request.source)?;
-        let time = request.time;
-        let ready = frames.iter().min_by_key(|ready| {
-            (
-                !ready.covers(time),
-                (ready.presentation_time - time).abs(),
-                ready.presentation_time,
-            )
-        })?;
-        Some((source, ready))
-    }
-
-    fn frame_candidate(&self, request: &FrameRequest) -> Option<(&FrameSource, &DecodedFrame)> {
-        if let Some(ready) = self.frame_for(request) {
-            return Some(ready);
-        }
-        let source = &request.source;
-        let time = request.time;
-        let MediaKind::Image { .. } = source.asset.kind else {
-            return None;
-        };
-        // A still image remains usable while its new raster size is prepared.
-        // Decode scheduling still requires an exact size through frame_for().
-        self.ready_frames
-            .iter()
-            .filter(|(candidate, _)| candidate.asset == source.asset)
-            .flat_map(|(candidate, frames)| frames.iter().map(move |ready| (candidate, ready)))
-            .min_by_key(|(candidate, ready)| {
-                (
-                    !ready.covers(time),
-                    (ready.presentation_time - time).abs(),
-                    u64::from(candidate.size.max_width.abs_diff(source.size.max_width))
-                        + u64::from(candidate.size.max_height.abs_diff(source.size.max_height)),
-                    candidate.size.max_width,
-                    candidate.size.max_height,
-                )
-            })
-    }
-
-    fn retain_demanded_frames(&mut self) {
-        // Keep only the candidate for each visible request, including a fallback
-        // while decoding. Temporal effects can demand several times per stream.
-        let mut retained = HashMap::<FrameSource, HashSet<Time>>::new();
-        for request in self.requested_frames.values().flatten() {
-            if let Some((candidate, ready)) = self.frame_candidate(request) {
-                retained
-                    .entry(candidate.clone())
-                    .or_default()
-                    .insert(ready.presentation_time);
-            }
-        }
-        self.ready_frames.retain(|sequence, frames| {
-            let Some(times) = retained.get(sequence) else {
-                return false;
-            };
-            frames.retain(|ready| times.contains(&ready.presentation_time));
-            !frames.is_empty()
-        });
-    }
-
-    pub(crate) fn finish(&mut self) -> HashSet<DecodeStreamKey> {
-        let active_streams = self
-            .requested_frames
-            .keys()
-            .cloned()
-            .collect::<HashSet<_>>();
-        self.last_presented_frames.retain(|stream, frames| {
-            let Some(requests) = self.requested_frames.get(stream) else {
-                return false;
-            };
-            frames.retain(|request, _| requests.contains(request));
-            !frames.is_empty()
-        });
+    pub(super) fn finish(&mut self) {
         let wanted = self
-            .requested_frames
+            .samples
             .values()
             .flatten()
+            .map(|s| &s.request)
             .collect::<HashSet<_>>();
-        self.failed_frames.retain(|key, _| wanted.contains(key));
-        for requests in self.requested_frames.values_mut() {
-            requests.sort_by_key(|request| request.time);
-        }
-
-        self.retain_demanded_frames();
-        active_streams
+        self.failures.retain(|key, _| wanted.contains(key));
+        self.previous.clear();
     }
 
-    pub(crate) fn snapshot(&mut self) -> PreviewFrameStatus {
-        // Derive status from current demand. Another source succeeding must not
-        // clear this source's failure, and unused failures must leave the UI.
-        let error = self
-            .requested_frames
+    pub(super) fn uses(&self, key: &WorkerKey) -> bool {
+        self.samples.contains_key(key)
+    }
+
+    pub(super) fn affinities(&self) -> impl Iterator<Item = &WorkerKey> {
+        self.samples.keys()
+    }
+
+    pub(super) fn next_job(
+        &self,
+        key: &WorkerKey,
+        cursor: &mut usize,
+        pending: &HashSet<FrameRequest>,
+    ) -> Option<Job> {
+        let samples = self.samples.get(key)?;
+        // Decoders consume source-time order from the scene. Shared producers
+        // rotate through slots so continuously changing inputs all make progress.
+        for _ in 0..samples.len() {
+            let index = *cursor % samples.len();
+            *cursor = index + 1;
+            let request = &samples[index].request;
+            if samples[index].exact()
+                || self.failures.contains_key(request)
+                || pending.contains(request)
+            {
+                continue;
+            }
+            let slots = samples
+                .iter()
+                .filter(|sample| sample.request == *request)
+                .map(|sample| sample.slot.clone())
+                .collect();
+            return Some(Job {
+                request: request.clone(),
+                slots,
+            });
+        }
+        None
+    }
+
+    pub(super) fn publish(&mut self, job: Job, result: Result<DecodedFrame, RenderError>) {
+        let request = job.request;
+        let needed = self
+            .samples
             .values()
             .flatten()
-            .filter_map(|request| match self.failed_frames.get(request) {
-                Some(FrameFailure::Decode(error)) => Some(error.to_string()),
-                _ => None,
+            .any(|s| s.request == request && !s.exact());
+        let changed = match result {
+            Err(RenderError::Input(MediaError::Cancelled)) => return,
+            Err(_) if !needed => return,
+            Err(error) => {
+                // A failed request must not keep displaying a previous edit.
+                for sample in self.samples.values_mut().flatten() {
+                    if sample.request == request && !sample.exact() {
+                        sample.clear();
+                    }
+                }
+                self.notifications
+                    .push(format!("Failed to prepare preview frame: {error}"));
+                self.failures.insert(request, Failure::Production(error));
+                true
+            }
+            Ok(decoded) => {
+                self.failures.retain(|failed, _| {
+                    failed.source != request.source || !decoded.covers(failed.time)
+                });
+                if needed && !decoded.covers(request.time) {
+                    self.failures.insert(request.clone(), Failure::NoCoverage);
+                }
+                let frame = Arc::new(Candidate {
+                    source: request.source,
+                    decoded,
+                });
+                let mut changed = false;
+                for sample in self.samples.values_mut().flatten() {
+                    // A single presentation interval can serve several times and streams.
+                    if !matches!(
+                        self.failures.get(&sample.request),
+                        Some(Failure::Production(_))
+                    ) {
+                        changed |= sample.offer(&frame, job.slots.contains(&sample.slot));
+                    }
+                }
+                changed
+            }
+        };
+        if changed {
+            self.dirty = true;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    pub(super) fn snapshot(&mut self) -> PreviewFrameStatus {
+        let error = self
+            .failures
+            .values()
+            .filter_map(|failure| match failure {
+                Failure::NoCoverage => None,
+                Failure::Production(error) => Some(error.to_string()),
             })
-            // Keep the displayed message deterministic when multiple sources fail.
             .min();
         PreviewFrameStatus {
             revision: self.revision,
@@ -199,72 +188,10 @@ impl FrameDemand {
         }
     }
 
-    pub(crate) fn next_request(&self, stream: &DecodeStreamKey) -> Option<FrameRequest> {
-        self.requested_frames
-            .get(stream)
-            .and_then(|requests| {
-                requests.iter().find(|request| {
-                    !self
-                        .frame_for(request)
-                        .is_some_and(|(_, ready)| ready.covers(request.time))
-                        && !self.failed_frames.contains_key(*request)
-                })
-            })
-            .cloned()
-    }
-
-    pub(crate) fn publish(
-        &mut self,
-        stream: &DecodeStreamKey,
-        request: FrameRequest,
-        result: Result<DecodedFrame, MediaError>,
-    ) {
-        let current = self
-            .requested_frames
-            .get(stream)
-            .is_some_and(|requests| requests.contains(&request));
-        match result {
-            Err(MediaError::Cancelled) => {}
-            Ok(decoded) => {
-                let covers = decoded.covers(request.time);
-                // Streams share ready pixels. One decoded interval can satisfy
-                // several failed source times, not just this worker's request.
-                self.failed_frames.retain(|failed, _| {
-                    failed.source != request.source || !decoded.covers(failed.time)
-                });
-                let frames = self.ready_frames.entry(request.source.clone()).or_default();
-                frames.retain(|ready| ready.presentation_time != decoded.presentation_time);
-                frames.push(decoded);
-                self.retain_demanded_frames();
-                if !covers {
-                    self.failed_frames.insert(request, FrameFailure::NoCoverage);
-                }
-            }
-            Err(error) => {
-                // Another stream may already have supplied the requested image
-                // while this worker was decoding. A late failure cannot undo it.
-                if self
-                    .frame_for(&request)
-                    .is_some_and(|(_, ready)| ready.covers(request.time))
-                {
-                    return;
-                }
-                if current {
-                    self.notifications
-                        .push(format!("Failed to load media frame: {error}"));
-                }
-                self.failed_frames
-                    .insert(request, FrameFailure::Decode(error));
-            }
-        }
-    }
-
-    pub(crate) fn reset(&mut self) {
-        self.ready_frames.clear();
-        self.requested_frames.clear();
-        self.last_presented_frames.clear();
-        self.failed_frames.clear();
-        self.notifications.clear();
-        self.revision = self.revision.saturating_add(1);
+    pub(super) fn reset(&mut self) {
+        *self = Self {
+            revision: self.revision.wrapping_add(1),
+            ..Self::default()
+        };
     }
 }

@@ -46,6 +46,7 @@ fn parse_scalar(ty: &ScalarPropertyType, value: Value) -> Result<ScalarValue, se
         ScalarPropertyType::U32 => serde_json::from_value(value).map(ScalarValue::U32),
         ScalarPropertyType::Bool => serde_json::from_value(value).map(ScalarValue::Bool),
         ScalarPropertyType::Color => serde_json::from_value(value).map(ScalarValue::Color),
+        ScalarPropertyType::Path => serde_json::from_value(value).map(ScalarValue::Path),
         ScalarPropertyType::String => serde_json::from_value(value).map(ScalarValue::String),
         ScalarPropertyType::Enum(_) => serde_json::from_value(value).map(ScalarValue::Enum),
     }
@@ -95,7 +96,7 @@ fn plain_value(value: &ScalarValue) -> Result<Value, serde_json::Error> {
         ScalarValue::U32(value) | ScalarValue::Enum(value) => serde_json::to_value(value),
         ScalarValue::Bool(value) => serde_json::to_value(value),
         ScalarValue::Color(value) => serde_json::to_value(value),
-        ScalarValue::String(value) => serde_json::to_value(value),
+        ScalarValue::String(value) | ScalarValue::Path(value) => serde_json::to_value(value),
     }
 }
 

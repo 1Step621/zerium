@@ -106,7 +106,17 @@ impl LegacyDocument<'_> {
         let kind = item
             .get_mut("kind")
             .ok_or_else(|| invalid("Missing item kind"))?;
+        let legacy;
         let (schema, scene_schemas) = match kind["type"].as_str() {
+            Some("plugin")
+                if super::v14_to_v15::spline_item(
+                    string(kind, "plugin_id")?,
+                    string(kind, "item_id")?,
+                ) =>
+            {
+                legacy = super::v14_to_v15::legacy_item(self.plugins)?;
+                (None, Some(legacy.as_slice()))
+            }
             Some("plugin") => {
                 let plugin_id = string(kind, "plugin_id")?;
                 let item_id = string(kind, "item_id")?;
@@ -143,13 +153,23 @@ impl LegacyDocument<'_> {
         };
         for effect in entries(item.get_mut("effects"), "effects")? {
             let effect_id = effect_uuid(self.project_id, ordinal(effect.get("id"))?)?;
-            let schema = self
-                .plugins
-                .effect(string(effect, "plugin_id")?, string(effect, "effect_id")?)
-                .ok_or_else(|| invalid("Effect plugin not found"))?;
+            let plugin = string(effect, "plugin_id")?;
+            let entry = string(effect, "effect_id")?;
+            let schema;
+            let legacy;
+            let properties_schema = if super::v14_to_v15::spline_effect(plugin, entry) {
+                legacy = super::v14_to_v15::legacy_effect(self.plugins)?;
+                legacy.as_slice()
+            } else {
+                schema = self
+                    .plugins
+                    .effect(plugin, entry)
+                    .ok_or_else(|| invalid("Effect plugin not found"))?;
+                schema.properties()
+            };
             let effect = object_mut(effect, "effect")?;
             effect.insert("id".into(), Value::String(effect_id.to_string()));
-            let values = migrate_owner(effect, id, Some(effect_id), schema.properties(), bindings)?;
+            let values = migrate_owner(effect, id, Some(effect_id), properties_schema, bindings)?;
             if !values.is_empty() {
                 properties
                     .effects

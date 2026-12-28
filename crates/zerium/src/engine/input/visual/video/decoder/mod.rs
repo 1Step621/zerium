@@ -18,8 +18,8 @@ use crate::engine::{
 mod gpu_video;
 mod gstreamer;
 
-pub(in crate::engine::input::visual) struct VideoDecodeSession {
-    asset: MediaAsset,
+pub(super) struct VideoDecodeSession {
+    pub(super) asset: MediaAsset,
     state: DecoderState,
 }
 
@@ -29,10 +29,7 @@ enum DecoderState {
 }
 
 impl VideoDecodeSession {
-    pub(in crate::engine::input::visual) fn new(
-        asset: MediaAsset,
-        gpu: Option<&GpuContext>,
-    ) -> Self {
+    pub(super) fn new(asset: MediaAsset, gpu: Option<&GpuContext>) -> Self {
         // The native GPU backend only supports H.264. Select the CPU backend
         // directly for other formats instead of opening a pipeline that must fail.
         let gpu = match &asset.kind {
@@ -68,7 +65,7 @@ impl VideoDecodeSession {
     }
 
     /// Select the presentation interval, or the following frame across a timestamp gap.
-    pub(in crate::engine::input::visual) fn decode_at(
+    pub(super) fn decode_at(
         &mut self,
         time: Time,
         cancelled: &AtomicBool,

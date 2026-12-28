@@ -6,9 +6,9 @@ mod model;
 pub mod persistence;
 
 pub use editing::{
-    AnimationStopEdit, AnimationTrackEdit, AnimationValuePlan, EditContext, EditSession,
-    ItemMoveEdit, ItemResizeEdit, PropertyReader, TimelineEditError, TimelineEditor, ValueEdit,
-    ValueEditTarget,
+    AnimationStopEdit, AnimationTrackEdit, AnimationValuePlan, CoordinateEdits, CoordinateValue,
+    EditContext, EditSession, ItemMoveEdit, ItemResizeEdit, PropertyReader, TimelineEditError,
+    TimelineEditor, ValueEdit, ValueEditTarget,
 };
 pub use evaluation::{
     AudioCalculationDiagnostic, AudioClipId, AudioTimelineSnapshot, AudioTimelineSource,

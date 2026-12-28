@@ -169,6 +169,10 @@ impl ControlResolution<'_> {
             },
             (ScalarPropertyType::Color, ScalarValue::Color(value)) => ScalarInput::Color(value),
             (ScalarPropertyType::Bool, ScalarValue::Bool(value)) => ScalarInput::Bool(value),
+            (ScalarPropertyType::Path, ScalarValue::Path(value)) => ScalarInput::Text {
+                value,
+                editor: TextEditor::MultiLine,
+            },
             (ScalarPropertyType::String, ScalarValue::String(value)) => ScalarInput::Text {
                 value,
                 editor: ui.editor(),

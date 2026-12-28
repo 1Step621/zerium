@@ -28,10 +28,7 @@ impl PropertyInspector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = match target {
-            ControlId::Property(address) => self.value_at_playhead(address, cx),
-            id @ ControlId::AnimationStop { .. } => self.animation_stop_value(id, cx),
-        };
+        let current = self.control_value(target, cx);
         let value = match event {
             NumberEdit::Change => {
                 let Some(value) = spec.number.parse(&input.read(cx).value()) else {
@@ -65,10 +62,7 @@ impl PropertyInspector {
         else {
             return;
         };
-        match target {
-            ControlId::Property(address) => self.set_scalar(address, value, cx),
-            id @ ControlId::AnimationStop { .. } => self.set_animation_stop_value(id, value, cx),
-        };
+        self.set_control_value(target, value, cx);
     }
 
     pub(super) fn begin_number_drag(

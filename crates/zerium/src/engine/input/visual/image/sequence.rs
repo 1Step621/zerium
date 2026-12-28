@@ -4,10 +4,6 @@ use std::{
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering as AtomicOrdering},
-    },
 };
 
 use zerium_core::{
@@ -15,8 +11,9 @@ use zerium_core::{
     time::{Frame, FrameRate, Time},
 };
 
+use super::FrameContext;
 use crate::engine::input::{
-    DecodedFrame, FrameCache, MediaError,
+    DecodedFrame, MediaError,
     visual::image::raster::{decode_image, image_dimensions, rgba_frame},
 };
 
@@ -153,71 +150,37 @@ fn path_error(path: &Path, error: MediaError) -> MediaError {
     }
 }
 
-pub(in crate::engine::input::visual) struct SequenceDecodeSession {
-    directory: PathBuf,
+pub(super) fn decode_at(
+    directory: &Path,
     source_size: (u32, u32),
     frame_rate: FrameRate,
-    frames: Arc<[PathBuf]>,
-    cached: FrameCache<usize>,
-}
-
-impl SequenceDecodeSession {
-    pub(in crate::engine::input::visual) fn new(
-        directory: PathBuf,
-        source_size: (u32, u32),
-        frame_rate: FrameRate,
-        frames: Arc<[PathBuf]>,
-    ) -> Result<Self, MediaError> {
-        if source_size.0 == 0 || source_size.1 == 0 || frames.is_empty() {
-            return Err(MediaError::InvalidInput(
-                "Invalid image sequence dimensions or frame list".into(),
-            ));
-        }
-        Ok(Self {
-            directory,
-            source_size,
-            frame_rate,
-            frames,
-            cached: FrameCache::new(),
-        })
+    frames: &[PathBuf],
+    context: &FrameContext<'_>,
+) -> Result<DecodedFrame, MediaError> {
+    let frame_time = |index: usize| Time::from_frame(Frame::new(index as u64), frame_rate);
+    let time = context.time();
+    if frames.is_empty() || time >= frame_time(frames.len()) {
+        return Err(MediaError::InvalidInput(
+            "Image sequence time is past the last frame".into(),
+        ));
     }
-
-    fn frame_time(&self, index: usize) -> Time {
-        Time::from_frame(Frame::new(index as u64), self.frame_rate)
-    }
-
-    pub(in crate::engine::input::visual) fn decode_at(
-        &mut self,
-        time: Time,
-        cancelled: &AtomicBool,
-    ) -> Result<DecodedFrame, MediaError> {
-        if cancelled.load(AtomicOrdering::Acquire) {
-            return Err(MediaError::Cancelled);
+    let index = (time.frames(frame_rate).floor() as usize).min(frames.len() - 1);
+    let start = frame_time(index);
+    let frame = context.cached(start, || {
+        let path = directory.join(&frames[index]);
+        let image =
+            decode_image(&path, context.cancelled).map_err(|error| path_error(&path, error))?;
+        if image.dimensions() != source_size {
+            return Err(MediaError::InvalidInput(format!(
+                "'{}' has changed dimensions",
+                path.display()
+            )));
         }
-        if time >= self.frame_time(self.frames.len()) {
-            return Err(MediaError::InvalidInput(
-                "Image sequence time is past the last frame".into(),
-            ));
-        }
-        let index = time.frames(self.frame_rate).floor() as usize;
-        let index = index.min(self.frames.len() - 1);
-        let frame = self.cached.get_or_render(index, |&index| {
-            let path = self.directory.join(&self.frames[index]);
-            let image = decode_image(&path, cancelled).map_err(|error| path_error(&path, error))?;
-            if (image.width(), image.height()) != self.source_size {
-                return Err(MediaError::InvalidInput(format!(
-                    "'{}' has changed dimensions",
-                    path.display()
-                )));
-            }
-            rgba_frame(image, cancelled)
-        })?;
-        let start = self.frame_time(index);
-        let end = self.frame_time(index + 1);
-        Ok(DecodedFrame {
-            presentation_time: start,
-            end_time: end,
-            frame,
-        })
-    }
+        rgba_frame(image, context.cancelled)
+    })?;
+    Ok(DecodedFrame {
+        presentation_time: start,
+        end_time: frame_time(index + 1),
+        frame,
+    })
 }

@@ -14,7 +14,7 @@ use crate::app::storage::{JsonStore, config::defaults::CreationDefaults};
 
 pub(crate) type ConfigStore = JsonStore<AppConfig>;
 
-const FORMAT_VERSION: u32 = 2;
+const FORMAT_VERSION: u32 = 3;
 
 impl ConfigStore {
     pub(crate) fn load_config() -> io::Result<Self> {

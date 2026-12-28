@@ -1,4 +1,4 @@
-//! Rhai programs returning logical output rectangles.
+//! Rhai programs returning logical output rectangles or translation vectors.
 use std::collections::BTreeMap;
 
 use rhai::{Array, Dynamic, Engine, Map, Scope};
@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::{
     plugin::{
         BoundsError, PluginError,
-        script::{Script, number, to_dynamic},
+        script::{Script, number, point, to_dynamic},
     },
     project::SampledProperties,
     property::PropertyCoord,
@@ -47,22 +47,25 @@ impl OutputBoundsSchema {
     }
 }
 
-fn point(x: f64, y: f64) -> Dynamic {
-    Dynamic::from_map(
-        [
-            ("x".into(), Dynamic::from_float(x)),
-            ("y".into(), Dynamic::from_float(y)),
-        ]
-        .into_iter()
-        .collect(),
-    )
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OffsetSchema {
+    pub script: Script,
 }
+
+impl OffsetSchema {
+    pub fn evaluate(&self, scope: &mut Scope<'_>) -> Result<[f64; 2], BoundsError> {
+        numbers(&self.script.evaluate(scope)?)
+    }
+}
+
+pub type ProgramContext = Scope<'static>;
 
 pub fn program_context<'a>(
     rectangles: impl IntoIterator<Item = (&'a str, [f64; 2], [f64; 2])>,
     values: &SampledProperties,
     overrides: &BTreeMap<String, f64>,
-) -> Scope<'static> {
+) -> ProgramContext {
     let mut scope = Scope::new();
     let mut images = Map::new();
     for (name, min, max) in rectangles {

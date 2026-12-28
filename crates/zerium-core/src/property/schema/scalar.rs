@@ -1,5 +1,4 @@
-//! One scalar declaration. Only numeric types carry bounds, and only numbers
-//! and colors can be animated.
+//! Scalar declarations and the settings supported by each type.
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -44,6 +43,11 @@ enum ScalarKind {
     },
     String {
         default: String,
+    },
+    Path {
+        default: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        animatable: bool,
     },
     File {
         // Files require an explicit default, including null.
@@ -92,6 +96,10 @@ impl ScalarSchema {
             ScalarPropertyType::String => ScalarKind::String {
                 default: String::new(),
             },
+            ScalarPropertyType::Path => ScalarKind::Path {
+                default: String::new(),
+                animatable: true,
+            },
             ScalarPropertyType::File => ScalarKind::File { default: None },
             ScalarPropertyType::Enum(variants) => ScalarKind::Enum {
                 default: *variants.variants().keys().next().expect("nonempty enum"),
@@ -113,6 +121,7 @@ impl ScalarSchema {
             ScalarKind::Bool { .. } => ScalarPropertyType::Bool,
             ScalarKind::Color { .. } => ScalarPropertyType::Color,
             ScalarKind::String { .. } => ScalarPropertyType::String,
+            ScalarKind::Path { .. } => ScalarPropertyType::Path,
             ScalarKind::File { .. } => ScalarPropertyType::File,
             ScalarKind::Enum { variants, .. } => ScalarPropertyType::Enum(variants.clone()),
         }
@@ -126,6 +135,7 @@ impl ScalarSchema {
             ScalarKind::Bool { default } => ScalarValue::Bool(*default),
             ScalarKind::Color { default, .. } => ScalarValue::Color(*default),
             ScalarKind::String { default } => ScalarValue::String(default.clone()),
+            ScalarKind::Path { default, .. } => ScalarValue::Path(default.clone()),
             ScalarKind::File { default } => ScalarValue::File(default.clone()),
             ScalarKind::Enum { default, .. } => ScalarValue::Enum(*default),
         }
@@ -152,7 +162,9 @@ impl ScalarSchema {
             ScalarKind::F32(n) => n.animatable,
             ScalarKind::I32(n) => n.animatable,
             ScalarKind::U32(n) => n.animatable,
-            ScalarKind::Color { animatable, .. } => *animatable,
+            ScalarKind::Color { animatable, .. } | ScalarKind::Path { animatable, .. } => {
+                *animatable
+            }
             _ => false,
         }
     }
@@ -194,6 +206,7 @@ impl ScalarSchema {
             (ScalarKind::Bool { default }, ScalarValue::Bool(v)) => *default = v,
             (ScalarKind::Color { default, .. }, ScalarValue::Color(v)) => *default = v,
             (ScalarKind::String { default }, ScalarValue::String(v)) => *default = v,
+            (ScalarKind::Path { default, .. }, ScalarValue::Path(v)) => *default = v,
             (ScalarKind::File { default }, ScalarValue::File(v)) => *default = v,
             (ScalarKind::Enum { default, .. }, ScalarValue::Enum(v)) => *default = v,
             _ => {

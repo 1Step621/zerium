@@ -7,7 +7,7 @@
 Properties appear in declaration order. Inputs and editor features reference
 their IDs; shaders use the generated [property interface](rendering.md#property-access).
 
-Scalar types are `f32`, `i32`, `u32`, `bool`, `color`, `string`, `file`, and finite
+Scalar types are `f32`, `i32`, `u32`, `bool`, `color`, `string`, `path`, `file`, and finite
 `enum` choices. A scalar declares its type, plain default, and editing settings.
 A property declares either a scalar with `type` and `default` or a `tuple` of
 2–64 scalar declarations. Either form can have an `array` block. Tuple
@@ -29,7 +29,7 @@ including those inside tuples and arrays.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `animatable` | `false` | Available on numbers and colors only |
+| `animatable` | `false` | Available on numbers, colors, and paths |
 | `scene_bindable` | `true` | Allow connections to scene variables |
 | `constraints` | Unrestricted | `min` and `max` for `f32`, `i32`, and `u32` defaults, edits, loaded values, and animation keys |
 | `ui` | Scalar defaults | Labels, units, steps, and editor hints |
@@ -140,9 +140,63 @@ An array of tuples can mix normal text and font selection per component.
 Values and displayed choices must be unique. Unlabeled choices use the numeric
 value. Shaders represent enums as `u32`.
 
-Animation targets individual scalars. Numbers and colors interpolate; other
-types and array structure stay static. Integers round after interpolation;
-colors share one curve across RGBA.
+Animation targets individual scalars. Numbers, colors, and paths interpolate.
+Other types and array structure stay static. Integers round after interpolation.
+Colors share one curve across RGBA.
+
+### SVG paths
+
+A `path` scalar stores SVG path data (the value of the `d` attribute) up to
+65,536 bytes. An empty string draws nothing. Set `animatable` to `true` to
+keyframe the entire shape. The [path input](inputs.md#svg-path) also supports
+independent animation of stroke range and colors.
+
+```json
+{
+  "id": "path",
+  "label": { "en-US": "Path Data" },
+  "type": "path",
+  "animatable": true,
+  "default": "M 10 70 C 25 10 75 10 90 70"
+}
+```
+
+Each nonempty value defines one continuous path. Start with a single
+`M` or `m` command. An optional `Z` or `z` must be the final command.
+
+Morphing pairs vertices in drawing order, starting at the first vertex.
+Both keys must have the same vertex count after SVG expansion and both
+must be open or both closed. Straight and quadratic segments can morph into
+cubic curves. All anchors and handles follow the same easing curve. For
+closed shapes, keep the start vertex and winding direction consistent to
+avoid twisting. Incompatible shapes hold the earlier value until the next
+key. An intermediate value exceeding the byte limit also uses the earlier key.
+
+At a key, the preview and inspector edit that shape. Between keys, both
+neighboring shapes are editable. The closer key takes priority for coincident
+handles and clicks on empty space. Adding or deleting a vertex edits the
+targeted shape without automatically matching vertices across the track.
+
+Click inside the box to start or extend an open path. Double-click the
+first vertex to close the path with a straight line or reopen it. Click
+on any segment, including the closing line, to split it. Drag a vertex to
+move it or Alt-click to remove it.
+
+Vertices and Bézier handles use the same controls as `points`. Drag the
+center of the cross to move freely, the vertical bar to move left or right,
+or the horizontal bar to move up or down. The cursor shows the allowed
+direction until you release the mouse.
+
+Shift-drag a vertex to pull out one Bézier handle per adjoining segment.
+An isolated point has no handles. Open endpoints have one each. Interior
+vertices and all vertices on a closed path can have two. Dragging one handle
+keeps both in line and preserves the other handle's length. Alt-drag a
+handle to move it independently and create a corner.
+
+Visual edits write absolute commands and convert arcs to cubic Bézier curves.
+Quadratic curves retain their original degree until an edit requires
+independent controls at each end.
+Text edits preserve the entered commands. Bindings disable direct editing.
 
 ### Files
 
@@ -175,8 +229,8 @@ Items and effects declare features in `editor`. Each kind can occur once;
 | `position` | `property` | Preview position handle |
 | `size` | `property`, `position` | Preview size handles |
 | `aspect_lock` | `property` | Ratio-lock toggle; optional `default` is false |
+| `path` | `property`, `position`, `size` | SVG vertices and Bézier handles |
 | `points` | `property`, `position`, `size` | Vertex handles |
-| `spline` | `points`, `position`, `size`, `tension`, `closed` | Preview curve |
 | `label` | `property` | Item label from a standalone string or file property |
 
 Declare the label source explicitly, for example
@@ -188,17 +242,28 @@ display name. Other file properties do not contribute to the label.
 
 Position, size, and aspect-lock properties are two-`f32` tuples. Points are an
 array of such tuples expressed as percentages: `[0, 0]` is top-left and
-`[100, 100]` bottom-right. Spline tension is `f32`, closed is `bool`; combine
-`spline` with `points` to edit its vertices. Ratio locking affects direct edits;
-animation and bindings remain independent.
+`[100, 100]` bottom-right. Ratio locking affects direct edits. Animation and
+bindings remain independent.
 
-Preview size corners preserve the dragged width/height pair's ratio even when
-ratio locking is disabled. Unlocked edge-center handles edit one axis at a time.
-Animated corners pair width and height keys at the same time; an unanimated axis
-supplies its constant value. Unmatched keys remain editable through edge-center
-handles. Overlapping corners choose the keyframe nearest the playhead.
+The preview exposes the same keys as the inspector. At a keyframe it shows that
+key, and between keys it shows the two endpoints of the current interval.
+Dragging edits existing values, including linked equal neighbors, without adding
+keys. The motion guide still spans the item.
 
-Size, points, spline, and media placement accept an optional `origin`: two enums
+Position and point handles pair keys at the same time. A constant axis can
+accompany either endpoint. An unmatched key has a single-axis handle at the
+other axis's current value. Bound axes are read-only. Drag the center of a
+cross to move both axes, or one arm to move a single axis.
+
+Size corners preserve the width/height ratio even when ratio locking is disabled.
+They use the same pairing rule. Edge-center handles edit one dimension and
+remain available for unmatched keys.
+
+Each drag picks one handle. The closest handle wins, with vertices taking
+precedence over transform handles on a tie. Coincident handles of the same
+animated property favor the key nearest the playhead.
+
+Size, points, path, and media placement accept an optional `origin`: two enums
 containing exactly `0`, `1`, and `2` for start/center/end on each axis. Omission
 means center. Position identifies that origin and stays fixed when origin or
 size changes. Use `item::placement_center(position, size, origin)` in shaders and

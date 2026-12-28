@@ -32,7 +32,9 @@ pub enum ShaderScalar {
 impl ShaderScalar {
     fn from_type(ty: ScalarPropertyType) -> Option<Self> {
         Some(match ty {
-            ScalarPropertyType::File | ScalarPropertyType::String => return None,
+            ScalarPropertyType::File | ScalarPropertyType::String | ScalarPropertyType::Path => {
+                return None;
+            }
             ScalarPropertyType::F32 => Self::F32,
             ScalarPropertyType::I32 => Self::I32,
             ScalarPropertyType::U32 | ScalarPropertyType::Enum(_) => Self::U32,

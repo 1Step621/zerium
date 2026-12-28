@@ -14,6 +14,7 @@ pub enum ScalarValue {
     Bool(bool),
     Color([f32; 4]),
     String(String),
+    Path(String),
 }
 
 impl PartialEq for ScalarValue {
@@ -30,7 +31,9 @@ impl PartialEq for ScalarValue {
             (Self::Color(left), Self::Color(right)) => {
                 left.map(f32::to_bits) == right.map(f32::to_bits)
             }
-            (Self::String(left), Self::String(right)) => left == right,
+            (Self::String(left), Self::String(right)) | (Self::Path(left), Self::Path(right)) => {
+                left == right
+            }
             _ => false,
         }
     }
@@ -78,6 +81,14 @@ impl ScalarValue {
         match self {
             Self::String(value) => Some(value),
             _ => None,
+        }
+    }
+
+    pub fn as_path_data(&self) -> Option<&str> {
+        if let Self::Path(data) = self {
+            Some(data)
+        } else {
+            None
         }
     }
 

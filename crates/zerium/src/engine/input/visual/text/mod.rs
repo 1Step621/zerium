@@ -6,21 +6,19 @@ use std::{
 use cosmic_text::{FontSystem, SwashCache};
 use zerium_core::{
     plugin::{MAX_DECIMAL_PLACES, TextStyle, TextureInput},
-    project::SampledProperties,
+    project::{ProjectResolution, SampledProperties},
     property::{PropertyCoord, ScalarValue},
 };
 
-use crate::engine::{
-    input::{FrameCache, VisualFrame},
-    processing::visual::scene::{RenderError, RenderSize},
-};
+use super::{DecodedFrame, FrameContext, RasterSize, VisualFrame};
+use crate::engine::input::MediaError;
 
 mod raster;
 
 const GLYPH_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, PartialEq)]
-pub(super) struct TextSignature {
+pub(crate) struct TextSignature {
     content: String,
     font_families: Vec<String>,
     font_size: f32,
@@ -34,51 +32,62 @@ pub(super) struct TextSignature {
     horizontal_alignment: u32,
     vertical_alignment: u32,
     box_size: [f32; 2],
-    target_size: RenderSize,
-    composition_size: RenderSize,
+    target_size: RasterSize,
+    composition_size: ProjectResolution,
 }
 
-pub(super) struct TextFrameCache {
+#[derive(Default)]
+pub(super) struct TextProducer {
+    rasterizer: Option<Box<TextRasterizer>>,
+}
+
+impl TextProducer {
+    pub(super) fn produce(
+        &mut self,
+        signature: &TextSignature,
+        context: &FrameContext<'_>,
+    ) -> Result<DecodedFrame, MediaError> {
+        context.still(|| {
+            self.rasterizer
+                .get_or_insert_with(|| Box::new(TextRasterizer::new()))
+                .render(signature)
+        })
+    }
+}
+
+struct TextRasterizer {
     font_system: FontSystem,
     swash_cache: SwashCache,
-    // Pixel identity is determined entirely by content, style and raster size.
-    frames: FrameCache<TextSignature>,
 }
 
-impl TextFrameCache {
-    pub(super) fn new() -> Self {
+impl TextRasterizer {
+    fn new() -> Self {
         Self {
             font_system: gpui::new_font_system_with_locale(crate::i18n::locale()),
             swash_cache: SwashCache::new(),
-            frames: FrameCache::new(),
         }
     }
 
-    pub(super) fn frame_for(
-        &mut self,
-        signature: TextSignature,
-    ) -> Result<Arc<VisualFrame>, RenderError> {
-        self.frames.get_or_render(signature, |signature| {
-            let frame = Arc::new(raster::rasterize(
-                &mut self.font_system,
-                &mut self.swash_cache,
-                signature,
-            )?);
-            // Font-size animation creates a distinct raster for every glyph size.
-            // Bound that cache separately from the completed text images.
-            let mut remaining = GLYPH_CACHE_BYTES;
-            self.swash_cache.image_cache.retain(|_, image| {
-                let bytes = size_of::<cosmic_text::CacheKey>()
-                    + size_of::<Option<cosmic_text::SwashImage>>()
-                    + image.as_ref().map_or(0, |image| image.data.len());
-                if bytes > remaining {
-                    return false;
-                }
-                remaining -= bytes;
-                true
-            });
-            Ok(frame)
-        })
+    fn render(&mut self, signature: &TextSignature) -> Result<Arc<VisualFrame>, MediaError> {
+        let frame = Arc::new(raster::rasterize(
+            &mut self.font_system,
+            &mut self.swash_cache,
+            signature,
+        )?);
+        // Font-size animation creates a distinct raster for every glyph size.
+        // Bound that cache separately from the completed text images.
+        let mut remaining = GLYPH_CACHE_BYTES;
+        self.swash_cache.image_cache.retain(|_, image| {
+            let bytes = size_of::<cosmic_text::CacheKey>()
+                + size_of::<Option<cosmic_text::SwashImage>>()
+                + image.as_ref().map_or(0, |image| image.data.len());
+            if bytes > remaining {
+                return false;
+            }
+            remaining -= bytes;
+            true
+        });
+        Ok(frame)
     }
 }
 
@@ -87,11 +96,11 @@ impl TextSignature {
         capability: &TextureInput,
         properties: &SampledProperties,
         label: &str,
-        target_size: RenderSize,
-        composition_size: RenderSize,
-    ) -> Result<Self, RenderError> {
+        target_size: RasterSize,
+        composition_size: ProjectResolution,
+    ) -> Result<Self, MediaError> {
         let missing =
-            || RenderError::Backend(format!("text source '{label}' has invalid properties"));
+            || MediaError::InvalidInput(format!("text source '{label}' has invalid properties"));
         let TextStyle {
             size,
             font_family,

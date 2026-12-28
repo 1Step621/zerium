@@ -92,6 +92,33 @@ pub struct TextStyle {
     pub vertical_alignment: String,
 }
 
+/// Property references for an SVG path texture.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PathStyle {
+    pub size: String,
+    pub fill_enabled: String,
+    pub fill_color: String,
+    pub width: String,
+    pub color: String,
+    pub stroke_start: String,
+    pub stroke_end: String,
+}
+
+impl PathStyle {
+    fn validate(&self, references: &PropertyReferences<'_>) -> Result<(), PluginError> {
+        references.pair(&self.size)?;
+        references.scalar(&self.fill_enabled, ScalarPropertyType::Bool)?;
+        for color in [&self.fill_color, &self.color] {
+            references.scalar(color, ScalarPropertyType::Color)?;
+        }
+        for number in [&self.width, &self.stroke_start, &self.stroke_end] {
+            references.scalar(number, ScalarPropertyType::F32)?;
+        }
+        Ok(())
+    }
+}
+
 /// One named texture input produced for an item or effect shader.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -104,6 +131,11 @@ pub enum TextureInput {
         #[serde(default)]
         placement: Option<MediaPlacement>,
         frame_rate: Option<String>,
+    },
+    Path {
+        id: String,
+        path: String,
+        style: PathStyle,
     },
     Text {
         id: String,
@@ -128,7 +160,8 @@ pub enum TextureInput {
 impl TextureInput {
     pub fn id(&self) -> &str {
         match self {
-            Self::Text { id, .. }
+            Self::Path { id, .. }
+            | Self::Text { id, .. }
             | Self::Number { id, .. }
             | Self::RenderResult { id, .. }
             | Self::Media { id, .. } => id,
@@ -182,6 +215,10 @@ impl TextureInput {
         let context = format!("{owner_kind} '{owner_id}' input '{}'", self.id());
         let references = PropertyReferences::new(&context, properties);
         match self {
+            Self::Path { path, style, .. } => {
+                references.scalar(path, ScalarPropertyType::Path)?;
+                style.validate(&references)?;
+            }
             Self::Text { text, .. } => {
                 references.scalar(text, ScalarPropertyType::String)?;
             }

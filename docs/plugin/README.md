@@ -111,7 +111,7 @@ in the addition picker. Item categories are `shape`, `text`, `media`, `scene`
 
 | Effect category | Purpose | Built-in examples |
 | --- | --- | --- |
-| `transform` | Placement, size, orientation, and arrangement | Translate, rotation, follow spline, tile layers |
+| `transform` | Placement, size, orientation, and arrangement | Translate, rotation, follow path, tile layers |
 | `distortion` | Warp image geometry | Wave warp, fisheye, corner pin, displacement map |
 | `color` | Adjust or remap colors and tones | Exposure, levels, gradient map, posterize |
 | `fill` | Apply a fill or outline | Color gradients, noise fill, outline |

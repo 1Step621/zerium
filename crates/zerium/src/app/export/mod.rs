@@ -3,7 +3,7 @@ mod error;
 pub(crate) use error::ExportError;
 pub(crate) mod controller;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ops::Range,
     path::PathBuf,
     sync::{
@@ -24,7 +24,7 @@ use crate::{
     app::storage::AtomicFileTransaction,
     engine::{
         GpuContext,
-        input::{AudioFormat, MediaReadings, VisualDecodeSession},
+        input::{AudioFormat, FrameCache, FrameProducer, MediaReadings, WorkerAffinity},
         output::{
             EncodingSettings, VideoEncoderFrame, VideoEncoderInput,
             visual::{MediaWriter, VideoOutput, render_png},
@@ -32,7 +32,7 @@ use crate::{
         processing::{
             CalculationPolicy,
             audio::AudioTimelineGraph,
-            visual::{DecodeStreamKey, RenderScene, RenderSession, RenderSize, SceneEvaluator},
+            visual::{FrameStreamKey, RenderScene, RenderSession, RenderSize},
         },
     },
 };
@@ -100,20 +100,12 @@ pub(crate) fn export_frame(
     output: Option<PathBuf>,
 ) -> Result<ExportedFrame, ExportError> {
     let timeline = refresh_media(timeline, false)?;
-    let mut decoders = HashMap::<DecodeStreamKey, VisualDecodeSession>::new();
-    let cancelled = AtomicBool::new(false);
-    let mut scene = SceneEvaluator::new(CalculationPolicy::Report).evaluate(
+    let mut scene = ExportFrames::default().evaluate(
         &timeline,
         Time::from_frame(timeline.playhead(), timeline.frame_rate()),
         RenderSize::from(timeline.resolution()),
-        |stream, request| {
-            let decoded = decoders.entry(stream).or_default().decode(
-                &request,
-                Some(renderer.gpu()),
-                &cancelled,
-            )?;
-            Ok::<_, ExportError>(Some(decoded.frame))
-        },
+        renderer.gpu(),
+        &AtomicBool::new(false),
     )?;
     scene.background = [0.; 4];
     let png = render_png(&renderer, &scene)?;
@@ -338,6 +330,55 @@ fn export_timeline(
     })
 }
 
+/// The export prefetch thread resolves every input before submitting a scene.
+#[derive(Default)]
+struct ExportFrames {
+    cache: FrameCache,
+    producers: HashMap<WorkerAffinity<FrameStreamKey>, FrameProducer>,
+}
+
+impl ExportFrames {
+    fn evaluate(
+        &mut self,
+        timeline: &TimelineSnapshot,
+        time: Time,
+        size: RenderSize,
+        gpu: &GpuContext,
+        cancelled: &AtomicBool,
+    ) -> Result<RenderScene, ExportError> {
+        let mut active = HashSet::new();
+        let mut frames = HashMap::<_, Arc<_>>::new();
+        let scene = RenderScene::evaluate(
+            timeline,
+            time,
+            size,
+            CalculationPolicy::Report,
+            |stream, request| {
+                if cancelled.load(Ordering::Relaxed) {
+                    return Err(ExportError::Cancelled);
+                }
+                let key = request.affinity(&stream);
+                active.insert(key.clone());
+                // Equal requests from different sampling branches share this
+                // scene's pixels without sharing their decoder state.
+                if let Some(frame) = frames.get(&request) {
+                    return Ok(Some(Arc::clone(frame)));
+                }
+                let producer = self
+                    .producers
+                    .entry(key)
+                    .or_insert_with(|| FrameProducer::new(self.cache.clone()));
+                let frame = producer.produce(&request, Some(gpu), cancelled)?.frame;
+                frames.insert(request, frame.clone());
+                Ok(Some(frame))
+            },
+        )?;
+        self.producers
+            .retain(|key, _| key.is_shared() || active.contains(key));
+        Ok(scene)
+    }
+}
+
 fn decode_scenes(
     timeline: TimelineSnapshot,
     gpu: &GpuContext,
@@ -346,8 +387,7 @@ fn decode_scenes(
     scenes: mpsc::SyncSender<Result<(u64, RenderScene), ExportError>>,
     cancelled: &AtomicBool,
 ) {
-    let mut decoders = HashMap::<DecodeStreamKey, VisualDecodeSession>::new();
-    let mut evaluator = SceneEvaluator::new(CalculationPolicy::Report);
+    let mut inputs = ExportFrames::default();
     for position in frames.start.get()..frames.end.get() {
         if cancelled.load(Ordering::Relaxed) {
             break;
@@ -355,17 +395,10 @@ fn decode_scenes(
         let frame = Frame::new(position);
         let frame_index = (frame - frames.start).get() as u64;
         let render_time = Time::from_frame(frame, timeline.frame_rate());
-        let mut active_streams = std::collections::HashSet::new();
         let result = gpu_operation(gpu, || {
-            evaluator.evaluate(&timeline, render_time, size, |stream, request| {
-                active_streams.insert(stream.clone());
-                let decoder = decoders.entry(stream).or_default();
-                let decoded = decoder.decode(&request, Some(gpu), cancelled)?;
-                Ok::<_, ExportError>(Some(decoded.frame))
-            })
+            inputs.evaluate(&timeline, render_time, size, gpu, cancelled)
         })
         .map(|scene| (frame_index, scene));
-        decoders.retain(|stream, _| active_streams.contains(stream));
         let failed = result.is_err();
         if scenes.send(result).is_err() || failed {
             break;

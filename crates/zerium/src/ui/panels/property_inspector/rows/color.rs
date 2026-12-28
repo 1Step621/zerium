@@ -1,4 +1,4 @@
-use gpui::{MouseButton, SharedString, div, prelude::*, px};
+use gpui::{SharedString, div, prelude::*, px};
 
 use crate::ui::{
     components::input::color::ColorInput,
@@ -7,11 +7,8 @@ use crate::ui::{
         property_inspector::{
             ControlId,
             control::ControlMeta,
-            render::{
-                animation::{animation_toggle, animation_value_inputs},
-                binding::control_binding_button,
-            },
-            rows::{PropertyRow, RenderCtx},
+            render::animation::animation_value_inputs,
+            rows::{PropertyRow, RenderCtx, scalar_value_row},
         },
     },
 };
@@ -22,37 +19,7 @@ pub(super) fn color_row(
     label: Option<gpui::AnyElement>,
     ctx: &RenderCtx,
 ) -> PropertyRow {
-    let is_bound = common.is_bound();
-    let binding_button = control_binding_button(common, ctx);
-    let animation_button = animation_toggle(common, ctx);
-    let value = color_editor(common, value, ctx);
-    let select_inspector = ctx.inspector.clone();
-    let select_target = common.target.clone();
-    PropertyRow::new(
-        label,
-        div()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap_1()
-            .when(!is_bound, |this| {
-                this.child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .when(!common.animation.is_read_only(), |this| {
-                            this.on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                                select_inspector.update(cx, |inspector, cx| {
-                                    inspector.select_animation(&select_target, cx);
-                                });
-                            })
-                        })
-                        .child(value),
-                )
-            })
-            .when_some(animation_button, |this, button| this.child(button))
-            .when_some(binding_button, |this, button| this.child(button)),
-    )
+    scalar_value_row(common, color_editor(common, value, ctx), label, ctx)
 }
 
 fn color_editor(common: &ControlMeta, value: [f32; 4], ctx: &RenderCtx) -> gpui::AnyElement {
@@ -91,10 +58,7 @@ fn color_field(id: ControlId, value: [f32; 4], ctx: &RenderCtx) -> gpui::AnyElem
         key,
         &ctx.inspector,
         value,
-        move |this, event, _, cx| match &id {
-            ControlId::Property(address) => this.apply_color(address, event, cx),
-            id @ ControlId::AnimationStop { .. } => this.apply_animation_stop_color(id, event, cx),
-        },
+        move |this, event, _, cx| this.apply_color(&id, event, cx),
         |picker| color_input(picker).into_any_element(),
     )
 }

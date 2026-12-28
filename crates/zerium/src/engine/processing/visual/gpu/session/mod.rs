@@ -23,8 +23,8 @@ use crate::engine::{
             plan::{
                 NodeIdentityCache,
                 execution::{
-                    ExecutionCommand, ExecutionPlan, PlannedSurface, RasterOperation, SurfaceId,
-                    SurfaceTask,
+                    ExecutionCommand, ExecutionPlan, PlacedSurface, PlannedSurface,
+                    RasterOperation, SurfaceTask,
                 },
                 surfaces::SurfaceRaster,
             },
@@ -97,33 +97,40 @@ enum LiveSurface {
     Rendered(RenderedSurface),
 }
 
-impl LiveSurface {
-    fn view(&self) -> &wgpu::TextureView {
-        match self {
-            Self::Transparent { view, .. } => view,
-            Self::Rendered(surface) => &surface.resources.target,
+/// A consumer sees a borrowed texture with its own placed coordinates.
+struct SurfaceView<'a> {
+    texture: &'a wgpu::TextureView,
+    bounds: SurfaceRect,
+    rect: SurfaceRect,
+}
+
+impl PlacedSurface {
+    fn resolve(self, live: &[Option<LiveSurface>]) -> SurfaceView<'_> {
+        let (texture, bounds, rect) = match live[self.id.index()].as_ref().expect("surface is live")
+        {
+            LiveSurface::Transparent { view, bounds } => (
+                view,
+                *bounds,
+                SurfaceRect {
+                    min: [0.; 2],
+                    max: [1.; 2],
+                },
+            ),
+            LiveSurface::Rendered(surface) => {
+                (&surface.resources.target, surface.bounds, surface.rect)
+            }
+        };
+        SurfaceView {
+            texture,
+            bounds: bounds.translated(self.offset),
+            rect: rect.translated(self.offset),
         }
     }
+}
 
+impl SurfaceView<'_> {
     fn size(&self) -> RenderSize {
-        self.view().into()
-    }
-
-    fn bounds(&self) -> SurfaceRect {
-        match self {
-            Self::Transparent { bounds, .. } => *bounds,
-            Self::Rendered(surface) => surface.bounds,
-        }
-    }
-
-    fn rect(&self) -> SurfaceRect {
-        match self {
-            Self::Transparent { .. } => SurfaceRect {
-                min: [0.; 2],
-                max: [1.; 2],
-            },
-            Self::Rendered(surface) => surface.rect,
-        }
+        self.texture.into()
     }
 }
 
@@ -187,19 +194,19 @@ impl RenderSession {
         target: &wgpu::TextureView,
         target_rect: SurfaceRect,
         target_size: RenderSize,
-        source: &LiveSurface,
+        source: SurfaceView<'_>,
         view: RenderView,
     ) {
         let info = GpuComposite::new(
             source.size(),
-            source.rect(),
+            source.rect,
             target_size,
             target_rect,
             view,
             BlendMode::Normal,
         );
         self.shared
-            .encode_composite_pass(encoder, target, source.view(), info, None);
+            .encode_composite_pass(encoder, target, source.texture, info, None);
     }
 
     fn composite_layer(
@@ -207,7 +214,7 @@ impl RenderSession {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         cache: &mut ResourceCache,
-        source: &LiveSurface,
+        source: &wgpu::TextureView,
         info: GpuComposite,
     ) {
         let backdrop = (info.blend_mode[0] != BlendMode::Normal as u32).then(|| {
@@ -233,7 +240,7 @@ impl RenderSession {
         self.shared.encode_composite_pass(
             encoder,
             target,
-            source.view(),
+            source,
             info,
             backdrop.as_ref().map(|resource| &resource.target),
         );
@@ -356,17 +363,15 @@ impl RenderSession {
             RasterOperation::Composite { children } => {
                 clear_target(encoder, &resources.target);
                 for (blend_mode, child) in children {
-                    let surface = live[child.index()]
-                        .as_ref()
-                        .expect("composite input is live");
+                    let surface = child.resolve(live);
                     self.composite_layer(
                         encoder,
                         &resources.target,
                         context.cache,
-                        surface,
+                        surface.texture,
                         GpuComposite::new(
                             surface.size(),
-                            surface.rect(),
+                            surface.rect,
                             RenderSize::from(&resources.target),
                             rect,
                             RenderView::default(),
@@ -376,7 +381,7 @@ impl RenderSession {
                 }
             }
             RasterOperation::View { input, view } => {
-                let source = live[input.index()].as_ref().expect("view input is live");
+                let source = input.resolve(live);
                 clear_target(encoder, &resources.target);
                 self.spatial_composite(
                     encoder,
@@ -397,7 +402,7 @@ impl RenderSession {
 
     fn image_bind_group(
         &self,
-        images: &[(ImageBinding, SurfaceId)],
+        images: &[(ImageBinding, PlacedSurface)],
         live: &[Option<LiveSurface>],
         fallback: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
@@ -417,10 +422,10 @@ impl RenderSession {
         for (index, binding) in bindings.into_iter().enumerate() {
             let offset = index * stride;
             let view = if let Some((_, id)) = images.iter().find(|(slot, _)| *slot == binding) {
-                let image = live[id.index()].as_ref().expect("shader input is live");
-                let info = GpuImage::new(image.bounds(), image.rect(), image.size());
+                let image = id.resolve(live);
+                let info = GpuImage::new(image.bounds, image.rect, image.size());
                 metadata[offset..offset + image_size].copy_from_slice(bytemuck::bytes_of(&info));
-                image.view()
+                image.texture
             } else {
                 fallback
             };
@@ -496,15 +501,15 @@ impl RenderSession {
                     )?);
                 }
                 ExecutionCommand::Composite { source, blend_mode } => {
-                    let surface = live[source.index()].as_ref().expect("root surface is live");
+                    let surface = source.resolve(&live);
                     self.composite_layer(
                         encoder,
                         &resources.scene,
                         context.cache,
-                        surface,
+                        surface.texture,
                         GpuComposite::new(
                             surface.size(),
-                            surface.rect(),
+                            surface.rect,
                             RenderSize::from(&resources.scene),
                             SurfaceRect::viewport(resources.composition_size),
                             RenderView::default(),

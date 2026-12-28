@@ -76,6 +76,29 @@ impl DefaultsTarget {
 }
 
 impl CreationDefaults {
+    pub(super) fn migrate_splines(&mut self) {
+        for (definitions, old, new) in [
+            (&mut self.items, "spline_path", "path"),
+            (&mut self.effects, "follow_spline", "follow_path"),
+        ] {
+            let Some(builtin) = definitions.get_mut("zerium.builtin") else {
+                continue;
+            };
+            let Some(mut defaults) = builtin.remove(old) else {
+                continue;
+            };
+            if builtin.contains_key(new) {
+                continue;
+            }
+            match zerium_core::project::persistence::migrate_spline_defaults(&mut defaults.0) {
+                Ok(()) => {
+                    builtin.insert(new.into(), defaults);
+                }
+                Err(error) => log::warn!("Ignoring invalid {old} defaults: {error}"),
+            }
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.items.is_empty() && self.effects.is_empty()
     }

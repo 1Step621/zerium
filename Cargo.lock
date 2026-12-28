@@ -9455,6 +9455,7 @@ dependencies = [
  "gstreamer-video",
  "half",
  "image",
+ "kurbo",
  "log",
  "moxcms",
  "mp4",
@@ -9491,12 +9492,14 @@ dependencies = [
 name = "zerium-core"
 version = "0.6.1"
 dependencies = [
+ "kurbo",
  "naga",
  "num-rational",
  "rhai",
  "rust-i18n",
  "serde",
  "serde_json",
+ "svgtypes",
  "thiserror 2.0.20",
  "uuid",
 ]

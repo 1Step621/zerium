@@ -1,86 +1,128 @@
-use crate::{app::project::TimelineEditorEntityExt as _, ui::panels::preview::overlays::editor::*};
+use super::*;
+use crate::app::project::TimelineEditorEntityExt as _;
 
-impl PreviewControl {
-    fn edit_targets(&self, editor: &TimelineEditor) -> Option<Vec<ValueEditTarget>> {
-        let mut targets = Vec::new();
-        for scalar in self.scalars() {
-            let address = &scalar.address;
-            let Some(index) = scalar.stop else {
-                targets.push(ValueEditTarget::Property(address.clone()));
-                continue;
-            };
-            // A corner scales exactly one size key per axis. Other handles can
-            // also edit equal neighboring keys on the displayed segment.
-            let plan = if self.corner().is_some() {
-                editor.property_animation_stop(address, index)
-            } else {
-                editor
-                    .property_animation_stops(address, editor.playhead())?
-                    .into_iter()
-                    .find(|plan| plan.index() == index)
-                    .or_else(|| editor.property_animation_stop(address, index))
-            }?;
-            targets.push(ValueEditTarget::Animation(plan));
+pub(super) enum Drag {
+    Values(Rc<ValueBinding>, DragAxes),
+    Path(Rc<path::PathEditor>, path::PathDrag),
+}
+
+impl Drag {
+    pub(super) fn hit(&self) -> Hit {
+        match self {
+            Self::Values(value, axes) => Hit::Handle(HandleTarget::Value(value.clone()), *axes),
+            Self::Path(path, drag) => drag.hit(path.clone()),
         }
-        Some(targets)
+    }
+}
+
+impl PreviewEditorDrag {
+    pub(super) fn is_current(&self, editor: &TimelineEditor) -> bool {
+        self.frame == editor.playhead() && self.edit.is_current(editor)
+    }
+
+    pub(super) fn matches_overlay(&self, overlay: &PreviewEditorOverlay) -> bool {
+        match &self.drag {
+            Drag::Values(value, _) => overlay.handles.iter().any(|handle| {
+                matches!(&handle.target,HandleTarget::Value(current) if current.same_target(value))
+            }),
+            Drag::Path(path, _) => overlay.paths.iter().any(|current| current.target.same_target(&path.target)),
+        }
     }
 }
 
 impl Preview {
-    pub(super) fn begin_editor_drag(
+    pub(super) fn begin_editor_edit(
         &mut self,
-        controls: Vec<PreviewControl>,
-        pointer: Point<Pixels>,
-        composition_units_per_pixel: f32,
+        operation: Operation,
+        screen: Affine,
+        event: &gpui::MouseDownEvent,
         cx: &mut Context<Self>,
     ) {
-        if !composition_units_per_pixel.is_finite() || composition_units_per_pixel <= 0. {
+        let (drag, targets, transform, apply_on_press) = match operation {
+            Operation::Values(value, axes) => {
+                let targets = value.edit_targets(axes).cloned().collect();
+                let transform = screen * value.placement;
+                (Drag::Values(value, axes), targets, transform, false)
+            }
+            Operation::Path(path, command) => {
+                let targets = vec![path.target.clone()];
+                let transform = screen * path.placement;
+                match path.begin(command) {
+                    path::Edit::Click(value) => {
+                        let _ = self.editor.try_update_if_changed(cx, |editor| {
+                            let Some(mut edit) = editor.begin_value_edit(targets) else {
+                                return Ok(false);
+                            };
+                            let result = editor.update_value_edit(&mut edit, &[value]);
+                            editor.finish_history_group();
+                            result
+                        });
+                        return;
+                    }
+                    path::Edit::Drag {
+                        drag,
+                        apply_on_press,
+                    } => (Drag::Path(path, drag), targets, transform, apply_on_press),
+                }
+            }
+        };
+        let inverse = transform.inverse();
+        if !inverse.is_finite() {
             return;
         }
-        let editor = self.editor.read(cx);
-        let mut targets = Vec::new();
-        for control in &controls {
-            let Some(edits) = control.edit_targets(editor) else {
-                return;
-            };
-            targets.extend(edits);
-        }
-        let Some(edit) = editor.begin_value_edit(targets) else {
+        let Some(edit) = self.editor.read(cx).begin_value_edit(targets) else {
             return;
         };
         self.editor_drag = Some(PreviewEditorDrag {
-            controls,
-            pointer,
-            composition_units_per_pixel,
+            drag,
+            frame: self.editor.read(cx).playhead(),
+            start: inverse * vertex(event.position),
+            to_screen: transform,
             edit,
         });
+        if apply_on_press {
+            self.update_handle_drag(event.position, event.modifiers, cx);
+        }
         cx.notify();
     }
 
-    pub(super) fn update_handle_drag(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn update_handle_drag(
+        &mut self,
+        pointer: Point<Pixels>,
+        modifiers: gpui::Modifiers,
+        cx: &mut Context<Self>,
+    ) {
         let Some(origin) = &mut self.editor_drag else {
             return;
         };
-        if !origin.edit.is_current(self.editor.read(cx)) {
+        if !origin.is_current(self.editor.read(cx)) {
             self.end_editor_drag(cx);
             return;
         }
-        let delta = pointer - origin.pointer;
-        let delta = [f32::from(delta.x), f32::from(delta.y)]
-            .map(|value| value * origin.composition_units_per_pixel);
+        let delta = origin.to_screen.inverse() * vertex(pointer) - origin.start;
         let result = self.editor.try_update_if_changed(cx, |editor| {
-            let values = origin
-                .controls
-                .iter()
-                .flat_map(|control| control.scalars().iter().zip(control.values_at(delta)))
-                .map(|(scalar, value)| {
-                    let address = &scalar.address;
-                    let schema = editor.scalar_schema(address)?;
-                    schema.constraints().constrain(&ScalarValue::F32(value))
-                })
-                .collect::<Option<Vec<_>>>();
-            let Some(values) = values else {
-                return Ok(false);
+            let values = match &origin.drag {
+                Drag::Path(_, drag) => {
+                    vec![drag.value(delta, origin.to_screen, operation::independent(modifiers))]
+                }
+                Drag::Values(value, _) => {
+                    let point = value.kind.moved(value.initial, delta);
+                    let values = origin
+                        .edit
+                        .addresses()
+                        .map(|address| {
+                            let component = [point.x, point.y][address.coord().component_index];
+                            editor
+                                .scalar_schema(address)?
+                                .constraints()
+                                .constrain(&ScalarValue::F32(component as f32))
+                        })
+                        .collect::<Option<Vec<_>>>();
+                    let Some(values) = values else {
+                        return Ok(false);
+                    };
+                    values
+                }
             };
             editor.update_value_edit(&mut origin.edit, &values)
         });

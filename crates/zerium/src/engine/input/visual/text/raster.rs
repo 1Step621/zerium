@@ -6,12 +6,10 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::engine::{
     color::{linear_to_srgb, srgb_to_linear},
-    input::{RASTER_CACHE_BYTES, VisualFrame},
-    processing::visual::{
-        RenderSize,
-        scene::text::{RenderError, TextSignature},
-    },
+    input::{MediaError, RasterSize, VisualFrame},
 };
+
+use super::TextSignature;
 
 struct ResolvedFont<'a> {
     id: Option<fontdb::ID>,
@@ -22,36 +20,21 @@ pub(super) fn rasterize(
     font_system: &mut FontSystem,
     swash_cache: &mut SwashCache,
     signature: &TextSignature,
-) -> Result<VisualFrame, RenderError> {
-    let scale_x = signature.target_size.width as f32 / signature.composition_size.width as f32;
-    let scale_y = signature.target_size.height as f32 / signature.composition_size.height as f32;
+) -> Result<VisualFrame, MediaError> {
+    let scale_x = signature.target_size.width as f32 / signature.composition_size.width() as f32;
+    let scale_y = signature.target_size.height as f32 / signature.composition_size.height() as f32;
     let uniform_scale = scale_x.min(scale_y);
     let width = (signature.box_size[0].max(1.) * scale_x).ceil() as u32;
     let height = (signature.box_size[1].max(1.) * scale_y).ceil() as u32;
-    let pixel_count = usize::try_from(width)
-        .ok()
-        .and_then(|width| {
-            usize::try_from(height)
-                .ok()
-                .and_then(|height| width.checked_mul(height))
-        })
-        .filter(|pixels| {
-            pixels
-                .checked_mul(4)
-                .is_some_and(|bytes| bytes <= RASTER_CACHE_BYTES)
-        })
-        .ok_or_else(|| {
-            RenderError::ResourceLimit(format!(
-                "text texture exceeds the {} byte cache working-set limit",
-                RASTER_CACHE_BYTES
-            ))
-        })?;
+    let size = RasterSize { width, height };
+    size.check_allocation()?;
+    let pixel_count = width as usize * height as usize;
     let mut coverage = vec![0_u8; pixel_count];
     glyph_coverage(
         font_system,
         swash_cache,
         signature,
-        RenderSize { width, height },
+        size,
         uniform_scale,
         &mut coverage,
     );
@@ -71,11 +54,11 @@ fn glyph_coverage(
     font_system: &mut FontSystem,
     swash_cache: &mut SwashCache,
     signature: &TextSignature,
-    size: RenderSize,
+    size: RasterSize,
     uniform_scale: f32,
     coverage: &mut [u8],
 ) {
-    let RenderSize { width, height } = size;
+    let RasterSize { width, height } = size;
     let font_size = (signature.font_size * uniform_scale).max(1.);
     let line_height = (font_size * 1.2 + signature.line_spacing * uniform_scale).max(1.);
     let extra_line_height = line_height - font_size * 1.2;

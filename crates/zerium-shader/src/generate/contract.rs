@@ -38,6 +38,14 @@ pub(crate) fn shader_contracts(
     }
 
     for schema in entries.effects() {
+        if !schema
+            .render()
+            .passes()
+            .iter()
+            .any(|pass| pass.shader_module().is_some())
+        {
+            continue;
+        }
         insert_contract(
             &mut contracts,
             schema.id(),

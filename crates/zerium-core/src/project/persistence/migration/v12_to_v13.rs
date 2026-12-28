@@ -52,7 +52,10 @@ pub(super) fn items(
             mut properties,
         } = CaptureItem::deserialize(&*fields).map_err(invalid_format)?;
         let mut changed = false;
-        if let TimelineItemKind::Plugin { schema, .. } = kind.resolve(plugins)? {
+        // Retired spline owners have no render-result inputs.
+        if !super::v14_to_v15::is_spline_item(&kind)
+            && let TimelineItemKind::Plugin { schema, .. } = kind.resolve(plugins)?
+        {
             changed |= freeze_offsets(
                 id,
                 None,
@@ -63,6 +66,9 @@ pub(super) fn items(
             )?;
         }
         for effect in effects {
+            if super::v14_to_v15::is_spline_effect(&effect) {
+                continue;
+            }
             let schema = effect.resolve(plugins)?;
             if let Some(owner) = properties.effects.get_mut(&effect.id()) {
                 changed |= freeze_offsets(

@@ -1,4 +1,4 @@
-//! Decoder affinity follows consumer edges, independently of shared image nodes.
+//! Stream identity follows consumer edges, independently of shared image nodes.
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, OnceLock},
@@ -11,9 +11,9 @@ use crate::engine::{
     processing::visual::scene::{RenderError, RenderNode, SceneNodeId, TextureInputId},
 };
 
-/// Decoder affinity belongs to the consumer's clock, not to the requested pixels.
+/// A placed input and its sampling branch identify a consumer clock.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct DecodeStreamKey {
+pub(crate) struct FrameStreamKey {
     input: TextureInputId,
     branch: Vec<SamplingBranch>,
 }
@@ -24,17 +24,13 @@ pub(crate) struct SamplingBranch {
     pub(crate) effect: EffectInstanceId,
 }
 
-pub(crate) enum SourceFrame {
-    Ready(Arc<VisualFrame>),
-    Media(MediaFrameId),
-    Empty,
-}
+pub(crate) type SourceFrame = Option<FrameId>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct DemandId(usize);
 
 #[derive(Clone, Copy)]
-pub(crate) struct MediaFrameId(usize);
+pub(crate) struct FrameId(usize);
 
 /// Reusing an image always reuses its consumer dependencies, including aliases
 /// that have no render node of their own.
@@ -52,7 +48,7 @@ struct DemandEdge {
 #[derive(Default)]
 pub(crate) struct ImageDemand {
     inputs: Vec<DemandEdge>,
-    media: Vec<MediaFrameId>,
+    frames: Vec<FrameId>,
 }
 
 impl ImageDemand {
@@ -82,18 +78,18 @@ impl ImageDemand {
 }
 
 #[derive(Default)]
-pub(crate) struct MediaDemandGraph {
+pub(crate) struct FrameDemandGraph {
     images: Vec<ImageDemand>,
     sources: Vec<(TextureInputId, FrameRequest)>,
 }
 
 struct FrameBinding {
-    stream: DecodeStreamKey,
+    stream: FrameStreamKey,
     request: FrameRequest,
-    targets: Vec<MediaFrameId>,
+    targets: Vec<FrameId>,
 }
 
-impl MediaDemandGraph {
+impl FrameDemandGraph {
     pub(crate) fn image(&mut self, node: Option<SceneNodeId>, inputs: ImageDemand) -> PlannedImage {
         PlannedImage {
             node,
@@ -107,16 +103,16 @@ impl MediaDemandGraph {
         demand
     }
 
-    pub(crate) fn media(
+    pub(crate) fn request(
         &mut self,
         owner: &mut ImageDemand,
         input: TextureInputId,
         request: FrameRequest,
-    ) -> SourceFrame {
-        let id = MediaFrameId(self.sources.len());
+    ) -> FrameId {
+        let id = FrameId(self.sources.len());
         self.sources.push((input, request));
-        owner.media.push(id);
-        SourceFrame::Media(id)
+        owner.frames.push(id);
+        id
     }
 
     fn bindings(
@@ -135,9 +131,9 @@ impl MediaDemandGraph {
                 continue;
             }
             let image = &self.images[id.0];
-            for &frame in &image.media {
+            for &frame in &image.frames {
                 let (input, request) = &self.sources[frame.0];
-                let stream = DecodeStreamKey {
+                let stream = FrameStreamKey {
                     input: input.clone(),
                     branch: branch.clone(),
                 };
@@ -161,7 +157,7 @@ impl MediaDemandGraph {
                     samples += 1;
                     if branch.len() > max_depth || samples > max_samples {
                         return Err(RenderError::ResourceLimit(
-                            "media demand exceeds temporal limits".into(),
+                            "frame demand exceeds temporal limits".into(),
                         ));
                     }
                 }
@@ -175,14 +171,14 @@ impl MediaDemandGraph {
     }
 
     /// Plan and validate every consumer path before invoking any decoder.
-    /// Media slots have their own identity; they do not index render nodes.
+    /// Frame slots have their own identity; they do not index render nodes.
     pub(crate) fn bind<E: From<RenderError>>(
         mut self,
         root: ImageDemand,
         nodes: Vec<RenderNode<SourceFrame>>,
         max_depth: usize,
         max_samples: usize,
-        mut frame_for: impl FnMut(DecodeStreamKey, FrameRequest) -> Result<Option<Arc<VisualFrame>>, E>,
+        mut frame_for: impl FnMut(FrameStreamKey, FrameRequest) -> Result<Option<Arc<VisualFrame>>, E>,
     ) -> Result<Vec<RenderNode>, E> {
         let root = self.push_demand(root);
         let bindings = self.bindings(root, max_depth, max_samples)?;
@@ -207,12 +203,10 @@ impl MediaDemandGraph {
         Ok(nodes
             .into_iter()
             .map(|node| {
-                node.map_frame(|source| match source {
-                    SourceFrame::Ready(frame) => frame,
-                    SourceFrame::Media(id) => {
-                        frames[id.0].clone().unwrap_or_else(|| transparent.clone())
-                    }
-                    SourceFrame::Empty => transparent.clone(),
+                node.map_frame(|source| {
+                    source
+                        .and_then(|id| frames[id.0].clone())
+                        .unwrap_or_else(|| transparent.clone())
                 })
             })
             .collect())

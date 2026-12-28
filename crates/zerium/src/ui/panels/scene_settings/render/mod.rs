@@ -27,6 +27,7 @@ fn scalar_type_label(value: &ScalarPropertyType) -> String {
         ScalarPropertyType::U32 => t!("args.unsigned_integer"),
         ScalarPropertyType::Bool => t!("args.boolean"),
         ScalarPropertyType::Color => t!("args.color"),
+        ScalarPropertyType::Path => t!("args.path"),
         ScalarPropertyType::String => t!("args.string"),
         ScalarPropertyType::File => t!("args.file"),
         ScalarPropertyType::Enum(_) => t!("args.enum"),
@@ -180,7 +181,7 @@ impl SceneSettings {
             });
         };
         let input = match default {
-            ScalarValue::String(value) => {
+            ScalarValue::String(value) | ScalarValue::Path(value) => {
                 let id = ControlId::ArgumentDefault(argument_id.to_owned());
                 string_input(
                     key,

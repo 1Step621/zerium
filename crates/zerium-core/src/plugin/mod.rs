@@ -11,10 +11,10 @@ pub use abi::{PropertyLayout, PropertyLayoutField, ShaderComponent, ShaderScalar
 pub use registry::{PluginEntries, PluginRegistry};
 pub use schema::{
     PluginManifest, ShaderSchema,
-    bounds::{OutputBoundsSchema, program_context},
+    bounds::{OffsetSchema, OutputBoundsSchema, ProgramContext, program_context},
     capability::{
-        AudioCapability, MAX_DECIMAL_PLACES, MAX_TEXTURE_INPUTS, RenderResultView, TextStyle,
-        TextureInput,
+        AudioCapability, MAX_DECIMAL_PLACES, MAX_TEXTURE_INPUTS, PathStyle, RenderResultView,
+        TextStyle, TextureInput,
     },
     editor::EditorCapability,
     effect::{

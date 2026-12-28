@@ -2,16 +2,27 @@
 
 [Architecture](README.md) · [Editing](editing.md) · **Rendering** · [Media and export](media.md) · [Runtime](runtime.md)
 
-Preview and export share [`engine/processing/visual`](../../crates/zerium/src/engine/processing/visual/):
+Preview and export use [visual inputs](../../crates/zerium/src/engine/input/visual/)
+to supply frames and [visual processing](../../crates/zerium/src/engine/processing/visual/)
+to plan and render scenes.
 
 ```mermaid
 flowchart LR
-    Timeline[TimelineSnapshot] --> Evaluate[SceneEvaluator]
+    Timeline[TimelineSnapshot] --> Evaluate[RenderScene::evaluate]
     Evaluate --> Images[Image dependencies]
-    Evaluate --> Demand[Consumer decode dependencies]
+    Evaluate --> Demand[Frame demand]
     Images --> Bind[Bind source frames]
-    Demand --> Bind
-    Frames[VisualFrame] --> Bind
+    Demand --> Request[FrameRequest]
+    Request --> Producer[FrameProducer]
+    Producer --> Image[ImageProducer]
+    Producer --> Video[VideoProducer]
+    Producer --> Text[TextProducer]
+    Producer --> Path[PathProducer]
+    Image --> Frames[VisualFrame]
+    Video --> Frames
+    Text --> Frames
+    Path --> Frames
+    Frames --> Bind
     Bind --> Graph[RenderScene / logical DAG]
     Graph --> Plan[ExecutionPlan]
     Plan --> Session[RenderSession]
@@ -21,7 +32,7 @@ flowchart LR
 
 ## Scene evaluation and render planning
 
-`SceneEvaluator` builds image dependencies from the requested output backward.
+`RenderScene::evaluate` builds image dependencies from the requested output backward.
 An image request names a stable scene-instance path, an output or a boundary
 before an `EffectInstanceId`, an absolute item-local time, and a raster scale.
 Ordinary effects request their upstream image at the same time. Sampling effects
@@ -54,11 +65,11 @@ Each scene node stores the resolved scale once, including its input requirements
 item, effect, and composition contents do not retain separate copies.
 See [Sampling one image](../plugin/rendering.md#sampling-one-image) for time mapping.
 
-Image planning builds a separate demand DAG for decoder scheduling. Image keys
-describe pixel dependencies; demand edges retain each sampling consumer's decoder
-branch, even when consumers share an image. Planning validates temporal depth and
-sample limits before invoking decoders. Traversing demand produces deduplicated
-source requests; preview or export supplies frames to bind the image graph.
+Image planning builds a separate demand DAG for frame scheduling. Demand edges
+retain each consumer's sampling branch even when consumers share an image.
+Planning validates temporal depth and sample limits before requesting pixels.
+Traversing demand produces deduplicated `FrameRequest` values for media decoding
+or CPU rasterization. Preview or export supplies frames to bind the image graph.
 See [Media and export](media.md#preview) for stream identity and scheduling.
 
 Plugin validation provides WGSL, its entry points, and pipeline constants.
@@ -91,8 +102,7 @@ has a fixed output dynamic range. For SDR, the native frame pass maps HDR video
 luminance with the Reinhard curve and reduces out-of-gamut chroma toward gray
 before premultiplication and compositing. SDR layers and HDR exports bypass
 this step. The shared upload retains the original linear highlights.
-Images and text enter
-as straight sRGB. Raster downscaling filters linear, premultiplied color a row at
+Images and generated textures enter as straight sRGB. Raster downscaling filters linear, premultiplied color a row at
 a time, without retaining a float copy of the source image.
 Item effects run before blending into the parent; scene-instance effects run
 after their children are composited.
@@ -104,17 +114,38 @@ logical bounds. Scene boundaries do not clip content; final output and camera
 views do. Every intermediate surface must fit the GPU texture limit, including
 effects on groups with widely separated children.
 
-Images pair textures with logical bounds, raster coverage, and density. Native
-media and text use renderer-owned image nodes; plugin shaders sample them through
-generated interfaces. The text cache owns shaping, font fallback, glyph resources,
-and bounded frame reuse. See the [shader contract](../plugin/rendering.md) for
-coordinates and sampling functions.
+A translation lives on the reference to an image. Planning maps the requested
+area back into the producer's coordinates. The consumer adds the offset to
+both the logical bounds and the raster rectangle. This keeps the producer's
+texture reusable across placements. The consumer's cache key includes the
+offset of each input. Translation creates no raster task.
+
+Images pair textures with logical bounds, raster coverage, and density. Media,
+paths, text, and numbers all use renderer-owned image nodes. Plugin shaders
+sample them through [generated interfaces](../plugin/rendering.md).
+
+[`FrameSource`](../../crates/zerium/src/engine/input/visual/request.rs)
+holds an image, video, text, or path signature. Numbers use the text
+signature after formatting.
+[`FrameProducer`](../../crates/zerium/src/engine/input/visual/producer.rs)
+dispatches each signature to its producer with a `FrameContext` providing
+source time, GPU access, cancellation and the session's completed image cache.
+Worker affinity determines which producer state survives between requests.
+
+Image, text and path producers share a [frame cache](media.md#reader-contracts)
+across placements. Media signatures include the asset revision. Generated
+signatures include sampled content, style, and resolution.
+[`PathProducer`](../../crates/zerium/src/engine/input/visual/path/mod.rs)
+retains normalized geometry keyed by SVG path data. Partial strokes compute
+segment lengths on first use.
+[`TextProducer`](../../crates/zerium/src/engine/input/visual/text/mod.rs)
+initializes the font system on demand and keeps a separate glyph cache.
 
 ## GPU resources
 
 [`RenderRuntime`](../../crates/zerium/src/app/rendering.rs) selects GPU devices and
 creates preview and export sessions. `RenderDevice` owns pipeline lookup, pass
-encoding, and texture uploads. An effect pass ID selects one raster or compute
+encoding, and texture uploads. A shader pass ID selects one raster or compute
 pipeline. Each uploaded frame texture keeps its bind group for reuse. Each
 `RenderSession` owns its mutable resources in one `RenderState`; planning, input
 preparation, submission, and recycling use the same session lock. Preview and export use separate sessions.

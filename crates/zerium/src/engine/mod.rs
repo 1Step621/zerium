@@ -4,6 +4,7 @@ mod color;
 pub(crate) mod input;
 pub(crate) mod output;
 pub(crate) mod processing;
+pub(crate) mod svg;
 
 use std::{
     sync::{

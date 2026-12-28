@@ -24,7 +24,7 @@ use crate::{
     engine::processing::{
         CalculationPolicy,
         audio::metering::AudioLevelSampler,
-        visual::{RenderError, RenderScene, RenderSize, SceneEvaluator},
+        visual::{RenderError, RenderScene, RenderSize},
     },
     ui::{panels::selection::InspectorSelection, workspace::notifications::UiNotifications},
 };
@@ -63,7 +63,6 @@ pub(crate) struct Preview {
     seekbar: Entity<SliderState>,
     surface: Option<WgpuSurfaceHandle>,
     render_runtime: Entity<RenderRuntime>,
-    scene_evaluator: SceneEvaluator,
     error: Option<SharedString>,
     frame_error: Option<SharedString>,
     rendered_frame: Option<RenderedFrame>,
@@ -126,7 +125,6 @@ impl Preview {
             }
             this.cancel_color_pick(window, cx);
             this.session_id = session_id;
-            this.scene_evaluator = SceneEvaluator::new(CalculationPolicy::Fallback);
             this.error = None;
             this.frame_error = None;
             this.rendered_frame = None;
@@ -193,7 +191,6 @@ impl Preview {
             seekbar,
             surface,
             render_runtime,
-            scene_evaluator: SceneEvaluator::new(CalculationPolicy::Fallback),
             error: None,
             frame_error: None,
             rendered_frame: None,
@@ -335,14 +332,16 @@ impl Preview {
         self.frame_scheduler.begin_frame_demand();
         let timeline = self.editor.read(cx).preview_snapshot();
         let playback = &mut self.frame_scheduler;
-        let scene =
-            self.scene_evaluator
-                .evaluate(&timeline, render_time, size, |stream, request| {
-                    Ok::<_, RenderError>(playback.request_frame(stream, request))
-                });
+        let scene = RenderScene::evaluate(
+            &timeline,
+            render_time,
+            size,
+            CalculationPolicy::Fallback,
+            |stream, request| Ok::<_, RenderError>(playback.request_frame(stream, request)),
+        );
         let snapshot = playback.finish_frame_demand();
         // Reconcile workers and status even when image planning fails. Planning
-        // publishes no media requests until the complete image graph is valid.
+        // publishes no frame requests until the complete image graph is valid.
         self.handle_frame_status(&snapshot, cx);
         Ok((scene?, snapshot))
     }

@@ -3,6 +3,7 @@ mod ordinals_to_v12;
 mod rows_to_v12;
 mod v12_to_v13;
 mod v13_to_v14;
+mod v14_to_v15;
 mod v1_to_v2;
 mod v2_to_v5;
 mod v4_to_v5;
@@ -10,6 +11,8 @@ mod v5_to_v6;
 mod v6_to_v7;
 mod v7_to_v8;
 mod v8_to_v9;
+
+pub use v14_to_v15::migrate_spline_defaults;
 
 use std::collections::HashMap;
 
@@ -79,7 +82,7 @@ pub(super) fn clipboard<'a>(
     let header: Header = serde_json::from_str(source).map_err(invalid_clipboard)?;
     let policy = match header.format.as_str() {
         TIMELINE_CLIPBOARD_FORMAT => return Ok(CurrentJson::Text(source)),
-        "zerium/timeline-items/v10" => None,
+        "zerium/timeline-items/v11" | "zerium/timeline-items/v10" => None,
         "zerium/timeline-items/v9" => Some(rows_to_v12::RowPolicy::Complete),
         "zerium/timeline-items/v8" => Some(rows_to_v12::RowPolicy::RepairGaps),
         _ => {
@@ -92,7 +95,10 @@ pub(super) fn clipboard<'a>(
     if let Some(policy) = policy {
         rows_to_v12::items(file.get_mut("items"), plugins, arguments, policy)?;
     }
-    v12_to_v13::items(file.get_mut("items"), plugins)?;
+    if header.format != "zerium/timeline-items/v11" {
+        v12_to_v13::items(file.get_mut("items"), plugins)?;
+    }
+    v14_to_v15::items(file.get_mut("items"))?;
     file.insert("format".into(), Value::from(TIMELINE_CLIPBOARD_FORMAT));
     Ok(CurrentJson::Value(Value::Object(file)))
 }
@@ -144,6 +150,7 @@ impl Migration<'_> {
             10 | 11 => (12, rows_to_v12::migrate),
             12 => (13, v12_to_v13::migrate),
             13 => (14, v13_to_v14::migrate),
+            14 => (15, v14_to_v15::migrate),
             version => return Err(unsupported_version(version)),
         })
     }

@@ -10,5 +10,5 @@ pub(crate) use self::{
         session::{OutputRange, RenderSession, VideoFrameUploader},
         texture_2d,
     },
-    scene::{DecodeStreamKey, RenderError, RenderScene, RenderSize, SceneEvaluator},
+    scene::{FrameStreamKey, RenderError, RenderScene, RenderSize},
 };

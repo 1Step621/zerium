@@ -4,7 +4,7 @@ use crate::engine::{
     processing::visual::{
         RenderError, RenderScene,
         gpu::device::{EffectPipeline, RenderDevice},
-        scene::{RenderEffectPassKind, RenderNodeContent},
+        scene::{RenderEffectPass, RenderEffectPassKind, RenderNodeContent},
     },
 };
 
@@ -53,7 +53,11 @@ impl RenderDevice {
                     continue;
                 }
             };
-            for pass in &effect.passes {
+            for pass in effect
+                .passes
+                .iter()
+                .filter_map(RenderEffectPass::shader_pass)
+            {
                 let registered = matches!(
                     (&pass.kind, self.effect_pipelines.get(&pass.shader)),
                     (

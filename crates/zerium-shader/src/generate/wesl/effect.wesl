@@ -34,10 +34,6 @@ fn pixel_position(pixel: vec2<i32>) -> vec2<f32> {
     return uv_to_position((vec2<f32>(pixel) + vec2(0.5)) / vec2<f32>(_pass_state.output_size));
 }
 
-fn reference_uv(position: vec2<f32>) -> vec2<f32> {
-    return (position - _pass_state.bounds_min) / max(_pass_state.bounds_size, vec2(0.000001));
-}
-
 fn uv_inside(uv: vec2<f32>) -> bool {
     return all(uv >= vec2(0.0)) && all(uv <= vec2(1.0));
 }

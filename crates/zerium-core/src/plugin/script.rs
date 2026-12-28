@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
     plugin::ScriptError,
-    property::{MAX_STRING_BYTES, ScalarPropertyType, ScalarValue},
+    property::{MAX_STRING_BYTES, ScalarPropertyType, ScalarValue, path},
 };
 
 fn engine() -> &'static Engine {
@@ -32,6 +32,8 @@ fn engine() -> &'static Engine {
         engine.register_fn("rgba", |r: f64, g: f64, b: f64, a: f64| -> Array {
             [r, g, b, a].into_iter().map(Dynamic::from_float).collect()
         });
+        engine.register_type_with_name::<ScriptPath>("Path");
+        engine.register_fn("point_at", ScriptPath::point_at);
         crate::plugin::register_script_functions(&mut engine);
         engine
     })
@@ -96,6 +98,35 @@ impl<'de> Deserialize<'de> for Script {
     }
 }
 
+#[derive(Clone)]
+struct ScriptPath(Arc<str>);
+
+impl ScriptPath {
+    fn point_at(
+        &mut self,
+        progress: Dynamic,
+        width: Dynamic,
+        height: Dynamic,
+    ) -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+        let [progress, width, height] = [progress, width, height]
+            .map(|value| number(&value).map_err(|error| error.to_string()));
+        let offset =
+            path::offset_at(&self.0, progress?, width?, height?).ok_or("invalid path geometry")?;
+        Ok(point(offset.x, offset.y))
+    }
+}
+
+pub(super) fn point(x: f64, y: f64) -> Dynamic {
+    Dynamic::from_map(
+        [
+            ("x".into(), Dynamic::from_float(x)),
+            ("y".into(), Dynamic::from_float(y)),
+        ]
+        .into_iter()
+        .collect(),
+    )
+}
+
 pub fn to_dynamic(value: &ScalarValue) -> Dynamic {
     match value {
         ScalarValue::F32(x) => Dynamic::from_float(f64::from(*x)),
@@ -103,6 +134,7 @@ pub fn to_dynamic(value: &ScalarValue) -> Dynamic {
         ScalarValue::U32(x) | ScalarValue::Enum(x) => Dynamic::from_int(i64::from(*x)),
         ScalarValue::Bool(x) => Dynamic::from_bool(*x),
         ScalarValue::String(x) => Dynamic::from(x.clone()),
+        ScalarValue::Path(data) => Dynamic::from(ScriptPath(Arc::from(data.as_str()))),
         ScalarValue::Color(x) => Dynamic::from_array(
             x.iter()
                 .map(|x| Dynamic::from_float(f64::from(*x)))

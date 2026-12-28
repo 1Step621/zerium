@@ -97,6 +97,18 @@ impl ValueEditTarget {
         }
     }
 
+    /// Compare the addressed key across drag updates, ignoring its changing value
+    /// and the revision at which its edit plan was resolved.
+    pub fn same_target(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Property(a), Self::Property(b)) => a == b,
+            (Self::Animation(a), Self::Animation(b)) => {
+                a.address == b.address && a.index == b.index
+            }
+            _ => false,
+        }
+    }
+
     /// Only constants and authored keys can be changed by a value edit.
     fn value<'a>(&self, editor: &'a TimelineEditor) -> Option<&'a ScalarValue> {
         match self {
@@ -137,6 +149,11 @@ pub struct ValueEdit {
 }
 
 impl ValueEdit {
+    /// Addresses in the order expected by `update_value_edit`.
+    pub fn addresses(&self) -> impl Iterator<Item = &ScalarAddress> {
+        self.targets.iter().map(ValueEditTarget::address)
+    }
+
     /// Read the current value of a target resolved when this operation began.
     pub fn value<'a>(&self, editor: &'a TimelineEditor, index: usize) -> Option<&'a ScalarValue> {
         self.is_current(editor).then_some(())?;

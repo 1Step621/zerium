@@ -1,4 +1,4 @@
-//! Media input discovery, decoding, and worker failures.
+//! Media discovery, decoding and frame generation failures.
 use thiserror::Error;
 
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
@@ -11,8 +11,8 @@ pub(crate) enum MediaError {
     ReaderUnavailable(String),
     #[error("{0}")]
     External(String),
-    #[error("Media decoder worker terminated unexpectedly")]
-    WorkerStopped,
+    #[error("{0}")]
+    ResourceLimit(String),
     #[error("Operation was cancelled")]
     Cancelled,
 }

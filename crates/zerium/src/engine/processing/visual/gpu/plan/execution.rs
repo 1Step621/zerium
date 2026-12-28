@@ -13,7 +13,8 @@ use crate::engine::{
             PROPERTY_WORD_SIZE,
             device::interface::{GpuItem, GpuPass, GpuSurface},
             plan::{
-                ImageInput, NodeIdentityCache, PassKind, RenderGraph, RenderNodeId, RenderNodeKind,
+                ImageInput, NodeIdentityCache, PassKind, Placed, PlacedNode, RenderGraph,
+                RenderNodeId, RenderNodeKind,
                 surfaces::{RenderRequest, SurfaceKey, SurfaceOutput, SurfaceRaster},
             },
             surface_size_bytes,
@@ -58,11 +59,13 @@ impl SurfaceId {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+pub(crate) type PlacedSurface = Placed<SurfaceId>;
+
+#[derive(Debug)]
 pub(crate) enum ExecutionCommand {
     Render(SurfaceId),
     Composite {
-        source: SurfaceId,
+        source: PlacedSurface,
         blend_mode: BlendMode,
     },
     /// The last consumer has been encoded; this allocation may now be overwritten.
@@ -81,20 +84,20 @@ pub(crate) enum RasterOperation {
     Item {
         shader: ItemShaderId,
         instance: u32,
-        images: Vec<(ImageBinding, SurfaceId)>,
+        images: Vec<(ImageBinding, PlacedSurface)>,
         uniform: GpuSurface,
     },
     Pass {
         shader: EffectShaderId,
         kind: PassKind,
-        images: Vec<(ImageBinding, SurfaceId)>,
+        images: Vec<(ImageBinding, PlacedSurface)>,
         uniform: GpuPass,
     },
     Composite {
-        children: Vec<(BlendMode, SurfaceId)>,
+        children: Vec<(BlendMode, PlacedSurface)>,
     },
     View {
-        input: SurfaceId,
+        input: PlacedSurface,
         view: RenderView,
     },
 }
@@ -111,10 +114,12 @@ impl RasterOperation {
     fn dependencies(&self) -> Vec<SurfaceId> {
         let mut ids = match self {
             Self::Item { images, .. } | Self::Pass { images, .. } => {
-                images.iter().map(|(_, id)| *id).collect()
+                images.iter().map(|(_, surface)| surface.id).collect()
             }
-            Self::Composite { children } => children.iter().map(|(_, id)| *id).collect(),
-            Self::View { input, .. } => vec![*input],
+            Self::Composite { children } => {
+                children.iter().map(|(_, surface)| surface.id).collect()
+            }
+            Self::View { input, .. } => vec![input.id],
             Self::Clear => Vec::new(),
         };
         // Binding the same image twice still constitutes one consumer operation.
@@ -248,14 +253,14 @@ impl ExecutionPlanner<'_> {
         &mut self,
         images: &[ImageInput],
         grid: RasterGrid,
-    ) -> Result<Vec<(ImageBinding, SurfaceId)>, RenderError> {
+    ) -> Result<Vec<(ImageBinding, PlacedSurface)>, RenderError> {
         images
             .iter()
             .map(|image| {
                 let input = self.request(
                     image.node,
                     RenderRequest {
-                        bounds: self.graph.nodes[image.node.index()].bounds,
+                        bounds: image.node.bounds(&self.graph.nodes),
                         grid,
                     },
                 )?;
@@ -312,8 +317,6 @@ impl ExecutionPlanner<'_> {
                     surface_min,
                     surface_size,
                     output_size: [size.width, size.height],
-                    bounds_min: description.bounds.min.map(|value| value as f32),
-                    bounds_size: description.bounds.extent().map(|v| v as f32),
                 };
                 RasterOperation::Pass {
                     shader: pass.shader.clone(),
@@ -329,8 +332,9 @@ impl ExecutionPlanner<'_> {
                 };
                 let mut inputs = Vec::new();
                 for child in children {
-                    if self.graph.nodes[child.node.index()]
-                        .bounds
+                    if child
+                        .node
+                        .bounds(&self.graph.nodes)
                         .intersection(request.bounds)
                         .is_some()
                     {
@@ -359,6 +363,21 @@ impl ExecutionPlanner<'_> {
     }
 
     fn request(
+        &mut self,
+        node: PlacedNode,
+        request: RenderRequest,
+    ) -> Result<PlacedSurface, RenderError> {
+        // Keep the producer's pixel grid stable. Only the requested coverage
+        // moves back into its coordinate space; filtering happens at consumption.
+        let bounds = request.bounds.translated(node.offset.map(|v| -v));
+        let id = self.surface(node.id, RenderRequest { bounds, ..request })?;
+        Ok(Placed {
+            id,
+            offset: node.offset,
+        })
+    }
+
+    fn surface(
         &mut self,
         node: RenderNodeId,
         request: RenderRequest,
@@ -459,7 +478,7 @@ impl ExecutionPlan {
     fn reads(&self, command: &ExecutionCommand) -> Vec<SurfaceId> {
         match command {
             ExecutionCommand::Render(id) => self.surfaces[id.index()].dependencies(),
-            ExecutionCommand::Composite { source, .. } => vec![*source],
+            ExecutionCommand::Composite { source, .. } => vec![source.id],
             ExecutionCommand::Release(_) | ExecutionCommand::Retain { .. } => Vec::new(),
         }
     }
@@ -485,7 +504,7 @@ impl ExecutionPlan {
                 }
             }
             if let ExecutionCommand::Composite { source, .. } = &command {
-                usage[source.index()].root = true;
+                usage[source.id.index()].root = true;
             }
             self.commands.push(command);
         }

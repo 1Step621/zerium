@@ -1,21 +1,27 @@
-//! Preview demand and decode-worker scheduling for the application.
+//! Schedule visible frame requests and publish results on the UI thread.
 mod demand;
+mod selection;
 mod worker;
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
-use self::{demand::FrameDemand, worker::DecodeWorker};
+use self::{demand::FrameDemand, worker::FrameWorker};
 use crate::engine::{
-    input::{DecodedFrame, FrameRequest, MediaError, VisualFrame},
-    processing::visual::{DecodeStreamKey, VideoFrameUploader},
+    input::{DecodedFrame, FrameCache, FrameRequest, VisualFrame, WorkerAffinity},
+    processing::visual::{FrameStreamKey, RenderError, VideoFrameUploader},
 };
 
+type WorkerKey = WorkerAffinity<FrameStreamKey>;
+
 pub(crate) struct PreviewFrameEvent {
+    key: WorkerKey,
     generation: u64,
-    stream: DecodeStreamKey,
-    result: Result<DecodedFrame, MediaError>,
+    result: Result<DecodedFrame, RenderError>,
 }
 
 pub(crate) struct PreviewFrameStatus {
@@ -26,8 +32,9 @@ pub(crate) struct PreviewFrameStatus {
 
 pub(crate) struct PreviewFrameScheduler {
     uploader: Option<Arc<VideoFrameUploader>>,
+    cache: FrameCache,
     demand: FrameDemand,
-    workers: HashMap<DecodeStreamKey, DecodeWorker>,
+    workers: HashMap<WorkerKey, FrameWorker>,
     stopping: Vec<std::thread::JoinHandle<()>>,
     next_generation: u64,
     events: UnboundedSender<PreviewFrameEvent>,
@@ -41,7 +48,8 @@ impl PreviewFrameScheduler {
         (
             Self {
                 uploader: uploader.map(Arc::new),
-                demand: FrameDemand::new(),
+                cache: FrameCache::default(),
+                demand: FrameDemand::default(),
                 workers: HashMap::new(),
                 stopping: Vec::new(),
                 next_generation: 0,
@@ -52,106 +60,98 @@ impl PreviewFrameScheduler {
     }
 
     pub(crate) fn begin_frame_demand(&mut self) {
-        self.demand.begin_frame_demand();
+        self.demand.begin();
     }
 
     pub(crate) fn request_frame(
         &mut self,
-        stream: DecodeStreamKey,
+        stream: FrameStreamKey,
         request: FrameRequest,
     ) -> Option<Arc<VisualFrame>> {
-        self.demand.request_frame(stream, request)
+        self.demand.request(stream, request.for_preview())
     }
 
     pub(crate) fn needs_redraw(&self) -> bool {
-        self.demand.needs_redraw()
+        self.demand.dirty
     }
 
     pub(crate) fn finish_frame_demand(&mut self) -> PreviewFrameStatus {
-        let active = self.demand.finish();
+        self.demand.finish();
         self.stopping.retain(|thread| !thread.is_finished());
-        for (stream, mut worker) in self
+        for (_, worker) in self
             .workers
-            .extract_if(|stream, worker| !active.contains(stream) || worker.is_finished())
+            .extract_if(|key, _| !key.is_shared() && !self.demand.uses(key))
         {
-            if active.contains(&stream)
-                && let Some(request) = worker.unfinished_request()
-            {
-                self.demand
-                    .publish(&stream, request, Err(MediaError::WorkerStopped));
-            }
             self.stopping.push(worker.stop());
         }
-        for stream in active {
-            self.decode_stream_if_needed(&stream);
-        }
+        self.schedule();
         self.demand.snapshot()
     }
 
     pub(crate) fn handle_event(&mut self, event: PreviewFrameEvent) -> PreviewFrameStatus {
-        let PreviewFrameEvent {
-            stream,
-            generation,
-            result,
-        } = event;
-        if let Some(request) = self
+        if let Some(job) = self
             .workers
-            .get_mut(&stream)
-            .and_then(|worker| worker.complete(generation))
+            .get_mut(&event.key)
+            .and_then(|worker| worker.complete(event.generation))
         {
-            if matches!(result, Err(MediaError::WorkerStopped)) {
-                self.stop_worker(&stream);
-            }
-            self.demand.publish(&stream, request, result);
-            self.decode_stream_if_needed(&stream);
+            self.demand.publish(job, event.result);
+            self.schedule();
         }
         self.demand.snapshot()
     }
 
-    fn worker_for(&mut self, stream: &DecodeStreamKey) -> Result<&mut DecodeWorker, MediaError> {
+    fn schedule(&mut self) {
+        // Re-evaluate all consumers after publication. A request shared by
+        // independent clocks runs once even while its pixels are still pending.
+        let mut pending = self
+            .workers
+            .values()
+            .filter_map(FrameWorker::pending)
+            .cloned()
+            .collect::<HashSet<_>>();
+        for key in self.demand.affinities().cloned().collect::<Vec<_>>() {
+            let mut cursor = match self.workers.get(&key) {
+                Some(worker) if worker.pending().is_some() => continue,
+                Some(worker) if key.is_shared() => worker.cursor,
+                _ => 0,
+            };
+            while let Some(job) = self.demand.next_job(&key, &mut cursor, &pending) {
+                self.next_generation = self.next_generation.wrapping_add(1);
+                let generation = self.next_generation;
+                let worker = match self.worker_for(&key) {
+                    Ok(worker) => worker,
+                    Err(error) => {
+                        self.demand.publish(job, Err(error));
+                        continue;
+                    }
+                };
+                worker.cursor = cursor;
+                pending.insert(job.request.clone());
+                match worker.start(generation, job) {
+                    Ok(()) => break,
+                    Err(job) => {
+                        let worker = self.workers.remove(&key).expect("worker just started");
+                        self.stopping.push(worker.stop());
+                        self.demand.publish(
+                            job,
+                            Err(RenderError::Backend("Preview frame worker stopped".into())),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn worker_for(&mut self, key: &WorkerKey) -> Result<&mut FrameWorker, RenderError> {
         use std::collections::hash_map::Entry;
-        match self.workers.entry(stream.clone()) {
+        match self.workers.entry(key.clone()) {
             Entry::Occupied(entry) => Ok(entry.into_mut()),
-            Entry::Vacant(entry) => Ok(entry.insert(DecodeWorker::spawn(
-                stream.clone(),
+            Entry::Vacant(entry) => Ok(entry.insert(FrameWorker::spawn(
+                key.clone(),
+                self.cache.clone(),
                 self.uploader.clone(),
                 self.events.clone(),
             )?)),
-        }
-    }
-
-    fn decode_stream_if_needed(&mut self, stream: &DecodeStreamKey) {
-        // Keep one outstanding decode. Publish its result before scheduling from
-        // the latest visible demand, without cancelling work on every movement.
-        if self
-            .workers
-            .get(stream)
-            .is_some_and(|worker| worker.is_pending())
-        {
-            return;
-        }
-        let Some(requested) = self.demand.next_request(stream) else {
-            return;
-        };
-        self.next_generation = self.next_generation.wrapping_add(1);
-        let generation = self.next_generation;
-        let worker = match self.worker_for(stream) {
-            Ok(worker) => worker,
-            Err(error) => {
-                self.demand.publish(stream, requested, Err(error));
-                return;
-            }
-        };
-        if !worker.decode(generation, requested.clone()) {
-            self.stop_worker(stream);
-            self.demand
-                .publish(stream, requested, Err(MediaError::WorkerStopped));
-        }
-    }
-
-    fn stop_worker(&mut self, stream: &DecodeStreamKey) {
-        if let Some(worker) = self.workers.remove(stream) {
-            self.stopping.push(worker.stop());
         }
     }
 
@@ -162,6 +162,7 @@ impl PreviewFrameScheduler {
 
     pub(crate) fn reset(&mut self) {
         self.stop_all();
+        self.cache = FrameCache::default();
         self.demand.reset();
     }
 
@@ -173,12 +174,12 @@ impl PreviewFrameScheduler {
 
 impl Drop for PreviewFrameScheduler {
     fn drop(&mut self) {
-        // Seeking and resetting must stay non-blocking. At shutdown, let every
-        // decoder release its GPU resources before the driver is unloaded.
+        // Resetting stays non-blocking. At shutdown, release GPU resources
+        // before the driver is unloaded.
         self.stop_all();
         for thread in self.stopping.drain(..) {
             if thread.join().is_err() {
-                log::warn!("Preview decode worker panicked during shutdown");
+                log::warn!("Preview frame worker panicked during shutdown");
             }
         }
     }

@@ -32,9 +32,10 @@ import package::generated::shape::{ZeriumProps, props};
 | `package::generated::host::temporal` | Sample information via `info` |
 
 Common math and color helpers live in `package::generated::support::util`.
-The `_internal` namespace is private. Each owner has one property module at
+The `_internal` namespace is private. Each shader owner has a property module at
 `package::generated::<entity_id>` and an image module per named input at
-`package::generated::<entity_id>::inputs::<input_id>`.
+`package::generated::<entity_id>::inputs::<input_id>`. Effects composed solely
+of `sample` and `translate` passes have no generated WESL modules.
 
 Module paths follow the source directory: `filters::blur` resolves to
 `filters/blur.wesl`; imports within the bundle start with `package::`.
@@ -42,7 +43,8 @@ The top-level `generated` namespace is reserved. Item and effect IDs must be
 distinct across both kinds; entity IDs, input IDs, and module components must be
 non-reserved WGSL identifiers.
 
-Regenerate after changing IDs, property types, the order or membership of
+Regenerate after adding or removing a shader, changing IDs, property types,
+the order or membership of
 `render.properties`, input order, owner kind, or the host API. Labels, defaults,
 enum choices, and array length limits do not require regeneration.
 
@@ -57,7 +59,7 @@ A shader without shader-visible properties has no `ZeriumProps` or `props`.
 Tuples use fields `v0`, `v1`, and so on. Arrays use `properties.<id>_len` and
 `get_<id>(properties, index)`, imported from the owner's module.
 
-Files and strings have no shader fields; input capabilities turn their content
+Files, strings and paths have no shader fields. Input capabilities turn their content
 into textures. Mixed tuples preserve the other scalars' original `vN` indices.
 Properties and arrays containing only CPU values are omitted.
 
@@ -75,10 +77,10 @@ not bind textures or samplers.
 
 ## Render surfaces and bounds
 
-Items declare `render.shader` and `render.bounds`; effects declare ordered
-`render.passes` with bounds per pass. Both may declare `render.inputs`. Items
-without visual output can omit `render`. Item `vertex_count` defaults to six;
-effect `render.scale` defaults to one.
+Items declare `render.shader` and `render.bounds`. Effects declare ordered
+`render.passes` with bounds on each shader pass. Both may declare `render.inputs`.
+Items without visual output can omit `render`. Item `vertex_count` defaults to
+six and effect `render.scale` defaults to one.
 
 Bounds describe logical content in composition pixels, independently of texture
 resolution. Scene bounds are the union of children; scene boundaries do not clip
@@ -130,6 +132,26 @@ pass uses the union of available samples for its bounds inputs; later passes use
 the reduced image as `source`. See [Temporal passes](#temporal-passes).
 
 ### Placement and projection
+
+Reading a `path` property returns a Rhai `Path` value. Use
+`path.point_at(progress, width, height)` to sample a position relative to the
+center of the path's box. The result has `x` and `y` components in composition
+pixels. All three arguments accept finite integers or floats.
+
+```rhai
+let path = p.get("path");
+let midpoint = path.point_at(50, 320, 240);
+[midpoint.x, midpoint.y]
+```
+
+The method scales the path to the supplied width and height before measuring
+arc length. Progress is a percentage clamped to 0–100 and includes the closing
+edge. An empty path returns zero offset. A path with no length returns its
+first point relative to the center.
+
+[`follow_path`](../../plugins/zerium.builtin/effects/follow_path/effect.json)
+adds the sampled offset to the effect position and subtracts `input.center`
+to get the displacement for the [translation pass](#translation).
 
 `placement_center(position, size, origin)` matches the WESL item helper. It uses
 unpadded size and origin `0` (start), `1` (center), or `2` (end):
@@ -183,10 +205,12 @@ centered native pixel bounds; render results already use scene coordinates.
 
 ### Output coordinates
 
-`host::effect` provides `uv_to_position`, `pixel_position`, and `reference_uv`.
-The first two map output UVs or integer pixels to composition coordinates;
-`reference_uv` maps a position into the full logical output bounds. Item shaders
-use `item::pixel_position(fragment_position.xy)`.
+`host::effect::uv_to_position` and `host::effect::pixel_position` map surface
+UVs and integer pixels to composition coordinates. Item shaders use
+`item::pixel_position(fragment_position.xy)`. The engine uses logical output
+bounds for planning and supplies the raster surface to the shader. Use
+`input_reference_uv` or `source_reference_uv` for coordinates relative to
+the corresponding input image.
 
 `host::render` provides `ZeriumVertex` and `vertex` for fullscreen passes.
 Compute passes write through `host::compute::store(pixel, color)`.
@@ -225,11 +249,31 @@ override direction_x: f32 = 1.0;
 override direction_y: f32 = 0.0;
 ```
 
+### Translation
+
+A `translate` pass moves the current image by a vector in composition pixels.
+Its Rhai script uses the [bounds script inputs](#render-surfaces-and-bounds)
+and must return two finite numbers in the order `[dx, dy]`.
+
+```json
+{
+  "type": "translate",
+  "offset": {
+    "script": "[p.get(\"offset\", 0, 0), p.get(\"offset\", 0, 1)]"
+  }
+}
+```
+
+Zerium shifts the image's logical bounds and raster coverage together.
+The next pass sees the moved image as `input`. The effect's `source` stays
+in its original position. Consecutive translations add up before sampling.
+The pass needs no shader, bounds declaration, or intermediate texture.
+
 ### Sampling one image
 
 A `sample` pass selects the image before the consuming effect and forwards it
-without a shader or bounds declaration. It must be the first pass; later render
-or compute passes can process the selected image.
+without a shader or bounds declaration. It must be the first pass. Later passes
+can translate or process the selected image.
 
 ```json
 {

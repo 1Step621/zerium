@@ -34,8 +34,6 @@ pub(crate) struct GpuPass {
     pub(crate) surface_min: [f32; 2],
     pub(crate) surface_size: [f32; 2],
     pub(crate) output_size: [u32; 2],
-    pub(crate) bounds_min: [f32; 2],
-    pub(crate) bounds_size: [f32; 2],
 }
 
 #[repr(C)]

@@ -264,6 +264,9 @@ pub fn interpolate_scalar(
                 value.round().clamp(0.0, f64::from(u32::MAX)) as u32,
             ))
         }
+        (ScalarValue::Path(from), ScalarValue::Path(to)) => Some(ScalarValue::Path(
+            crate::property::path::interpolate(from, to, progress).unwrap_or_else(|| from.clone()),
+        )),
         (ScalarValue::Color(from), ScalarValue::Color(to)) => {
             Some(ScalarValue::Color(std::array::from_fn(|index| {
                 lerp(from[index], to[index])

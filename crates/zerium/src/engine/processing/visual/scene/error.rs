@@ -6,8 +6,12 @@ use zerium_core::{
     time::{FrameRate, Time},
 };
 
+use crate::engine::input::MediaError;
+
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub(crate) enum RenderError {
+    #[error(transparent)]
+    Input(#[from] MediaError),
     #[error("{owner} bounds: {source}")]
     Bounds {
         owner: String,

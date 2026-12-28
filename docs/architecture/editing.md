@@ -631,12 +631,13 @@ rejects nil and duplicate identities.
 Layer IDs remain numeric row positions. Scene lists place the main scene first,
 then sort by name; selections enumerate items by layer and start frame.
 Clipboard data uses a format marker. Versions 8 and 9 migrate their scalar rows
-to grouped properties; versions 8–10 then migrate to the current version 11.
+to grouped properties. Versions 8–10 upgrade render-result offsets and versions
+8–11 convert built-in splines to paths for the current clipboard version 12.
 Clipboard payloads include their source FPS so placement and animation keys can be
 retimed when pasted into a project with another frame rate. Playback properties
 retain their source start and speed.
-Saving writes format version 14. Legacy project versions 1–13 and scene
-versions 10–13 remain readable. Since v12, an item's `properties` is saved as an
+Saving writes format version 15. Legacy project versions 1–14 and scene
+versions 10–14 remain readable. Since v12, an item's `properties` is saved as an
 object with `item` and `effects` groups, with each property holding elements
 in order. Each element holds its scalar states in component order.
  Projects through v9 migrate directly to grouped properties. Migration sets
@@ -659,6 +660,17 @@ Version 14 uses `ui.editor` for scene arguments and omits it for single-line
 input. Migration converts `ui.multiline` to `"multi_line"` when enabled and
 preserves existing font pickers. This runs before earlier migrations decode
 argument schemas.
+
+[Version 15](../../crates/zerium-core/src/project/persistence/migration/v14_to_v15/)
+converts the built-in `spline_path` item to `path` and the `follow_spline`
+effect to `follow_path`. Both use cubic SVG commands derived from the old
+points and tension. Instance IDs, placement, and progress tracks stay intact.
+The migration retains common easing and repeat settings where possible.
+Independent timing and simultaneous point and tension animation are sampled
+at frame boundaries. For long tracks the sample interval grows to limit added
+vertices to about 500,000 per shape track. Individual point, tension, and
+closure bindings use their saved fallback values because a path is one scalar.
+Converted items follow the path renderer's clipping and stroke rules.
 
  Configuration migration converts legacy creation defaults to lists of elements
  on load. Malformed entries are ignored on load; applying a well-formed default

@@ -1,6 +1,6 @@
 //! Still raster images, independent of video pipelines and seeking.
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -17,7 +17,7 @@ use zerium_core::{
 };
 
 use crate::engine::input::{
-    FrameCache, FrameData, MediaError, RasterSize, VisualFrame, visual::image::resize::resize,
+    FrameData, MediaError, RasterSize, VisualFrame, visual::image::resize::resize,
 };
 
 pub(in crate::engine::input) fn probe(path: &Path) -> Result<MediaMetadata, MediaError> {
@@ -127,54 +127,22 @@ pub(super) fn rgba_frame(
     )))
 }
 
-pub(in crate::engine::input::visual) struct RasterDecodeSession {
-    path: PathBuf,
-    source_size: (u32, u32),
-    source: Option<Arc<VisualFrame>>,
-    cached: FrameCache<(u32, u32)>,
-}
-
-impl RasterDecodeSession {
-    pub(in crate::engine::input::visual) fn new(path: PathBuf, source_size: (u32, u32)) -> Self {
-        Self {
-            path,
-            source_size,
-            source: None,
-            cached: FrameCache::new(),
-        }
+pub(super) fn render(
+    source: &Arc<VisualFrame>,
+    RasterSize { width, height }: RasterSize,
+    cancelled: &AtomicBool,
+) -> Result<Arc<VisualFrame>, MediaError> {
+    if (source.width, source.height) == (width, height) {
+        return Ok(source.clone());
     }
-
-    pub(in crate::engine::input::visual) fn render(
-        &mut self,
-        size: RasterSize,
-        cancelled: &AtomicBool,
-    ) -> Result<Arc<VisualFrame>, MediaError> {
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(MediaError::Cancelled);
-        }
-        let (width, height) = size
-            .fit(self.source_size)
-            .ok_or_else(|| MediaError::InvalidInput("Invalid image dimensions".into()))?;
-        let source = match &self.source {
-            Some(source) => source,
-            None => self
-                .source
-                .insert(rgba_frame(decode_image(&self.path, cancelled)?, cancelled)?),
-        };
-        if (source.width, source.height) == (width, height) {
-            return Ok(source.clone());
-        }
-        self.cached.get_or_render((width, height), |_| {
-            let FrameData::Rgba(bytes) = &source.data else {
-                unreachable!("raster source contains RGBA pixels");
-            };
-            let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
-                source.width,
-                source.height,
-                bytes.as_ref(),
-            )
-            .expect("decoded RGBA image dimensions");
-            rgba_frame(resize(&image, width, height, cancelled)?, cancelled)
-        })
-    }
+    let FrameData::Rgba(bytes) = &source.data else {
+        unreachable!("raster source contains RGBA pixels");
+    };
+    let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+        source.width,
+        source.height,
+        bytes.as_ref(),
+    )
+    .expect("decoded RGBA image dimensions");
+    rgba_frame(resize(&image, width, height, cancelled)?, cancelled)
 }

@@ -23,19 +23,17 @@ pub enum EditorCapability {
         position: String,
         origin: Option<String>,
     },
-    Points {
+    Path {
         property: String,
         position: String,
         size: String,
         origin: Option<String>,
     },
-    Spline {
-        points: String,
+    Points {
+        property: String,
         position: String,
         size: String,
         origin: Option<String>,
-        tension: String,
-        closed: String,
     },
     Label {
         property: String,
@@ -47,8 +45,8 @@ impl EditorCapability {
         match self {
             Self::Position { .. } => "position",
             Self::Size { .. } => "size",
+            Self::Path { .. } => "path",
             Self::Points { .. } => "points",
-            Self::Spline { .. } => "spline",
             Self::Label { .. } => "label",
         }
     }
@@ -73,13 +71,6 @@ impl EditorCapability {
             id.as_deref()
                 .map_or(Ok(()), |id| references.origin(id).map(|_| ()))
         };
-        let points = |property: &str, position: &str, size: &str| {
-            references.check(property, "an array of two-f32 tuples", |property| {
-                property.array_bounds().is_some() && is_f32_pair(property)
-            })?;
-            references.pair(position)?;
-            references.pair(size).map(|_| ())
-        };
         match self {
             Self::Position { property } => references.pair(property).map(|_| ()),
 
@@ -92,29 +83,29 @@ impl EditorCapability {
                 references.pair(position)?;
                 check_origin(origin)
             }
+            Self::Path {
+                property,
+                position,
+                size,
+                origin,
+            } => {
+                references.scalar(property, ScalarPropertyType::Path)?;
+                references.pair(position)?;
+                references.pair(size)?;
+                check_origin(origin)
+            }
             Self::Points {
                 property,
                 position,
                 size,
                 origin,
             } => {
-                points(property, position, size)?;
+                references.check(property, "an array of two-f32 tuples", |property| {
+                    property.array_bounds().is_some() && is_f32_pair(property)
+                })?;
+                references.pair(position)?;
+                references.pair(size)?;
                 check_origin(origin)
-            }
-            Self::Spline {
-                points: property,
-                position,
-                size,
-                origin,
-                tension,
-                closed,
-            } => {
-                points(property, position, size)?;
-                check_origin(origin)?;
-                references.scalar(tension, ScalarPropertyType::F32)?;
-                references
-                    .scalar(closed, ScalarPropertyType::Bool)
-                    .map(|_| ())
             }
             Self::Label { property } => references
                 .check(property, "a string or file value", |property| {

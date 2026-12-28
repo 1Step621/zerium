@@ -4,7 +4,6 @@ mod composition;
 mod demand;
 mod geometry;
 mod graph;
-mod text;
 
 use std::sync::Arc;
 
@@ -17,11 +16,10 @@ use zerium_core::{
 use zerium_shader::{EffectShaderId, ItemShaderId};
 
 pub(crate) use self::{
-    demand::DecodeStreamKey,
+    demand::FrameStreamKey,
     geometry::{BoundsContext, BoundsOperation, RasterGrid, SurfaceRect},
-    graph::SceneEvaluator,
 };
-use crate::engine::input::VisualFrame;
+use crate::engine::input::{RasterSize, VisualFrame};
 
 /// Identity of one texture input on a placed item or effect.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -52,6 +50,15 @@ impl RenderSize {
             width: self.width.checked_mul(scale)?,
             height: self.height.checked_mul(scale)?,
         })
+    }
+}
+
+impl From<RenderSize> for RasterSize {
+    fn from(size: RenderSize) -> Self {
+        Self {
+            width: size.width,
+            height: size.height,
+        }
     }
 }
 
@@ -93,9 +100,24 @@ pub(crate) struct RenderTemporalSample {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RenderEffectPass {
+pub(crate) enum RenderEffectPass {
+    Translate(Box<geometry::Translation>),
+    Shader(RenderShaderPass),
+}
+
+impl RenderEffectPass {
+    pub(crate) fn shader_pass(&self) -> Option<&RenderShaderPass> {
+        match self {
+            Self::Shader(pass) => Some(pass),
+            Self::Translate(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RenderShaderPass {
     pub(crate) shader: EffectShaderId,
-    pub(crate) properties: Vec<u8>,
+    pub(crate) properties: Arc<[u8]>,
     pub(crate) kind: RenderEffectPassKind,
     pub(crate) output_bounds: Box<BoundsOperation>,
 }

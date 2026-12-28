@@ -30,6 +30,10 @@ without it, the host requests the render target size. The reader determines the
 returned resolution. Inputs do not declare their own playback clocks. Without
 item playback, temporal sources start at zero at 1× and stop at EOF. Images stay static.
 
+The SVG reader rasterizes at the displayed size in output pixels. The preview
+rounds each dimension up to a multiple of 64 to reuse images during resizing.
+Export uses the requested dimensions without this rounding.
+
 ### Image sequences
 
 An image sequence references a file property with `ui.directory: true` and uses
@@ -118,6 +122,43 @@ the duration once from the source's duration and the initial playback speed.
 
 Time controls are ordinary declared properties, using the same Inspector and
 Undo paths as other properties.
+
+## Generated textures
+
+The preview generates path, text, and number textures in the background. While
+a new texture is pending, the preview shows the most recent image for that
+input, or transparency on first use. Export waits for the requested pixels.
+
+## SVG path
+
+```json
+{
+  "type": "path",
+  "id": "source",
+  "path": "path",
+  "style": {
+    "size": "size",
+    "fill_enabled": "fill_enabled",
+    "fill_color": "fill_color",
+    "width": "width",
+    "color": "color",
+    "stroke_start": "stroke_start",
+    "stroke_end": "stroke_end"
+  }
+}
+```
+
+The `path` field references a standalone [path property](properties.md#svg-paths).
+Coordinates run from `(0, 0)` at the top left to `(100, 100)` at the bottom right.
+The texture clips to this box and scales to the two-`f32` size. Stroke width
+is measured in composition pixels and stays fixed when the item is resized.
+Caps and joins are round. A width of zero hides the stroke. The two `f32`
+stroke limits are percentages of the path length in the original coordinate
+space. They leave the fill intact.
+
+`fill_enabled` references a boolean. `color` and `fill_color` reference stroke
+and fill colors. See the [built-in path](../../plugins/zerium.builtin/items/path/item.json)
+for a complete example.
 
 ## Text
 

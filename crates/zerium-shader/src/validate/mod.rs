@@ -119,7 +119,7 @@ pub fn validate_plugins(plugins: &PluginLibrary) -> Result<ValidatedPluginShader
         for (pass_index, pass) in schema.render().passes().iter().enumerate() {
             let id = EffectShaderId::plugin_pass(plugin_id, schema.id(), pass_index);
             let effect = match pass {
-                EffectPassSchema::Sample { .. } => continue,
+                EffectPassSchema::Sample { .. } | EffectPassSchema::Translate { .. } => continue,
                 EffectPassSchema::Render {
                     shader, overrides, ..
                 }

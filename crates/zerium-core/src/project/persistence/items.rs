@@ -222,8 +222,8 @@ impl ProjectItem {
 pub(super) struct ProjectEffect {
     id: EffectInstanceId,
     hidden: bool,
-    plugin_id: String,
-    effect_id: String,
+    pub(super) plugin_id: String,
+    pub(super) effect_id: String,
 }
 
 impl ProjectEffect {

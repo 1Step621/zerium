@@ -1,22 +1,21 @@
 {
   "$schema": "../../../effect.schema.json",
-  "id": "follow_spline",
+  "id": "follow_path",
   "icon": "path-arrow",
   "label": {
-    "ja-JP": "スプライン追従",
-    "en-US": "Follow Spline",
-    "zh-CN": "沿样条移动",
-    "ru-RU": "Движение по сплайну"
+    "ja-JP": "パス追従",
+    "en-US": "Follow Path",
+    "zh-CN": "沿路径移动",
+    "ru-RU": "Движение по контуру"
   },
   "category": "transform",
-  "tags": ["経路", "パス", "移動", "spline", "path", "motion"],
+  "tags": ["経路", "パス", "移動", "path", "motion"],
   "render": {
     "passes": [
       {
-        "type": "render",
-        "shader": { "module": "effects::follow_spline::render" },
-        "bounds": {
-          "script": "#{ min: [p.get(\"position\", 0, 0) - (abs(p.get(\"size\", 0, 0)) * 1.504 + input.size.x) / 2 - 4, p.get(\"position\", 0, 1) - (abs(p.get(\"size\", 0, 1)) * 1.504 + input.size.y) / 2 - 4], max: [p.get(\"position\", 0, 0) + (abs(p.get(\"size\", 0, 0)) * 1.504 + input.size.x) / 2 + 4, p.get(\"position\", 0, 1) + (abs(p.get(\"size\", 0, 1)) * 1.504 + input.size.y) / 2 + 4] }"
+        "type": "translate",
+        "offset": {
+          "script": "let path = p.get(\"path\"); let d = path.point_at(p.get(\"progress\"), p.get(\"size\", 0, 0), p.get(\"size\", 0, 1)); [p.get(\"position\", 0, 0) + d.x - input.center.x, p.get(\"position\", 0, 1) + d.y - input.center.y]"
         }
       }
     ]
@@ -24,20 +23,7 @@
   "editor": [
     { "type": "position", "property": "position" },
     { "type": "size", "property": "size", "position": "position" },
-    {
-      "type": "spline",
-      "points": "points",
-      "position": "position",
-      "size": "size",
-      "tension": "tension",
-      "closed": "closed"
-    },
-    {
-      "type": "points",
-      "property": "points",
-      "position": "position",
-      "size": "size"
-    }
+    { "type": "path", "property": "path", "position": "position", "size": "size" }
   ],
   "properties": [
     {
@@ -123,77 +109,16 @@
       ]
     },
     {
-      "id": "points",
+      "id": "path",
       "label": {
-        "ja-JP": "経路の点",
-        "en-US": "Path Points",
-        "zh-CN": "路径点",
-        "ru-RU": "Точки контура"
+        "ja-JP": "パスデータ",
+        "en-US": "Path Data",
+        "zh-CN": "路径数据",
+        "ru-RU": "Данные контура"
       },
-      "tuple": [
-        {
-          "type": "f32",
-          "default": 50,
-          "animatable": true,
-          "constraints": { "min": 0, "max": 100 },
-          "ui": {
-            "label": {
-              "ja-JP": "X",
-              "en-US": "X",
-              "zh-CN": "X",
-              "ru-RU": "X"
-            },
-            "unit": "%",
-            "step": 1
-          }
-        },
-        {
-          "type": "f32",
-          "default": 50,
-          "animatable": true,
-          "constraints": { "min": 0, "max": 100 },
-          "ui": {
-            "label": {
-              "ja-JP": "Y",
-              "en-US": "Y",
-              "zh-CN": "Y",
-              "ru-RU": "Y"
-            },
-            "unit": "%",
-            "step": 1
-          }
-        }
-      ],
-      "array": {
-        "max_items": 64,
-        "min_items": 2,
-        "default": [[0, 70], [30, 25], [70, 75], [100, 30]]
-      }
-    },
-    {
-      "id": "tension",
-      "label": {
-        "ja-JP": "テンション",
-        "en-US": "Tension",
-        "zh-CN": "张力",
-        "ru-RU": "Натяжение"
-      },
-      "type": "f32",
-      "default": 0,
+      "type": "path",
       "animatable": true,
-      "constraints": { "min": -100, "max": 100 },
-      "ui": { "unit": "%", "step": 1 }
-    },
-    {
-      "id": "closed",
-      "label": {
-        "ja-JP": "パスを閉じる",
-        "en-US": "Close Path",
-        "zh-CN": "闭合路径",
-        "ru-RU": "Замкнуть контур"
-      },
-      "type": "bool",
-      "default": false
+      "default": "M 8 70 C 25 5 35 5 50 45 C 65 85 75 95 92 30"
     },
     {
       "id": "progress",

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::{
     localized_text::LocalizedText,
-    property::{MAX_STRING_BYTES, ScalarValue, SchemaError},
+    property::{MAX_STRING_BYTES, ScalarValue, SchemaError, path},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,12 +91,16 @@ pub enum ScalarPropertyType {
     Bool,
     Color,
     String,
+    Path,
     Enum(EnumPropertyType),
 }
 
 impl ScalarPropertyType {
     pub(crate) const fn supports_animation(&self) -> bool {
-        matches!(self, Self::F32 | Self::I32 | Self::U32 | Self::Color)
+        matches!(
+            self,
+            Self::F32 | Self::I32 | Self::U32 | Self::Color | Self::Path
+        )
     }
 
     pub fn allows(&self, value: &ScalarValue) -> bool {
@@ -109,6 +113,7 @@ impl ScalarPropertyType {
             | (Self::U32, ScalarValue::U32(_))
             | (Self::Bool, ScalarValue::Bool(_)) => true,
             (Self::String, ScalarValue::String(value)) => value.len() <= MAX_STRING_BYTES,
+            (Self::Path, ScalarValue::Path(data)) => path::valid(data),
             (Self::Color, ScalarValue::Color(values)) => {
                 values.iter().all(|value| value.is_finite())
             }

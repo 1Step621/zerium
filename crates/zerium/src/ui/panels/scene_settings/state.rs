@@ -19,7 +19,7 @@ impl SceneSettings {
             ControlId::VariableName(variable_id) => scene.variable(variable_id)?.label().to_owned(),
             ControlId::ArgumentDefault(argument_id) => {
                 let default = scene.argument(argument_id)?.scalar().default_value();
-                let ScalarValue::String(value) = default else {
+                let (ScalarValue::String(value) | ScalarValue::Path(value)) = default else {
                     return None;
                 };
                 value

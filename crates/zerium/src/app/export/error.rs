@@ -25,7 +25,7 @@ pub(crate) enum ExportError {
     #[error("The export range is empty or outside the timeline")]
     InvalidRange,
     #[error(transparent)]
-    Media(#[from] MediaError),
+    Media(MediaError),
     #[error(transparent)]
     Render(#[from] RenderError),
     #[error(transparent)]
@@ -56,6 +56,15 @@ impl From<EncodingError> for ExportError {
         match error {
             EncodingError::Cancelled => Self::Cancelled,
             error => Self::Encoding(error),
+        }
+    }
+}
+
+impl From<MediaError> for ExportError {
+    fn from(error: MediaError) -> Self {
+        match error {
+            MediaError::Cancelled => Self::Cancelled,
+            error => Self::Media(error),
         }
     }
 }

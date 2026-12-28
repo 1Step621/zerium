@@ -1,7 +1,6 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::LazyCell, collections::HashMap, sync::Arc};
 
 use zerium_core::{
-    media::MediaMetadataCache,
     plugin::{EffectPassSchema, TextureInput},
     project::{
         BlendMode, CalculationDiagnostic, EffectInstance, EffectInstanceId, ItemId,
@@ -14,17 +13,16 @@ use zerium_core::{
 use zerium_shader::{EffectShaderId, ItemShaderId};
 
 use crate::engine::{
-    input::{FrameRequest, RasterSize, VisualFrame},
+    input::{FrameRequest, VisualFrame},
     processing::{
         CalculationPolicy,
         visual::scene::{
-            DecodeStreamKey, RenderEffect, RenderEffectPass, RenderEffectPassKind, RenderError,
-            RenderInput, RenderItem, RenderNode, RenderNodeContent, RenderScene, RenderSize,
-            RenderTemporalSample, RenderView, SceneNodeId, TextureInputId,
+            FrameStreamKey, RenderEffect, RenderEffectPass, RenderEffectPassKind, RenderError,
+            RenderInput, RenderItem, RenderNode, RenderNodeContent, RenderScene, RenderShaderPass,
+            RenderSize, RenderTemporalSample, RenderView, SceneNodeId, TextureInputId,
             composition::{CaptureDefinition, SceneCompositionPlan},
-            demand::{ImageDemand, MediaDemandGraph, PlannedImage, SamplingBranch, SourceFrame},
-            geometry::BoundsOperation,
-            text::{TextFrameCache, TextSignature},
+            demand::{FrameDemandGraph, ImageDemand, PlannedImage, SamplingBranch, SourceFrame},
+            geometry::{BoundsOperation, Translation},
         },
     },
 };
@@ -142,14 +140,23 @@ impl<'a> InputSource<'a> {
         &self,
         input: &TextureInput,
         local_time: Time,
-        metadata: &MediaMetadataCache,
-        size: RasterSize,
-    ) -> Option<FrameRequest> {
-        let asset = input
-            .media_source()?
-            .asset(metadata, |id| self.properties.get(id))?;
-        let playback = self.playback;
-        FrameRequest::new(asset, playback, local_time, size)
+        timeline: &TimelineSnapshot,
+        target: RenderSize,
+    ) -> Result<Option<FrameRequest>, RenderError> {
+        let Some(asset) = input
+            .media_source()
+            .and_then(|source| source.asset(timeline.media_cache(), |id| self.properties.get(id)))
+        else {
+            return Ok(None);
+        };
+        let displayed = self.media_raster_size(input, target, timeline.resolution().into());
+        Ok(FrameRequest::media(
+            asset,
+            self.playback,
+            local_time,
+            displayed.into(),
+            target.into(),
+        )?)
     }
 
     /// The media capability declares its placement; the source decides how many
@@ -176,7 +183,7 @@ impl<'a> InputSource<'a> {
         let dimension = |displayed: f64, target: u32, composition: u32| {
             let needed = (displayed * f64::from(target) / f64::from(composition.max(1))).ceil();
             if needed.is_finite() && needed > 0. {
-                target.max(needed.min(f64::from(ProjectResolution::MAX_DIMENSION)) as u32)
+                needed.min(f64::from(ProjectResolution::MAX_DIMENSION)) as u32
             } else {
                 target
             }
@@ -198,44 +205,29 @@ struct SceneGraphBuilder<'a> {
     properties: HashMap<(Vec<ItemId>, Time, RenderPropertyTarget), Arc<ResolvedRenderProperties>>,
     compositions: HashMap<CompositionKey, Arc<SceneCompositionPlan>>,
     node_cache: HashMap<(ImageRequest, Vec<StageLimit>), ImageState>,
-    demands: MediaDemandGraph,
+    demands: FrameDemandGraph,
     samples_remaining: usize,
-    text: &'a mut TextFrameCache,
 }
 
-/// Reuse fonts and text rasters across evaluations by the same consumer.
-pub(crate) struct SceneEvaluator {
-    text: TextFrameCache,
-    calculation_policy: CalculationPolicy,
-}
-
-impl SceneEvaluator {
-    pub(crate) fn new(calculation_policy: CalculationPolicy) -> Self {
-        Self {
-            text: TextFrameCache::new(),
-            calculation_policy,
-        }
-    }
-
+impl RenderScene {
     pub(crate) fn evaluate<E: From<RenderError>>(
-        &mut self,
         timeline: &TimelineSnapshot,
         time: Time,
         size: RenderSize,
-        media: impl FnMut(DecodeStreamKey, FrameRequest) -> Result<Option<Arc<VisualFrame>>, E>,
+        calculation_policy: CalculationPolicy,
+        frame_for: impl FnMut(FrameStreamKey, FrameRequest) -> Result<Option<Arc<VisualFrame>>, E>,
     ) -> Result<RenderScene, E> {
         let mut builder = SceneGraphBuilder {
             timeline,
             evaluation: timeline.render_evaluation(),
-            calculation_policy: self.calculation_policy,
+            calculation_policy,
             size,
             nodes: Vec::new(),
             properties: HashMap::new(),
             compositions: HashMap::new(),
             node_cache: HashMap::new(),
-            demands: MediaDemandGraph::default(),
+            demands: FrameDemandGraph::default(),
             samples_remaining: MAX_TEMPORAL_SAMPLES,
-            text: &mut self.text,
         };
         let context = RenderContext::default();
         let composition = builder
@@ -252,7 +244,7 @@ impl SceneEvaluator {
                 builder.nodes,
                 MAX_TEMPORAL_DEPTH,
                 MAX_TEMPORAL_SAMPLES,
-                media,
+                frame_for,
             )?,
             roots,
             timeline.frame_rate(),
@@ -499,15 +491,18 @@ impl SceneGraphBuilder<'_> {
             Some(EffectPassSchema::Temporal { .. }) => None,
             _ => demand.input(self.image(upstream.clone(), context)?),
         };
-        let properties = resolved.pack().ok_or_else(|| {
-            RenderError::Backend(format!(
-                "Failed to pack properties for effect '{}'",
-                schema.id()
-            ))
-        })?;
+        let properties = LazyCell::new(|| resolved.pack().map(Arc::<[u8]>::from));
         for (pass_index, pass) in schema.render().passes().iter().enumerate() {
             let (kind, bounds, overrides) = match pass {
                 EffectPassSchema::Sample { .. } => continue,
+                EffectPassSchema::Translate { offset } => {
+                    passes.push(RenderEffectPass::Translate(Translation::from_schema(
+                        offset,
+                        values,
+                        &Default::default(),
+                    )));
+                    continue;
+                }
                 EffectPassSchema::Render {
                     bounds, overrides, ..
                 } => (RenderEffectPassKind::Render, bounds, overrides),
@@ -541,12 +536,18 @@ impl SceneGraphBuilder<'_> {
                     )
                 }
             };
-            passes.push(RenderEffectPass {
+            let packed = properties.as_ref().ok_or_else(|| {
+                RenderError::Backend(format!(
+                    "Failed to pack properties for effect '{}'",
+                    schema.id()
+                ))
+            })?;
+            passes.push(RenderEffectPass::Shader(RenderShaderPass {
                 shader: EffectShaderId::plugin_pass(effect.plugin_id(), schema.id(), pass_index),
-                properties: properties.clone(),
+                properties: packed.clone(),
                 kind,
                 output_bounds: BoundsOperation::from_schema(bounds, values, overrides),
-            });
+            }));
         }
         let inputs = self.render_inputs(
             InputSource::effect(placement.runtime_id(), effect, values, placement.playback()),
@@ -695,6 +696,7 @@ impl SceneGraphBuilder<'_> {
                     effect
                         .passes
                         .iter()
+                        .filter_map(RenderEffectPass::shader_pass)
                         .filter_map(|pass| match &pass.kind {
                             RenderEffectPassKind::Temporal(samples) => Some(samples),
                             _ => None,
@@ -744,40 +746,28 @@ impl SceneGraphBuilder<'_> {
             };
             let input = match capability {
                 TextureInput::Media { .. } => {
-                    let size = source.media_raster_size(
-                        capability,
-                        target_size,
-                        RenderSize::from(self.timeline.resolution()),
-                    );
-                    let request = source.media_request(
-                        capability,
-                        placement.local_time(time),
-                        self.timeline.media_cache(),
-                        RasterSize {
-                            max_width: size.width,
-                            max_height: size.height,
-                        },
-                    );
-                    let frame = match request {
-                        Some(request) => self.demands.media(demand, texture_input(), request),
-                        None => SourceFrame::Empty,
-                    };
+                    let frame = source
+                        .media_request(
+                            capability,
+                            placement.local_time(time),
+                            self.timeline,
+                            target_size,
+                        )?
+                        .map(|request| self.demands.request(demand, texture_input(), request));
                     self.push_node(RenderNodeContent::Frame(frame), 1, BlendMode::Normal)
                 }
-                TextureInput::Text { .. } | TextureInput::Number { .. } => {
-                    let signature = TextSignature::new(
+                TextureInput::Path { .. }
+                | TextureInput::Text { .. }
+                | TextureInput::Number { .. } => {
+                    let request = FrameRequest::generated(
                         capability,
                         source.properties,
                         source.label,
-                        target_size,
-                        RenderSize::from(self.timeline.resolution()),
+                        target_size.into(),
+                        self.timeline.resolution(),
                     )?;
-                    let frame = self.text.frame_for(signature)?;
-                    self.push_node(
-                        RenderNodeContent::Frame(SourceFrame::Ready(frame)),
-                        1,
-                        BlendMode::Normal,
-                    )
+                    let frame = self.demands.request(demand, texture_input(), request);
+                    self.push_node(RenderNodeContent::Frame(Some(frame)), 1, BlendMode::Normal)
                 }
                 TextureInput::RenderResult { view, .. } => {
                     let scope = placement.scope();

@@ -147,32 +147,11 @@
           "additionalProperties": false,
           "required": ["type", "property", "position", "size"],
           "properties": {
-            "type": { "const": "points" },
+            "type": { "enum": ["points", "path"] },
             "property": { "$ref": "#/$defs/wgslId" },
             "position": { "$ref": "#/$defs/wgslId" },
             "size": { "$ref": "#/$defs/wgslId" },
             "origin": { "$ref": "#/$defs/wgslId" }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "type",
-            "points",
-            "position",
-            "size",
-            "tension",
-            "closed"
-          ],
-          "properties": {
-            "type": { "const": "spline" },
-            "points": { "$ref": "#/$defs/wgslId" },
-            "position": { "$ref": "#/$defs/wgslId" },
-            "size": { "$ref": "#/$defs/wgslId" },
-            "origin": { "$ref": "#/$defs/wgslId" },
-            "tension": { "$ref": "#/$defs/wgslId" },
-            "closed": { "$ref": "#/$defs/wgslId" }
           }
         },
         {
@@ -219,7 +198,7 @@
         },
         {
           "contains": {
-            "properties": { "type": { "const": "points" } },
+            "properties": { "type": { "const": "path" } },
             "required": ["type"]
           },
           "minContains": 0,
@@ -227,7 +206,7 @@
         },
         {
           "contains": {
-            "properties": { "type": { "const": "spline" } },
+            "properties": { "type": { "const": "points" } },
             "required": ["type"]
           },
           "minContains": 0,
@@ -331,6 +310,22 @@
     },
     "dispatchDimension": {
       "enum": ["width", "height", "max_dimension", "one"]
+    },
+    "translatePass": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "offset"],
+      "properties": {
+        "type": { "const": "translate" },
+        "offset": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["script"],
+          "properties": {
+            "script": { "type": "string", "minLength": 1, "description": "Rhai script returning [dx, dy] in composition pixels." }
+          }
+        }
+      }
     },
     "samplePass": {
       "type": "object",
@@ -457,6 +452,20 @@
           "uniqueItems": true,
           "items": { "type": "string", "pattern": "^[a-z0-9]+$" }
         }
+      }
+    },
+    "pathStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size", "fill_enabled", "fill_color", "width", "color", "stroke_start", "stroke_end"],
+      "properties": {
+        "size": { "$ref": "#/$defs/wgslId" },
+        "fill_enabled": { "$ref": "#/$defs/wgslId" },
+        "fill_color": { "$ref": "#/$defs/wgslId" },
+        "width": { "$ref": "#/$defs/wgslId" },
+        "color": { "$ref": "#/$defs/wgslId" },
+        "stroke_start": { "$ref": "#/$defs/wgslId" },
+        "stroke_end": { "$ref": "#/$defs/wgslId" }
       }
     },
     "textStyle": {
@@ -587,7 +596,7 @@
               "type": "object",
               "required": ["type", "default"],
               "properties": {
-                "type": { "const": "string" },
+                "type": { "enum": ["string", "path"] },
                 "default": { "type": "string" }
               }
             },
@@ -640,6 +649,17 @@
             },
             "file": { "$ref": "#/$defs/wgslId" },
             "reader": { "$ref": "#/$defs/logicalId" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "id", "path", "style"],
+          "properties": {
+            "type": { "const": "path" },
+            "id": { "$ref": "#/$defs/wgslId" },
+            "path": { "$ref": "#/$defs/wgslId" },
+            "style": { "$ref": "#/$defs/pathStyle" }
           }
         },
         {
@@ -742,6 +762,7 @@
               { "$ref": "#/$defs/renderPass" },
               { "$ref": "#/$defs/computePass" },
               { "$ref": "#/$defs/temporalPass" },
+              { "$ref": "#/$defs/translatePass" },
               { "$ref": "#/$defs/samplePass" }
             ]
           }
@@ -756,7 +777,7 @@
           "else": { "properties": { "constraints": false } }
         },
         {
-          "if": { "properties": { "type": { "enum": ["f32", "i32", "u32", "color"] } } },
+          "if": { "properties": { "type": { "enum": ["f32", "i32", "u32", "color", "path"] } } },
           "else": { "properties": { "animatable": false } }
         },
         {

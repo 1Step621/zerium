@@ -1,5 +1,6 @@
 //! Scene-variable text edits and calculation input changes.
 use crate::{app::project::TimelineEditorEntityExt as _, ui::panels::scene_settings::*};
+use zerium_core::property::ScalarPropertyType;
 
 impl SceneSettings {
     pub(super) fn edit_calculation_inputs(
@@ -98,7 +99,15 @@ impl SceneSettings {
             }
             ControlId::ArgumentDefault(id) => {
                 self.editor.update_if_changed(cx, |editor| {
-                    editor.update_scene_argument_default(id, ScalarValue::String(value)) == Ok(true)
+                    let Some(argument) = editor.active_scene().argument(id) else {
+                        return false;
+                    };
+                    let value = match argument.scalar().ty() {
+                        ScalarPropertyType::Path => ScalarValue::Path(value),
+                        ScalarPropertyType::String => ScalarValue::String(value),
+                        _ => return false,
+                    };
+                    editor.update_scene_argument_default(id, value) == Ok(true)
                 });
             }
         }

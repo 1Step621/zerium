@@ -1,4 +1,4 @@
-//! Render, compute, and temporal pass declarations.
+//! Effect pass declarations.
 
 use std::collections::BTreeMap;
 
@@ -36,6 +36,8 @@ pub enum EffectPassSchema {
         #[serde(default)]
         overrides: BTreeMap<String, f64>,
     },
+    /// Place the upstream image without allocating a new raster.
+    Translate { offset: crate::plugin::OffsetSchema },
     /// Forward one upstream image without a shader or an intermediate texture.
     Sample { sampling: SampleTimeSchema },
     Temporal {
@@ -53,7 +55,7 @@ impl EffectPassSchema {
             Self::Render { bounds, .. }
             | Self::Compute { bounds, .. }
             | Self::Temporal { bounds, .. } => Some(bounds),
-            Self::Sample { .. } => None,
+            Self::Sample { .. } | Self::Translate { .. } => None,
         }
     }
 
@@ -62,7 +64,7 @@ impl EffectPassSchema {
             Self::Render { overrides, .. }
             | Self::Compute { overrides, .. }
             | Self::Temporal { overrides, .. } => Some(overrides),
-            Self::Sample { .. } => None,
+            Self::Sample { .. } | Self::Translate { .. } => None,
         }
     }
 
@@ -71,7 +73,7 @@ impl EffectPassSchema {
             Self::Render { shader, .. } => Some(shader.module()),
             Self::Compute { shader, .. } => Some(shader.module()),
             Self::Temporal { reducer, .. } => Some(reducer.module()),
-            Self::Sample { .. } => None,
+            Self::Sample { .. } | Self::Translate { .. } => None,
         }
     }
 
@@ -112,6 +114,13 @@ impl EffectPassSchema {
         }
 
         match self {
+            Self::Translate { offset } => {
+                offset.script.validate().map_err(|error| {
+                    PluginError::InvalidDefinition(format!(
+                        "effect '{effect_id}' pass {pass_index} invalid translation: {error}"
+                    ))
+                })?;
+            }
             Self::Sample { sampling, .. } => sampling.validate(effect_id, properties)?,
             Self::Render { shader, .. } => {
                 shader.validate("render effect pass", effect_id)?;

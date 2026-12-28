@@ -86,22 +86,26 @@ pub(super) fn items(
             effects,
             properties,
         } = RowItem::deserialize(&*item).map_err(invalid_format)?;
-        let kind = kind.resolve(plugins)?;
-        let body = body_schemas(&kind, arguments)?;
-        let effects = effects
-            .into_iter()
-            .map(|effect| effect.resolve(plugins).map(|schema| (effect.id(), schema)))
-            .collect::<Result<Vec<_>, _>>()?;
-        let schemas = std::iter::once((None, body))
-            .chain(
-                effects
-                    .iter()
-                    .map(|(id, schema)| (Some(*id), schema.properties())),
-            )
+        let body = if super::v14_to_v15::is_spline_item(&kind) {
+            super::v14_to_v15::legacy_item(plugins)?
+        } else {
+            body_schemas(&kind.resolve(plugins)?, arguments)?.to_vec()
+        };
+        let mut owners = vec![(None, body)];
+        for effect in effects {
+            let properties = if super::v14_to_v15::is_spline_effect(&effect) {
+                super::v14_to_v15::legacy_effect(plugins)?
+            } else {
+                effect.resolve(plugins)?.properties().to_vec()
+            };
+            owners.push((Some(effect.id()), properties));
+        }
+        let schemas = owners
+            .iter()
             .flat_map(|(effect, schemas)| {
                 schemas
                     .iter()
-                    .map(move |schema| ((effect, schema.id()), schema))
+                    .map(move |schema| ((*effect, schema.id()), schema))
             })
             .collect();
         let branches = group_rows(id, properties, &schemas, policy)?;

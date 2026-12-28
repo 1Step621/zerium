@@ -12,8 +12,6 @@ struct _ZeriumPass {
     surface_min: vec2<f32>,
     surface_size: vec2<f32>,
     output_size: vec2<u32>,
-    bounds_min: vec2<f32>,
-    bounds_size: vec2<f32>,
 }
 
 @group(0) @binding(0)

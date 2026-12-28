@@ -63,6 +63,15 @@ enum ControlId {
 }
 
 impl ControlId {
+    fn address(&self) -> &ScalarAddress {
+        match self {
+            Self::Property(address)
+            | Self::AnimationStop {
+                property: address, ..
+            } => address,
+        }
+    }
+
     fn animation_stop(plan: &AnimationValuePlan) -> Self {
         Self::AnimationStop {
             property: plan.address().clone(),

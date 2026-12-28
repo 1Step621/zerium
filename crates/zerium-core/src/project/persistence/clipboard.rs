@@ -18,7 +18,7 @@ use crate::{
     time::FrameRate,
 };
 
-pub(super) const TIMELINE_CLIPBOARD_FORMAT: &str = "zerium/timeline-items/v11";
+pub(super) const TIMELINE_CLIPBOARD_FORMAT: &str = "zerium/timeline-items/v12";
 
 pub fn encode_timeline_clipboard(
     ids: &[ItemId],
