@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use ::ui::{Theme, ThemeMode};
 use gpui::{App, Hsla, rgb};
+use zerium_core::plugin::ItemCategory;
 
 use crate::app::storage::config::{AccentColor, ConfigStore};
 
@@ -67,6 +68,17 @@ impl BasePalette {
 
 fn color(hex: u32) -> Hsla {
     rgb(hex).into()
+}
+
+pub(crate) fn item_color(category: ItemCategory, background: Hsla) -> Hsla {
+    let (dark, light) = match category {
+        ItemCategory::Shape => (0x80bdff, 0x1859a1),
+        ItemCategory::Text => (0xfacc68, 0x854d0e),
+        ItemCategory::Media => (0x5ee1bf, 0x096b59),
+        ItemCategory::Scene => (0xc4a4ff, 0x7038ad),
+        ItemCategory::Other => (0xc1cad8, 0x475569),
+    };
+    color(if background.l < 0.5 { dark } else { light })
 }
 
 struct AccentPalette {

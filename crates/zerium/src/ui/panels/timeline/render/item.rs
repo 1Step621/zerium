@@ -1,5 +1,6 @@
 use gpui::{ClickEvent, Context, ElementId, MouseButton, div, prelude::*, px};
 use zerium_core::{
+    plugin::ItemCategory,
     project::{ResizeEdge, ResizeMode, TimelineItem},
     time::Time,
 };
@@ -13,6 +14,7 @@ use crate::{
             LAYER_HEIGHT, Timeline, interaction::DragSource, item_label::item_label,
             render::LayerRenderState,
         },
+        theme::item_color,
         workspace::{ItemDrag, ItemOrigin},
     },
 };
@@ -21,6 +23,7 @@ use crate::{
 pub(crate) struct ItemFace {
     label: gpui::SharedString,
     icon: Option<gpui::SharedString>,
+    category: ItemCategory,
     hidden: bool,
 }
 
@@ -34,6 +37,9 @@ impl ItemFace {
                 .unwrap_or_else(|| rust_i18n::t!("timeline.unknown_item").to_string())
                 .into(),
             icon: item.schema().map(|schema| schema.icon().to_owned().into()),
+            category: item
+                .schema()
+                .map_or(ItemCategory::Scene, |schema| schema.category()),
             hidden: item.is_hidden(),
         }
     }
@@ -49,6 +55,19 @@ impl ItemFace {
         item_left: f32,
         edge_view: impl Fn(ResizeEdge, gpui::Div) -> E,
     ) -> gpui::Div {
+        let tint = item_color(self.category, colors.background);
+        let foreground = if self.hidden {
+            colors.muted_foreground
+        } else {
+            tint
+        };
+        let fill = if self.hidden {
+            0.05
+        } else if is_selected {
+            0.22
+        } else {
+            0.13
+        };
         div()
             .relative()
             .w_full()
@@ -61,24 +80,14 @@ impl ItemFace {
             .rounded_sm()
             .border_1()
             .border_color(if is_selected {
-                colors.primary
+                tint
             } else {
-                colors.border
+                tint.opacity(if self.hidden { 0.16 } else { 0.4 })
             })
-            .bg(if is_selected {
-                colors.primary.opacity(0.24)
-            } else if self.hidden {
-                colors.accent.opacity(0.35)
-            } else {
-                colors.accent
-            })
+            .bg(colors.background.blend(tint.opacity(fill)))
             .when(is_selected, |item| item.border_2())
             .text_sm()
-            .text_color(if self.hidden {
-                colors.muted_foreground
-            } else {
-                colors.accent_foreground
-            })
+            .text_color(foreground)
             .child(
                 div()
                     .min_w_0()
@@ -91,11 +100,7 @@ impl ItemFace {
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .when_some(self.icon.clone(), |this, name| {
-                        this.child(
-                            icon(&name)
-                                .size(px(14.))
-                                .text_color(colors.accent_foreground),
-                        )
+                        this.child(icon(&name).size(px(14.)).text_color(foreground))
                     })
                     .child(self.label.clone()),
             )
@@ -109,7 +114,7 @@ impl ItemFace {
                         .when(edge == ResizeEdge::Left, |handle| handle.left_0())
                         .when(edge == ResizeEdge::Right, |handle| handle.right_0())
                         .w(px(6.))
-                        .bg(colors.primary.opacity(0.35)),
+                        .bg(tint.opacity(if self.hidden { 0.12 } else { 0.35 })),
                 )
             }))
     }
