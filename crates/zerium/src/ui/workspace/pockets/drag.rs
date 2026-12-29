@@ -3,8 +3,7 @@ use std::cell::OnceCell;
 
 use ::ui::{ActiveTheme as _, StyledExt as _};
 use gpui::{
-    App, Context, Empty, Entity, EntityId, Pixels, Point, Render, Window, div, point, prelude::*,
-    px,
+    App, Context, Empty, Entity, EntityId, Pixels, Point, Render, Window, div, prelude::*, px,
 };
 use rust_i18n::t;
 use zerium_core::project::{ItemId, PocketId, PocketTarget, TimelineEditor};
@@ -132,11 +131,7 @@ impl Workspace {
                 };
                 if let Some(id) = result {
                     if target == PocketTarget::New {
-                        this.pocket_windows.raise(
-                            id,
-                            window.mouse_position()
-                                - point(px(WIDTH / 2.), px(pocket_height(1) / 2.)),
-                        );
+                        this.pocket_windows.raise(id, window.mouse_position());
                     }
                     cx.notify();
                 }
