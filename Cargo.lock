@@ -7670,7 +7670,7 @@ dependencies = [
 [[package]]
 name = "ui"
 version = "0.1.0"
-source = "git+https://github.com/1Step621/WGPUI-Component?branch=integration%2Fall-changes#d0df4cfbef3910310eee10d7a14ab808dcfd206a"
+source = "git+https://github.com/1Step621/WGPUI-Component?branch=integration%2Fall-changes#d8a1d35d724b12417ced3d05f2aa35cc88b26f16"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -7726,7 +7726,7 @@ dependencies = [
 [[package]]
 name = "ui-macros"
 version = "0.1.0"
-source = "git+https://github.com/1Step621/WGPUI-Component?branch=integration%2Fall-changes#d0df4cfbef3910310eee10d7a14ab808dcfd206a"
+source = "git+https://github.com/1Step621/WGPUI-Component?branch=integration%2Fall-changes#d8a1d35d724b12417ced3d05f2aa35cc88b26f16"
 dependencies = [
  "proc-macro2",
  "quote",
