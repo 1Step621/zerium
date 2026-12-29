@@ -18,6 +18,13 @@ impl TimelineEditor {
         scene_id: SceneId,
         mut update: impl FnMut(&mut TimelineItem),
     ) -> Option<()> {
+        for pocket in self.project_mut().pockets_mut() {
+            for item in &mut pocket.items {
+                if item.scene_id() == Some(scene_id) {
+                    update(std::sync::Arc::make_mut(item));
+                }
+            }
+        }
         for scene in self.project_mut().scenes_mut() {
             let changes = scene
                 .items()
@@ -87,7 +94,7 @@ impl TimelineEditor {
 
     pub fn rename_scene_variable(&mut self, variable_id: &str, label: &str) -> bool {
         let key = HistoryKey::SceneVariableLabel(variable_id.to_owned());
-        self.edit_project_if_changed(EditImpact::Names, Some(key), |editor| {
+        self.edit_project_if_changed(EditImpact::Metadata, Some(key), |editor| {
             editor
                 .active_scene_mut()
                 .rename_variable(variable_id, label)
@@ -95,7 +102,7 @@ impl TimelineEditor {
     }
 
     pub fn move_scene_variable(&mut self, variable_id: &str, offset: isize) -> bool {
-        self.edit_project_if_changed(EditImpact::Names, None, |editor| {
+        self.edit_project_if_changed(EditImpact::Metadata, None, |editor| {
             editor.active_scene_mut().move_variable(variable_id, offset)
         })
     }

@@ -1,8 +1,5 @@
 //! Timeline clipboard encoding using the same checked item representation as project files.
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-};
+use std::{collections::HashMap, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +8,7 @@ use crate::{
         ItemId, LayerId, TimelineDocument, TimelineEditor, TimelineItem,
         persistence::{
             ProjectError,
-            items::{ProjectItem, capture_items, load_items},
+            items::{ItemLoader, ProjectItem, capture_items},
             migration,
         },
     },
@@ -72,24 +69,23 @@ pub fn decode_timeline_clipboard(
     let [numerator, denominator] = file.frame_rate;
     let source_rate = FrameRate::new(numerator, denominator)
         .ok_or_else(|| ProjectError::InvalidData("Invalid clipboard frame rate".into()))?;
-    let mut item_ids = HashSet::new();
-    let mut effect_ids = HashSet::new();
-    let items = load_items(
+    let mut loader = ItemLoader::default();
+    loader.schemas = scene_schemas;
+    let items = loader.load(
         file.items,
         Path::new(""),
-        &scene_schemas,
-        &mut item_ids,
-        &mut effect_ids,
         editor.plugin_registry(),
         source_rate,
     )?;
     if source_rate == editor.frame_rate() {
         return Ok(items);
     }
-    let retimed = TimelineDocument::from_items(source_rate, items, [])
-        .retimed(editor.frame_rate())
-        .map_err(ProjectError::Settings)?;
-    Ok(retimed.source_items())
+    TimelineDocument::retime_items(
+        items.iter().map(|(layer, item)| (*layer, item)),
+        source_rate,
+        editor.frame_rate(),
+    )
+    .map_err(ProjectError::Settings)
 }
 
 pub(super) fn invalid_clipboard(source: serde_json::Error) -> ProjectError {

@@ -66,19 +66,28 @@ impl TimelineDocument {
         if self.frame_rate == frame_rate {
             return Ok(self.clone());
         }
-        let items = self
-            .items_with_layers()
-            .into_iter()
-            .map(|(layer, item)| Ok((layer, item.retimed(self.frame_rate, frame_rate)?)))
-            .collect::<Result<Vec<_>, ProjectSettingsError>>()?;
-        if Self::overlapping_layer(&items).is_some() {
-            return Err(ProjectSettingsError::ItemsOverlap);
-        }
+        let items = Self::retime_items(self.items_with_layers(), self.frame_rate, frame_rate)?;
         Ok(Self::from_items(
             frame_rate,
             items,
             self.hidden_layer_ids().iter().copied(),
         ))
+    }
+
+    /// Retiming a detached group must enforce the same overlap rules as a scene.
+    pub(crate) fn retime_items<'a>(
+        items: impl IntoIterator<Item = (LayerId, &'a TimelineItem)>,
+        from: FrameRate,
+        to: FrameRate,
+    ) -> Result<Vec<(LayerId, TimelineItem)>, ProjectSettingsError> {
+        let items = items
+            .into_iter()
+            .map(|(layer, item)| Ok((layer, item.retimed(from, to)?)))
+            .collect::<Result<Vec<_>, ProjectSettingsError>>()?;
+        if Self::overlapping_layer(&items).is_some() {
+            return Err(ProjectSettingsError::ItemsOverlap);
+        }
+        Ok(items)
     }
 
     /// Validate complete batches before loading or changing project cadence.

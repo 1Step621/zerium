@@ -7,10 +7,12 @@ use serde::{Deserialize, Serialize};
 use crate::{
     plugin::PluginRegistry,
     project::{
-        BeatGuide, ProjectId, ProjectResolution, SceneId, TimelineEditor, TimelineProject,
-        TimelineSnapshot,
+        BeatGuide, Pocket, PocketId, ProjectId, ProjectResolution, SceneId, TimelineEditor,
+        TimelineProject, TimelineSnapshot,
         persistence::{
-            CurrentJson, FORMAT_VERSION, ProjectError, invalid_format, migration,
+            CurrentJson, FORMAT_VERSION, ProjectError, invalid_format,
+            items::{ItemLoader, ProjectItem},
+            migration,
             scene_definitions::{StoredScene, load_scenes},
         },
     },
@@ -69,6 +71,15 @@ struct ProjectFile {
     playhead: Frame,
     main_scene: SceneId,
     scenes: Vec<StoredScene>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pockets: Vec<StoredPocket>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StoredPocket {
+    id: PocketId,
+    items: Vec<ProjectItem>,
 }
 
 impl ProjectFile {
@@ -100,6 +111,17 @@ impl ProjectFile {
             playhead: snapshot.playhead(),
             main_scene: snapshot.main_scene_id(),
             scenes,
+            pockets: snapshot
+                .pockets()
+                .iter()
+                .map(|pocket| StoredPocket {
+                    id: pocket.id(),
+                    items: pocket
+                        .items()
+                        .map(|item| ProjectItem::capture(item, None, project_path))
+                        .collect(),
+                })
+                .collect(),
         }
     }
 
@@ -117,7 +139,15 @@ impl ProjectFile {
         let resolution = ProjectResolution::new(self.resolution[0], self.resolution[1])
             .ok_or_else(|| ProjectError::InvalidData("Invalid resolution".into()))?;
         let main_scene = self.main_scene;
-        let scenes = load_scenes(self.scenes, frame_rate, main_scene, path, plugins)?;
+        let mut loader = ItemLoader::default();
+        let scenes = load_scenes(
+            &mut loader,
+            self.scenes,
+            frame_rate,
+            main_scene,
+            path,
+            plugins,
+        )?;
         if self.playhead < Frame::ZERO || self.playhead > Frame::MAX_POSITION {
             return Err(ProjectError::InvalidData("Invalid playhead frame".into()));
         }
@@ -128,15 +158,41 @@ impl ProjectFile {
         export_settings.destination = export_settings
             .destination
             .map(|destination| crate::project::persistence::resolve_path(&destination, path));
+        let mut project = TimelineProject::new(
+            project_id,
+            main_scene,
+            scenes,
+            resolution,
+            self.beat_guide,
+            export_settings,
+        );
+        let mut ids = std::collections::HashSet::new();
+        for pocket in self.pockets {
+            if pocket.id.get().is_nil() || !ids.insert(pocket.id) || pocket.items.is_empty() {
+                return Err(ProjectError::InvalidData("Invalid or empty pocket".into()));
+            }
+            let mut items = Vec::with_capacity(pocket.items.len());
+            for record in pocket.items {
+                if record.layer.is_some() {
+                    return Err(ProjectError::InvalidData(
+                        "Pocket item cannot have a layer".into(),
+                    ));
+                }
+                let item = loader.load_item(record, path, plugins, frame_rate)?;
+                if item.scene_id() == Some(main_scene) {
+                    return Err(ProjectError::InvalidData(
+                        "Pocket cannot contain the main scene".into(),
+                    ));
+                }
+                items.push(std::sync::Arc::new(item));
+            }
+            project.pockets_mut().push(Pocket {
+                id: pocket.id,
+                items,
+            });
+        }
         Ok(LoadedProject {
-            project: TimelineProject::new(
-                project_id,
-                main_scene,
-                scenes,
-                resolution,
-                self.beat_guide,
-                export_settings,
-            ),
+            project,
             playhead: self.playhead,
         })
     }

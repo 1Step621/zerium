@@ -2,13 +2,15 @@
 pub mod animation;
 pub(crate) mod document;
 mod identity;
+mod pocket;
+pub use pocket::{Pocket, PocketTarget};
 pub(crate) mod item;
 pub(crate) mod properties;
 pub(crate) mod scene;
 mod settings;
 use std::{collections::HashMap, sync::Arc};
 
-pub use identity::{EffectInstanceId, ItemId, LayerId, ProjectId, SceneId};
+pub use identity::{EffectInstanceId, ItemId, LayerId, PocketId, ProjectId, SceneId};
 pub(crate) use scene::{scene_reaches, validate_scenes};
 pub(crate) use settings::retime_frame;
 pub use settings::{
@@ -31,6 +33,7 @@ pub(crate) struct TimelineProject {
     id: ProjectId,
     main_scene: SceneId,
     scenes: Arc<SceneDefinitions>,
+    pub(super) pockets: Arc<Vec<Pocket>>,
     resolution: ProjectResolution,
     beat_guide: BeatGuide,
     export_settings: ExportSettings,
@@ -69,6 +72,7 @@ impl TimelineProject {
             id,
             main_scene,
             scenes: Arc::new(scenes),
+            pockets: Arc::default(),
             resolution,
             beat_guide,
             export_settings,
@@ -92,6 +96,9 @@ impl TimelineProject {
             ..self.clone()
         };
         if self.main_scene().document().frame_rate() != frame_rate {
+            for pocket in project.pockets_mut() {
+                pocket.retime(self.main_scene().document().frame_rate(), frame_rate)?;
+            }
             project.scenes = Arc::new(
                 self.scenes
                     .iter()
@@ -159,13 +166,20 @@ impl TimelineProject {
         Arc::make_mut(&mut self.scenes).insert(scene.id(), scene);
     }
 
+    pub(crate) fn pockets_mut(&mut self) -> &mut Vec<Pocket> {
+        Arc::make_mut(&mut self.pockets)
+    }
+
     pub(crate) fn delete_scene(&mut self, id: SceneId) -> bool {
         if id == self.main_scene || !self.scenes.contains_key(&id) {
             return false;
         }
-        let scenes = Arc::make_mut(&mut self.scenes);
-        scenes.remove(&id);
-        for scene in scenes.values_mut() {
+        Arc::make_mut(&mut self.scenes).remove(&id);
+        self.pockets_mut().retain_mut(|pocket| {
+            pocket.items.retain(|entry| entry.scene_id() != Some(id));
+            !pocket.items.is_empty()
+        });
+        for scene in self.scenes_mut() {
             scene.remove_scene_instances(id);
         }
         true

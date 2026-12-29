@@ -14,29 +14,39 @@ use gpui::{
     App, Context, CursorStyle, DragMoveEvent, Empty, Entity, EntityId, Modifiers, MouseButton,
     Pixels, Point, Render, Window, prelude::*,
 };
+
 use zerium_core::{
-    project::{EditSession, ItemMoveEdit, ItemResizeEdit, LayerId, TimelineEditor},
+    project::{
+        EditSession, ItemId, ItemMoveEdit, ItemResizeEdit, LayerId, PocketId, PocketTarget,
+        TimelineEditor,
+    },
     time::Frame,
 };
 
 use crate::{
     app::project::TimelineEditorEntityExt as _,
-    ui::panels::{animation::StopDrag, timeline::Timeline},
+    ui::{
+        panels::{animation::StopDrag, timeline::Timeline},
+        workspace::ItemDrag,
+    },
 };
 
-/// GPUI only needs to identify the originating pane. The edit survives redraws
-/// and the replacement of individual rows in the virtual list.
+/// The pane retains the edit when virtualized rows are replaced during a drag.
 #[derive(Clone, Copy)]
-pub(super) struct DragSource(EntityId);
+pub(super) struct DragSource {
+    pane: EntityId,
+}
 
 impl DragSource {
     pub(super) fn new(cx: &Context<Timeline>) -> Self {
-        Self(cx.entity_id())
+        Self {
+            pane: cx.entity_id(),
+        }
     }
 
     pub(super) fn active(cx: &Context<Timeline>) -> bool {
         cx.active_drag_value::<Self>()
-            .is_some_and(|source| source.0 == cx.entity_id())
+            .is_some_and(|source| source.pane == cx.entity_id())
     }
 
     pub(super) fn preview(&self, cx: &mut App) -> Entity<Self> {
@@ -75,6 +85,54 @@ impl DragEdit {
 }
 
 impl Timeline {
+    pub(super) fn moving_faces(&self, cx: &App) -> Vec<super::ItemFace> {
+        let Some(DragEdit::Move { edit, .. }) = &self.drag else {
+            return Vec::new();
+        };
+        let editor = self.editor.read(cx);
+        edit.moving_item_ids()
+            .into_iter()
+            .filter_map(|id| editor.item(id))
+            .map(|item| super::ItemFace::new(editor, item))
+            .collect()
+    }
+
+    pub(super) fn detached_items(&self, cx: &Context<Self>) -> Vec<ItemId> {
+        if let Some(DragEdit::Move { edit, .. }) = &self.drag
+            && ItemDrag::over_pocket(cx)
+        {
+            return edit.detached_item_ids();
+        }
+        Vec::new()
+    }
+
+    pub(crate) fn drop_in_pocket(
+        &mut self,
+        target: PocketTarget,
+        cx: &mut Context<Self>,
+    ) -> Option<PocketId> {
+        let DragEdit::Move { edit, .. } = self.drag.take()? else {
+            return None;
+        };
+        cx.notify();
+        self.editor.update(cx, |editor, cx| {
+            let id = editor.pocket_items(edit, target)?;
+            cx.notify();
+            Some(id)
+        })
+    }
+
+    pub(super) fn release_pointer_drag(&mut self, cx: &mut Context<Self>) {
+        // Mouse-up capture precedes the drop target's bubble handler. Let it
+        // consume the current gesture before clearing the timeline's drag.
+        if ItemDrag::from_timeline(cx) {
+            let timeline = cx.entity();
+            cx.defer(move |cx| timeline.update(cx, |this, cx| this.finish_pointer_drag(cx)));
+        } else {
+            self.finish_pointer_drag(cx);
+        }
+    }
+
     pub(super) fn finish_pointer_drag(&mut self, cx: &mut Context<Self>) {
         self.finish_playhead_scrub(cx);
         if self.drag.take().is_some() {
@@ -83,7 +141,9 @@ impl Timeline {
     }
 
     pub(super) fn refresh_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if DragSource::active(cx) && window.pressed_mouse_button() == Some(MouseButton::Left) {
+        if (DragSource::active(cx) || (ItemDrag::from_timeline(cx) && !ItemDrag::over_pocket(cx)))
+            && window.pressed_mouse_button() == Some(MouseButton::Left)
+        {
             self.update_drag(window.mouse_position(), window.modifiers(), window, cx);
         }
     }
@@ -94,17 +154,17 @@ impl Timeline {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.drag(cx).0 != cx.entity_id() {
+        if event.drag(cx).pane != cx.entity_id() {
             return;
         }
-        if event.event.pressed_button == Some(MouseButton::Left) {
-            self.update_drag(event.event.position, event.event.modifiers, window, cx);
-        } else {
+        if event.event.pressed_button != Some(MouseButton::Left) {
             self.finish_pointer_drag(cx);
+        } else {
+            self.update_drag(event.event.position, event.event.modifiers, window, cx);
         }
     }
 
-    fn update_drag(
+    pub(super) fn update_drag(
         &mut self,
         position: Point<Pixels>,
         modifiers: Modifiers,

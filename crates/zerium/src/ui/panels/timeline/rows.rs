@@ -6,12 +6,9 @@ use zerium_core::project::{LayerId, ScalarAddress, TimelineEditor};
 
 use crate::ui::panels::{
     animation::animation_property_label,
-    timeline::{
-        LAYER_HEIGHT, Timeline,
-        interaction::{DragEdit, DragSource},
-        layer_scroll_base,
-    },
+    timeline::{LAYER_HEIGHT, Timeline, interaction::DragEdit, layer_scroll_base},
 };
+use crate::ui::workspace::ItemDrag;
 
 #[derive(Default)]
 pub(crate) struct TimelineRows {
@@ -120,7 +117,7 @@ impl TimelineRows {
 impl Timeline {
     pub(crate) fn rebuild_rows(&mut self, cx: &Context<Self>) {
         let anchor = match &self.drag {
-            Some(DragEdit::Move { layer, .. }) if DragSource::active(cx) => Some(*layer),
+            Some(DragEdit::Move { layer, .. }) if ItemDrag::from_timeline(cx) => Some(*layer),
             // Presses and box selection keep the original hit geometry until release.
             Some(DragEdit::Move { .. } | DragEdit::Resize(_)) => return,
             _ if self.selection_drag.is_some() => return,

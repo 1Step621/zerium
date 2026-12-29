@@ -70,6 +70,10 @@ impl TimelineSnapshot {
         self.project_revision
     }
 
+    pub(crate) fn pockets(&self) -> &[crate::project::Pocket] {
+        &self.project.pockets
+    }
+
     pub(crate) fn project_id(&self) -> ProjectId {
         self.project.id()
     }

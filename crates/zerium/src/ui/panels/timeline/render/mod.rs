@@ -1,7 +1,7 @@
 //! Timeline pane composition and per-frame render state.
 pub(crate) mod ruler;
 pub(crate) use self::{
-    item::timeline_item,
+    item::{ItemFace, timeline_item},
     layer::{layer_row, timeline_track},
 };
 use crate::ui::components::MouseReleaseExt as _;
@@ -10,10 +10,11 @@ use crate::ui::{
     panels::timeline::{
         Timeline, TimelineRow, TimelineRows,
         dope_sheet::{StopKeys, animation_row},
-        interaction::drop::FileDropTarget,
+        interaction::drop::DropTarget,
         timeline_grid,
         viewport::TimelineViewport,
     },
+    workspace::ItemDrag,
 };
 mod capture;
 mod item;
@@ -48,9 +49,10 @@ pub(crate) struct LayerRenderState {
     pub(crate) colors: ThemeColor,
     pub(crate) viewport: TimelineViewport,
     pub(crate) viewport_width: f32,
+    detached_items: Rc<HashSet<ItemId>>,
     pub(crate) selected_item_ids: Rc<HashSet<ItemId>>,
     pub(crate) hidden_layers: Rc<HashSet<LayerId>>,
-    pub(crate) file_drop_target: Option<FileDropTarget>,
+    pub(crate) drop_target: Option<DropTarget>,
     pub(crate) grid: TimelineGrid,
 }
 
@@ -92,7 +94,7 @@ pub(super) fn navigation_hints() -> Vec<Hint> {
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.has_active_drag() {
-            self.file_drop_target = None;
+            self.drop_target = None;
         }
         self.rebuild_rows(cx);
         let row_count = self.row_count(window, cx);
@@ -144,8 +146,9 @@ impl Render for Timeline {
             viewport: self.viewport,
             viewport_width,
             selected_item_ids,
+            detached_items: Rc::new(self.detached_items(cx).into_iter().collect()),
             hidden_layers,
-            file_drop_target: self.file_drop_target,
+            drop_target: self.drop_target,
             grid,
         };
         let capture_ranges = self.capture_ranges(colors, cx);
@@ -185,6 +188,9 @@ impl Render for Timeline {
                     if event.pressed_button != Some(MouseButton::Left) && this.drag.is_some() {
                         this.finish_pointer_drag(cx);
                     }
+                    if ItemDrag::from_timeline(cx) {
+                        this.update_drag(event.position, event.modifiers, window, cx);
+                    }
                     this.update_playhead_scrub(event, window, cx);
                 }),
             )
@@ -213,7 +219,7 @@ impl Render for Timeline {
                 }
             }))
             .on_click(cx.listener(Self::clear_selection_on_double_click))
-            .on_left_release(cx, Self::finish_pointer_drag)
+            .on_left_release(cx, Self::release_pointer_drag)
             .on_drag_move(cx.listener(Self::drag_moved))
             .bg(colors.background)
             .text_color(colors.foreground)

@@ -53,6 +53,8 @@ project_id! {
     EffectInstanceId
 }
 
+project_id! { PocketId }
+
 impl ItemId {
     pub(crate) fn from_uuid(id: Uuid) -> Self {
         Self(id)

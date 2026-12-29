@@ -1,5 +1,7 @@
 mod initialization;
+mod pockets;
 pub(crate) use initialization::WorkspaceDependencies;
+pub(crate) use pockets::{ItemDrag, ItemOrigin};
 mod menu;
 pub(crate) mod notifications;
 mod scene_menu;
@@ -36,6 +38,8 @@ pub(crate) enum InspectorTab {
 }
 
 pub(crate) struct Workspace {
+    editor: gpui::Entity<zerium_core::project::TimelineEditor>,
+    pocket_windows: pockets::PocketWindows,
     timeline: gpui::Entity<crate::ui::panels::timeline::Timeline>,
     explorer: gpui::Entity<crate::ui::panels::explorer::Explorer>,
     preview: gpui::Entity<crate::ui::panels::preview::Preview>,
@@ -315,6 +319,8 @@ impl Render for Workspace {
 
         div()
             .id("workspace")
+            .relative()
+            .on_drag_move(cx.listener(Self::move_pocket))
             .key_context(if timing_enabled {
                 "ZeriumWorkspace PlacementTiming"
             } else {
@@ -399,20 +405,22 @@ impl Render for Workspace {
                     v_resizable("workspace-rows")
                         .child(
                             resizable_panel().child(
-                                h_resizable("workspace-columns")
-                                    .child(
-                                        resizable_panel()
-                                            .size(px(300.))
-                                            .size_range(px(200.)..px(600.))
-                                            .child(self.explorer.clone()),
-                                    )
-                                    .child(resizable_panel().child(self.preview.clone()))
-                                    .child(
-                                        resizable_panel()
-                                            .size(px(420.))
-                                            .size_range(px(420.)..px(600.))
-                                            .child(self.inspector_panel(cx)),
-                                    ),
+                                self.pocket_drop_area("upper-panes", cx).child(
+                                    h_resizable("workspace-columns")
+                                        .child(
+                                            resizable_panel()
+                                                .size(px(300.))
+                                                .size_range(px(200.)..px(600.))
+                                                .child(self.explorer.clone()),
+                                        )
+                                        .child(resizable_panel().child(self.preview.clone()))
+                                        .child(
+                                            resizable_panel()
+                                                .size(px(420.))
+                                                .size_range(px(420.)..px(600.))
+                                                .child(self.inspector_panel(cx)),
+                                        ),
+                                ),
                             ),
                         )
                         .child(
@@ -423,6 +431,7 @@ impl Render for Workspace {
                 ),
             )
             .child(self.operation_hints.clone())
+            .children(self.render_pockets(window, cx))
             .when_some(drawer_layer, |this, layer| this.child(layer))
             .when_some(modal_layer, |this, layer| this.child(layer))
             .when_some(notification_layer, |this, layer| this.child(layer))
@@ -465,7 +474,7 @@ impl Workspace {
                     .size(size)
                     .size_range(px(200.)..max_width)
                     .visible(self.placement.is_some() || show_animation)
-                    .child(panel),
+                    .child(self.pocket_drop_area("side-pane", cx).child(panel)),
             )
     }
 

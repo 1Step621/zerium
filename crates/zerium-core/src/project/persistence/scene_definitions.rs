@@ -1,8 +1,5 @@
 //! Scene records and their reconstruction, shared by project and scene files.
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-};
+use std::{collections::HashSet, path::Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +10,7 @@ use crate::{
         model::SceneDefinitions,
         persistence::{
             ProjectError,
-            items::{ProjectItem, capture_items, load_items},
+            items::{ItemLoader, ProjectItem, capture_items},
             make_relative, resolve_path,
         },
         validate_scenes,
@@ -96,39 +93,30 @@ impl StoredScene {
     }
 }
 
-pub(crate) fn load_scenes(
+pub(super) fn load_scenes(
+    loader: &mut ItemLoader,
     mut definitions: Vec<StoredScene>,
     frame_rate: FrameRate,
     root_scene: SceneId,
     path: &Path,
     plugins: &PluginRegistry,
 ) -> Result<SceneDefinitions, ProjectError> {
-    let mut scene_ids = HashSet::new();
-    let mut scene_schemas = HashMap::new();
     for scene in &mut definitions {
-        if scene.id.get().is_nil() || !scene_ids.insert(scene.id) {
+        if scene.id.get().is_nil() || loader.schemas.contains_key(&scene.id) {
             return Err(ProjectError::InvalidData(format!(
                 "Scene ID {} is invalid or duplicated",
                 scene.id
             )));
         }
-        scene_schemas.insert(scene.id, scene.prepare_variables(path)?);
+        loader
+            .schemas
+            .insert(scene.id, scene.prepare_variables(path)?);
     }
 
-    let mut item_ids = HashSet::new();
-    let mut effect_ids = HashSet::new();
     let mut scenes = SceneDefinitions::new();
     for scene in definitions {
         let scene_id = scene.id;
-        let scene_items = load_items(
-            scene.items,
-            path,
-            &scene_schemas,
-            &mut item_ids,
-            &mut effect_ids,
-            plugins,
-            frame_rate,
-        )?;
+        let scene_items = loader.load(scene.items, path, plugins, frame_rate)?;
         let variables = scene.variables;
         let mut definition = SceneDefinition::from_project(
             scene_id,

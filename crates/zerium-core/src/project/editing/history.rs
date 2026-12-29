@@ -16,8 +16,8 @@ use crate::{
 /// Whether an authored project change requires rendering again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EditImpact {
-    /// Only names and labels change; the rendered image and media stay the same.
-    Names,
+    /// Project changes that leave the rendered image and media unchanged.
+    Metadata,
     /// Authored values change; the rendered image has to be redrawn.
     Values,
 }

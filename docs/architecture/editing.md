@@ -449,6 +449,31 @@ selection. Preview and the inspector derive its active subset at the current
 frame. Inspector target and animation focus are separate from timeline selection
 and survive seeking outside the item's interval.
 
+## Pockets
+
+Dragging timeline items onto another pane creates a floating pocket. Dropping
+onto an existing pocket adds the selected items as separate rows. Drag a row
+to another pocket or back to a timeline track. Dragging a row from a pocket
+with multiple items onto another pane creates a new pocket. Ctrl-drag duplicates
+the item. Drag the left grip to move the pocket. Moving out the last item
+closes the pocket. Right-click the pocket to delete it after confirmation.
+
+The [workspace](../../crates/zerium/src/ui/workspace/pockets/mod.rs) owns window
+positions and stacking order. [Item drags](../../crates/zerium/src/ui/workspace/pockets/drag.rs)
+share one preview and use the editor's transfer rules for hover feedback.
+The [project](../../crates/zerium-core/src/project/model/pocket.rs)
+owns pocket contents across scenes. Items in pockets are outside scene
+evaluation, playback and export. The optional `pockets` array in a project
+file stores a flat list of items per pocket. Items have no layer until placed
+on a track. ID validation is shared with scenes.
+
+[Transfers](../../crates/zerium-core/src/project/editing/commands/pocket.rs)
+participate in project history. Moving into a pocket completes the existing
+timeline gesture, so one Undo restores the layout at mouse-down. Returning
+to a scene uses the same placement and binding checks as paste. A rejected
+placement leaves the item in its pocket. Moves preserve item and effect IDs,
+and copies receive fresh IDs.
+
 ## Animation and Undo
 
 Authored key times, repeat periods, and phase offsets use integer frames.

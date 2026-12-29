@@ -25,6 +25,7 @@ use crate::{
                 timeline_item,
             },
         },
+        workspace::{ItemDrag, ItemOrigin},
     },
 };
 
@@ -135,13 +136,30 @@ fn layer_header(
         )])
 }
 
+/// All timeline drop sources share a single snapped position indicator.
+fn show_drop_target<T: 'static>(
+    track: Stateful<Div>,
+    layer: usize,
+    cx: &Context<Timeline>,
+) -> Stateful<Div> {
+    track
+        .on_drag_move(
+            cx.listener(move |this, event: &DragMoveEvent<T>, window, cx| {
+                this.update_drop_target(layer, event, window, cx);
+            }),
+        )
+        .on_drag_hover::<T>(
+            cx.listener(move |this, hovered, _, cx| this.clear_drop_target(layer, *hovered, cx)),
+        )
+}
+
 pub(crate) fn timeline_track(
     id: impl Into<gpui::ElementId>,
     layer_index: usize,
     state: &LayerRenderState,
     cx: &Context<Timeline>,
 ) -> Stateful<Div> {
-    let file_drop_highlight = state.colors.primary.opacity(0.08);
+    let drop_highlight = state.colors.primary.opacity(0.08);
     let drop_plugins = state.editor.read(cx).plugin_registry().clone();
     div()
         .id(id)
@@ -162,15 +180,21 @@ pub(crate) fn timeline_track(
             }),
         )
         .on_scroll_wheel(cx.listener(Timeline::on_track_scroll))
-        .on_drag_move(cx.listener(
-            move |this, event: &DragMoveEvent<ExplorerFileDrag>, window, cx| {
-                this.update_file_drop_target(layer_index, event, window, cx);
+        .when_some(
+            cx.active_drag_value::<ItemDrag>().map(|drag| drag.origin),
+            |track, origin| {
+                let ItemOrigin::Pocket { pocket, item } = origin else {
+                    return track;
+                };
+                show_drop_target::<ItemDrag>(track, layer_index, cx)
+                    .drag_over::<ItemDrag>(move |style, _, _, _| style.bg(drop_highlight))
+                    .on_drop(cx.listener(move |this, _: &ItemDrag, window, cx| {
+                        this.drop_pocket_item(layer_index, pocket, item, window, cx)
+                    }))
             },
-        ))
-        .on_drag_hover::<ExplorerFileDrag>(cx.listener(move |this, hovered, _, cx| {
-            this.clear_file_drop_target(layer_index, *hovered, cx);
-        }))
-        .drag_over::<ExplorerFileDrag>(move |style, _, _, _| style.bg(file_drop_highlight))
+        )
+        .map(|track| show_drop_target::<ExplorerFileDrag>(track, layer_index, cx))
+        .drag_over::<ExplorerFileDrag>(move |style, _, _, _| style.bg(drop_highlight))
         .on_drop(
             cx.listener(move |this, drag: &ExplorerFileDrag, window, cx| {
                 this.drop_files(layer_index, drag.files().to_vec(), window, cx);
@@ -193,14 +217,14 @@ pub(crate) fn timeline_track(
                     .iter()
                     .any(|path| FileImportTarget::for_path(path, &plugins).is_some())
                 {
-                    this.update_file_drop_target(layer_index, event, window, cx);
+                    this.update_drop_target(layer_index, event, window, cx);
                 }
             },
         ))
         .on_drag_hover::<ExternalPaths>(cx.listener(move |this, hovered, _, cx| {
-            this.clear_file_drop_target(layer_index, *hovered, cx);
+            this.clear_drop_target(layer_index, *hovered, cx);
         }))
-        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(file_drop_highlight))
+        .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_highlight))
         .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
             this.drop_external_files(layer_index, paths, window, cx);
         }))
@@ -212,11 +236,9 @@ pub(crate) fn layer_row(
     cx: &Context<Timeline>,
 ) -> Stateful<Div> {
     let layer_number = layer_index + 1;
-    let clip_top = (LAYER_HEIGHT * 0.1).max(3.);
-    let clip_height = (LAYER_HEIGHT - clip_top * 2.).max(16.);
     let visible_range = state.viewport.visible_time_range(state.viewport_width);
-    let file_drop_x = state
-        .file_drop_target
+    let drop_x = state
+        .drop_target
         .filter(|target| target.layer == LayerId::new(layer_index as u64))
         .map(|target| state.viewport.x_at_frame(target.start));
     let layer = LayerId::new(layer_index as u64);
@@ -246,10 +268,12 @@ pub(crate) fn layer_row(
                             state.colors.border.opacity(0.45),
                             state.colors.border.opacity(0.20),
                         ))
-                        .children(items.into_iter().filter_map(|item| {
-                            timeline_item(item, state, clip_top, clip_height, visible_range, cx)
-                        }))
-                        .when_some(file_drop_x, |this, drop_x| {
+                        .children(
+                            items
+                                .into_iter()
+                                .filter_map(|item| timeline_item(item, state, visible_range, cx)),
+                        )
+                        .when_some(drop_x, |this, drop_x| {
                             this.child(
                                 div()
                                     .absolute()

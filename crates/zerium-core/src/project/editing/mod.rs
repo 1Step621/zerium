@@ -152,11 +152,11 @@ impl TimelineEditor {
         self.revisions.render = self.revisions.render.saturating_add(1);
     }
 
-    /// A rename keeps the last rendered frame; other edits redraw it.
+    /// Metadata changes can reuse the current rendered frame.
     fn advance_project_revision(&mut self, impact: EditImpact) {
         self.advance_edit_revision();
         self.revisions.project = self.revisions.edit;
-        if impact != EditImpact::Names {
+        if impact != EditImpact::Metadata {
             self.advance_render_revision();
         }
     }

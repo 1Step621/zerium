@@ -20,52 +20,81 @@ use crate::{
     time::{Frame, FrameRate},
 };
 
-pub(super) fn capture_items(
-    items: Vec<(LayerId, &TimelineItem)>,
+pub(super) fn capture_items<'a>(
+    items: impl IntoIterator<Item = (LayerId, &'a TimelineItem)>,
     project_path: &Path,
 ) -> Vec<ProjectItem> {
     items
         .into_iter()
-        .map(|(layer, item)| ProjectItem::capture(item, layer, project_path))
+        .map(|(layer, item)| ProjectItem::capture(item, Some(layer), project_path))
         .collect()
 }
 
-pub(crate) fn load_items(
-    items: Vec<ProjectItem>,
-    path: &Path,
-    scene_schemas: &HashMap<SceneId, Vec<PropertySchema>>,
-    item_ids: &mut HashSet<ItemId>,
-    effect_ids: &mut HashSet<EffectInstanceId>,
-    plugins: &PluginRegistry,
-    frame_rate: FrameRate,
-) -> Result<Vec<(LayerId, TimelineItem)>, ProjectError> {
-    let items = items
-        .into_iter()
-        .map(|item| {
-            if item.id.get().is_nil() || !item_ids.insert(item.id) {
-                return Err(ProjectError::InvalidData(format!(
-                    "Item ID {} is invalid or duplicated",
-                    item.id
-                )));
-            }
-            item.into_timeline(path, effect_ids, scene_schemas, plugins, frame_rate)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if let Some(layer) = TimelineDocument::overlapping_layer(&items) {
-        return Err(ProjectError::InvalidData(format!(
-            "Items overlap on layer {}",
-            layer.get()
-        )));
+/// A project has one ID namespace across scenes and pockets.
+#[derive(Default)]
+pub(super) struct ItemLoader {
+    pub(super) schemas: HashMap<SceneId, Vec<PropertySchema>>,
+    item_ids: HashSet<ItemId>,
+    effect_ids: HashSet<EffectInstanceId>,
+}
+
+impl ItemLoader {
+    pub(super) fn load_item(
+        &mut self,
+        item: ProjectItem,
+        path: &Path,
+        plugins: &PluginRegistry,
+        frame_rate: FrameRate,
+    ) -> Result<TimelineItem, ProjectError> {
+        if item.id.get().is_nil() || !self.item_ids.insert(item.id) {
+            return Err(ProjectError::InvalidData(format!(
+                "Item ID {} is invalid or duplicated",
+                item.id
+            )));
+        }
+        item.into_timeline(
+            path,
+            &mut self.effect_ids,
+            &self.schemas,
+            plugins,
+            frame_rate,
+        )
     }
-    Ok(items)
+
+    pub(super) fn load(
+        &mut self,
+        items: Vec<ProjectItem>,
+        path: &Path,
+        plugins: &PluginRegistry,
+        frame_rate: FrameRate,
+    ) -> Result<Vec<(LayerId, TimelineItem)>, ProjectError> {
+        let items = items
+            .into_iter()
+            .map(|record| {
+                let layer = record.layer.ok_or_else(|| {
+                    ProjectError::InvalidData("Timeline item has no layer".into())
+                })?;
+                let item = self.load_item(record, path, plugins, frame_rate)?;
+                Ok::<_, ProjectError>((LayerId::new(layer), item))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(layer) = TimelineDocument::overlapping_layer(&items) {
+            return Err(ProjectError::InvalidData(format!(
+                "Items overlap on layer {}",
+                layer.get()
+            )));
+        }
+        Ok(items)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProjectItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) layer: Option<u64>,
     id: ItemId,
     hidden: bool,
-    layer: u64,
     start: Frame,
     duration: Frame,
     blend_mode: BlendMode,
@@ -117,11 +146,15 @@ pub(super) fn body_schemas<'a>(
 }
 
 impl ProjectItem {
-    pub(crate) fn capture(item: &TimelineItem, layer: LayerId, project_path: &Path) -> Self {
+    pub(super) fn capture(
+        item: &TimelineItem,
+        layer: Option<LayerId>,
+        project_path: &Path,
+    ) -> Self {
         Self {
+            layer: layer.map(|layer| layer.get()),
             id: item.id(),
             hidden: item.is_hidden(),
-            layer: layer.get(),
             start: item.start(),
             duration: item.duration(),
             blend_mode: item.blend_mode(),
@@ -146,7 +179,7 @@ impl ProjectItem {
         scene_schemas: &HashMap<SceneId, Vec<PropertySchema>>,
         plugins: &PluginRegistry,
         frame_rate: FrameRate,
-    ) -> Result<(LayerId, TimelineItem), ProjectError> {
+    ) -> Result<TimelineItem, ProjectError> {
         TimelineItem::validate_interval(self.start, self.duration).map_err(|error| {
             ProjectError::Edit {
                 context: "Invalid item interval",
@@ -213,7 +246,7 @@ impl ProjectItem {
             context: "Invalid item playback",
             source,
         })?;
-        Ok((LayerId::new(self.layer), item))
+        Ok(item)
     }
 }
 

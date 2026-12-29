@@ -164,6 +164,8 @@ impl Workspace {
             cx.observe(&notifications, |_, _, cx| cx.notify()),
         ];
         let workspace = Self {
+            editor,
+            pocket_windows: Default::default(),
             timeline,
             explorer,
             preview,

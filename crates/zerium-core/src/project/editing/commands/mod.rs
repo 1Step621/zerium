@@ -7,6 +7,7 @@ mod animation;
 mod coordinate;
 mod effect;
 mod item;
+mod pocket;
 mod property;
 mod scene;
 

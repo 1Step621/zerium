@@ -7,9 +7,9 @@ use crate::{
     media::ImportedFile,
     plugin::ItemSchema,
     project::{
-        BlendMode, ItemCreation, ItemId, ItemInterval, ItemSource, LayerId, PropertyOverride,
-        ResizeEdge, ResizeMode, SceneDefinition, SceneId, TimelineEditError, TimelineEditor,
-        TimelineItem,
+        BlendMode, ItemCreation, ItemId, ItemInterval, ItemSource, LayerId, PocketId, PocketTarget,
+        PropertyOverride, ResizeEdge, ResizeMode, SceneDefinition, SceneId, TimelineEditError,
+        TimelineEditor, TimelineItem,
         editing::{gesture::EditSession, history::EditImpact},
         model::{
             document::{CopyPlacement, ItemChange},
@@ -75,6 +75,15 @@ impl ItemMoveEdit {
             frame_delta.clamp(-min_start, Frame::MAX_POSITION - max_end),
             clamp(layer_delta, min_layer, max_layer),
         )
+    }
+
+    /// Items to remove from the timeline when the gesture leaves it.
+    pub fn detached_item_ids(&self) -> Vec<ItemId> {
+        if self.duplicate && self.copies.is_none() {
+            Vec::new()
+        } else {
+            self.moving_item_ids()
+        }
     }
 
     /// IDs of the moving items; before copy creation, exclude the source items from snapping.
@@ -361,41 +370,43 @@ impl TimelineEditor {
         target_layer: LayerId,
         target_start: Frame,
     ) -> Option<Vec<ItemId>> {
-        if sources.is_empty()
-            || sources.iter().any(|(_, item)| {
-                item.scene_id()
-                    .is_some_and(|scene_id| !self.can_add_scene_instance(scene_id))
-            })
-        {
-            return None;
-        }
-
         self.edit_project_option(EditImpact::Values, None, |editor| {
             editor
-                .insert_item_copies(
-                    sources,
+                .insert_items(
+                    sources.iter().cloned(),
                     (target_layer, target_start),
                     CopyPlacement::FindSpace,
+                    true,
                 )
                 .map(|_| editor.selected_item_ids())
         })
     }
 
-    fn insert_item_copies(
+    pub(super) fn insert_items(
         &mut self,
-        sources: &[(LayerId, TimelineItem)],
+        sources: impl IntoIterator<Item = (LayerId, TimelineItem)>,
         (target_layer, target_start): (LayerId, Frame),
         placement: CopyPlacement,
+        duplicate: bool,
     ) -> Option<HashMap<ItemId, ItemId>> {
-        let mut copies = Vec::with_capacity(sources.len());
+        let sources = sources.into_iter();
+        let mut copies = Vec::with_capacity(sources.size_hint().0);
         let mut item_id_map = HashMap::new();
         let scene = self.active_scene();
-        for (layer, source) in sources {
-            let mut item = source.clone();
-            item.renew_ids();
-            item_id_map.insert(source.id(), item.id());
+        for (layer, mut item) in sources {
+            if item
+                .scene_id()
+                .is_some_and(|id| !self.can_add_scene_instance(id))
+            {
+                return None;
+            }
+            let original_id = item.id();
+            if duplicate {
+                item.renew_ids();
+            }
+            item_id_map.insert(original_id, item.id());
             item.reconcile_bindings(scene, self.project.scene_definitions());
-            copies.push((*layer, item));
+            copies.push((layer, item));
         }
 
         let planned = self.active_document().plan_item_copies(
@@ -543,6 +554,36 @@ impl TimelineEditor {
         })
     }
 
+    /// Commit the original items into a pocket, including any live movement
+    /// or temporary Ctrl-drag copies in the same undo gesture.
+    pub fn pocket_items(&mut self, edit: ItemMoveEdit, target: PocketTarget) -> Option<PocketId> {
+        let remove = edit.detached_item_ids();
+        let ItemMoveEdit {
+            origins,
+            duplicate,
+            mut session,
+            ..
+        } = edit;
+        let mut result = None;
+        self.update_edit_session(&mut session, |editor| {
+            result = editor.edit_project_option(EditImpact::Values, None, |editor| {
+                if !remove.is_empty() {
+                    editor
+                        .apply_item_changes(remove.into_iter().map(ItemChange::Remove))
+                        .ok()?;
+                }
+                editor.selection.clear();
+                editor.store_items(
+                    target,
+                    origins.into_iter().map(|(_, item)| Arc::new(item)),
+                    duplicate,
+                )
+            });
+            result.is_some()
+        });
+        result
+    }
+
     pub fn move_items(
         &mut self,
         edit: &mut ItemMoveEdit,
@@ -570,10 +611,11 @@ impl TimelineEditor {
                             .map(|(_, item)| item.start())
                             .min()?
                             .checked_add(frame_delta)?;
-                        editor.insert_item_copies(
-                            origins,
+                        editor.insert_items(
+                            origins.iter().cloned(),
                             (LayerId::new(target_layer), target_start),
                             CopyPlacement::Exact,
+                            true,
                         )
                     })
                 else {

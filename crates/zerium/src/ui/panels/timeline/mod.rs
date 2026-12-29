@@ -3,6 +3,7 @@ mod dope_sheet;
 mod interaction;
 pub(crate) mod item_label;
 mod render;
+pub(crate) use render::ItemFace;
 mod rows;
 pub(crate) mod time_grid;
 mod viewport;
@@ -24,7 +25,7 @@ use self::{
     interaction::{
         DragEdit,
         context_menu::{ContextTarget, TimelineContextMenu},
-        drop::FileDropTarget,
+        drop::DropTarget,
         selection::SelectionDrag,
     },
     render::{
@@ -60,7 +61,7 @@ pub(crate) struct Timeline {
     viewport: TimelineViewport,
     context_target: Option<ContextTarget>,
     cursor_layer: Option<LayerId>,
-    file_drop_target: Option<FileDropTarget>,
+    drop_target: Option<DropTarget>,
     file_drop_error: Option<SharedString>,
     drag: Option<DragEdit>,
     selection_drag: Option<SelectionDrag>,
@@ -114,7 +115,7 @@ impl Timeline {
             viewport: TimelineViewport::default(),
             context_target: None,
             cursor_layer: None,
-            file_drop_target: None,
+            drop_target: None,
             file_drop_error: None,
             drag: None,
             selection_drag: None,
@@ -138,7 +139,7 @@ impl Timeline {
         self.file_drop_error = None;
         self.context_target = None;
         self.cursor_layer = None;
-        self.file_drop_target = None;
+        self.drop_target = None;
         self.selection_drag = None;
         self.time_selection = None;
         self.context_menu = None;

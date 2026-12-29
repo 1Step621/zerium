@@ -125,7 +125,7 @@ impl TimelineEditor {
             return false;
         }
         let key = HistoryKey::SceneName(scene_id);
-        self.edit_project_if_changed(EditImpact::Names, Some(key), |editor| {
+        self.edit_project_if_changed(EditImpact::Metadata, Some(key), |editor| {
             editor
                 .project_mut()
                 .scene_mut(scene_id)

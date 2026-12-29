@@ -19,7 +19,8 @@ pub use evaluation::{
 pub use model::{
     AudioCodec, BeatGuide, EffectInstanceId, ExportBitDepth, ExportColorRange, ExportColorSettings,
     ExportColorSpace, ExportContainer, ExportSettings, ExportSettingsError, ItemId, LayerId,
-    ProjectId, ProjectResolution, ProjectSettingsError, SceneId, VideoCodec, animation,
+    Pocket, PocketId, PocketTarget, ProjectId, ProjectResolution, ProjectSettingsError, SceneId,
+    VideoCodec, animation,
     document::{ResizeEdge, ResizeMode},
     item::{
         BlendMode, EffectInstance, ItemCreation, ItemInterval, ItemSource, TimelineItem,

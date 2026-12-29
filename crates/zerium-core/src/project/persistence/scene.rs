@@ -89,7 +89,14 @@ pub(super) fn load_current(
     let frame_rate = FrameRate::new(file.frame_rate[0], file.frame_rate[1])
         .ok_or_else(|| ProjectError::InvalidData("Invalid scene frame rate".into()))?;
     let root = file.root_scene;
-    let scenes = load_scenes(file.scenes, frame_rate, root, path, plugins)?;
+    let scenes = load_scenes(
+        &mut Default::default(),
+        file.scenes,
+        frame_rate,
+        root,
+        path,
+        plugins,
+    )?;
     Ok(LoadedScene {
         root,
         scenes: scenes.into_values().collect(),
