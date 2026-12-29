@@ -125,6 +125,12 @@ impl Preview {
                     ),
             )
     }
+
+    pub(super) fn request_next_frame(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let preview = cx.entity();
+        window.on_next_frame(move |_, cx| preview.update(cx, |_, cx| cx.notify()));
+        window.request_animation_frame();
+    }
 }
 
 impl Render for Preview {
@@ -153,12 +159,10 @@ impl Render for Preview {
                 .as_ref()
                 .is_some_and(|surface| !surface.is_device_lost() && surface.is_resize_pending())
         {
-            let preview = cx.entity();
-            window.on_next_frame(move |_, cx| preview.update(cx, |_, cx| cx.notify()));
-            window.request_animation_frame();
+            self.request_next_frame(window, cx);
         }
         self.validate_color_pick(window, cx);
-        self.render_latest_frame(cx);
+        self.render_latest_frame(window, cx);
 
         let colors = cx.theme().colors;
         let surface = self

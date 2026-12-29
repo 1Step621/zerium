@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use cosmic_text::{
     Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Stretch, Style, SwashCache,
     Weight, Wrap, fontdb,
@@ -27,7 +29,7 @@ pub(super) fn rasterize(
     size.check_allocation()?;
     let pixel_count = width as usize * height as usize;
     let mut coverage = vec![0_u8; pixel_count];
-    glyph_coverage(
+    let bounds = glyph_coverage(
         font_system,
         swash_cache,
         signature,
@@ -35,15 +37,26 @@ pub(super) fn rasterize(
         uniform_scale,
         &mut coverage,
     );
-    let outline_radius = (signature.outline_width.max(0.) * uniform_scale).min(64.);
-    let outline = outline_from_distance(&coverage, width as usize, height as usize, outline_radius);
-    let rgba = colorize(
-        &coverage,
-        &outline,
-        signature.color,
-        signature.outline_color,
-    );
+    // Allocate the shared frame directly to avoid copying the entire text box.
+    let mut rgba: Arc<[u8]> = std::iter::repeat_n(0, pixel_count * 4).collect();
+    if let Some(bounds) = bounds {
+        colorize(
+            &coverage,
+            Arc::get_mut(&mut rgba).expect("new frame is uniquely owned"),
+            size,
+            bounds,
+            signature,
+            uniform_scale,
+        );
+    }
     Ok(VisualFrame::rgba(width, height, rgba))
+}
+
+struct InkBounds {
+    left: usize,
+    top: usize,
+    right: usize,
+    bottom: usize,
 }
 
 /// Shape, align, and draw glyph coverage before applying fill and outline colors.
@@ -54,7 +67,13 @@ fn glyph_coverage(
     size: RasterSize,
     uniform_scale: f32,
     coverage: &mut [u8],
-) {
+) -> Option<InkBounds> {
+    let mut bounds = InkBounds {
+        left: size.width as usize,
+        top: size.height as usize,
+        right: 0,
+        bottom: 0,
+    };
     let RasterSize { width, height } = size;
     let font_size = (signature.font_size * uniform_scale).max(1.);
     let line_height = (font_size * 1.2 + signature.line_spacing * uniform_scale).max(1.);
@@ -129,6 +148,9 @@ fn glyph_coverage(
             swash_cache,
             Color::rgb(255, 255, 255),
             |x, y, glyph_width, glyph_height, color| {
+                if color.a() == 0 {
+                    return;
+                }
                 for row in 0..glyph_height as i32 {
                     let pixel_y = y + row + offset_y;
                     if !(0..height as i32).contains(&pixel_y) {
@@ -139,13 +161,19 @@ fn glyph_coverage(
                         if !(0..width as i32).contains(&pixel_x) {
                             continue;
                         }
-                        let index = pixel_y as usize * width as usize + pixel_x as usize;
+                        let (x, y) = (pixel_x as usize, pixel_y as usize);
+                        bounds.left = bounds.left.min(x);
+                        bounds.top = bounds.top.min(y);
+                        bounds.right = bounds.right.max(x + 1);
+                        bounds.bottom = bounds.bottom.max(y + 1);
+                        let index = y * width as usize + x;
                         coverage[index] = coverage[index].max(color.a());
                     }
                 }
             },
         );
     }
+    (bounds.right > 0).then_some(bounds)
 }
 
 fn font_family(name: &str) -> Family<'_> {
@@ -229,19 +257,21 @@ fn font_supports(font: &cosmic_text::Font, grapheme: &str) -> bool {
     })
 }
 
-fn outline_from_distance(source: &[u8], width: usize, height: usize, radius: f32) -> Vec<u8> {
-    if radius <= 0. || !source.iter().any(|alpha| *alpha > 0) {
-        return vec![0; source.len()];
-    }
-
+fn outline_from_distance(
+    source: impl Iterator<Item = u8> + Clone,
+    width: usize,
+    height: usize,
+    origin: [usize; 2],
+    radius: f32,
+) -> Vec<u8> {
     const INFINITY: f32 = 1.0e20;
     let mut distances = source
-        .iter()
+        .clone()
         .map(|alpha| {
-            if *alpha == 0 {
+            if alpha == 0 {
                 INFINITY
             } else {
-                let edge_offset = 1. - f32::from(*alpha) / 255.;
+                let edge_offset = 1. - f32::from(alpha) / 255.;
                 edge_offset * edge_offset
             }
         })
@@ -261,6 +291,7 @@ fn outline_from_distance(source: &[u8], width: usize, height: usize, radius: f32
             &mut transformed[..height],
             &mut sites[..height],
             &mut boundaries[..=height],
+            origin[1],
         );
         for y in 0..height {
             distances[y * width + x] = transformed[y];
@@ -274,6 +305,7 @@ fn outline_from_distance(source: &[u8], width: usize, height: usize, radius: f32
             &mut distances[row],
             &mut sites[..width],
             &mut boundaries[..=width],
+            origin[0],
         );
     }
 
@@ -283,7 +315,7 @@ fn outline_from_distance(source: &[u8], width: usize, height: usize, radius: f32
         .map(|(distance_squared, source_alpha)| {
             let distance = distance_squared.sqrt();
             let coverage = (radius + 1. - distance).clamp(0., 1.);
-            ((coverage * 255.).round() as u8).max(*source_alpha)
+            ((coverage * 255.).round() as u8).max(source_alpha)
         })
         .collect()
 }
@@ -293,6 +325,7 @@ fn distance_transform_1d(
     output: &mut [f32],
     sites: &mut [usize],
     boundaries: &mut [f32],
+    origin: usize,
 ) {
     const INFINITY: f32 = 1.0e20;
     let Some(first) = source.iter().position(|value| *value < INFINITY) else {
@@ -305,6 +338,8 @@ fn distance_transform_1d(
     boundaries[0] = f32::NEG_INFINITY;
     boundaries[1] = f32::INFINITY;
 
+    // Preserve rounding at equidistant pixels when cropping the mask.
+    let squared_position = |i: usize| ((i + origin) * (i + origin)) as f32;
     for site in first + 1..source.len() {
         if source[site] >= INFINITY {
             continue;
@@ -312,8 +347,8 @@ fn distance_transform_1d(
         let mut intersection;
         loop {
             let previous = sites[envelope_end];
-            intersection = ((source[site] + (site * site) as f32)
-                - (source[previous] + (previous * previous) as f32))
+            intersection = ((source[site] + squared_position(site))
+                - (source[previous] + squared_position(previous)))
                 / (2. * (site - previous) as f32);
             if intersection > boundaries[envelope_end] || envelope_end == 0 {
                 break;
@@ -328,7 +363,7 @@ fn distance_transform_1d(
 
     let mut envelope = 0;
     for (position, output) in output.iter_mut().enumerate() {
-        while boundaries[envelope + 1] < position as f32 {
+        while boundaries[envelope + 1] < (position + origin) as f32 {
             envelope += 1;
         }
         let delta = position.abs_diff(sites[envelope]);
@@ -336,7 +371,63 @@ fn distance_transform_1d(
     }
 }
 
-fn colorize(fill: &[u8], outline: &[u8], color: [f32; 4], outline_color: [f32; 4]) -> Vec<u8> {
+fn colorize(
+    coverage: &[u8],
+    rgba: &mut [u8],
+    size: RasterSize,
+    bounds: InkBounds,
+    signature: &TextSignature,
+    scale: f32,
+) {
+    let stride = size.width as usize;
+    let color = signature.color;
+    let outline_color = signature.outline_color;
+    let radius = if outline_color[3] > 0. {
+        (signature.outline_width * scale).clamp(0., 64.)
+    } else {
+        0.
+    };
+    // Include the antialiased outer edge, clipped to the original text box.
+    let pad = radius.ceil() as usize;
+    let left = bounds.left.saturating_sub(pad);
+    let top = bounds.top.saturating_sub(pad);
+    let width = (bounds.right + pad).min(stride) - left;
+    let height = (bounds.bottom + pad).min(size.height as usize) - top;
+    let rows = (top..top + height).map(|y| y * stride + left);
+    let outline = (radius > 0.).then(|| {
+        let fill = rows
+            .clone()
+            .flat_map(|start| coverage[start..start + width].iter().copied());
+        outline_from_distance(fill, width, height, [left, top], radius)
+    });
+
+    let blend = text_blender(color, outline_color);
+    // A fill mask has only 256 possible values. With an outline, every
+    // covered glyph pixel lies over a solid stroke for radii of at least 1px.
+    let base = if outline.is_some() { 255 } else { 0 };
+    let palette: [[u8; 4]; 256] = std::array::from_fn(|i| blend(i as u8, base));
+    let (rgba, _) = rgba.as_chunks_mut::<4>();
+    for (y, start) in rows.enumerate() {
+        let pixels = rgba[start..start + width].iter_mut();
+        let fill = &coverage[start..start + width];
+        if let Some(outline) = &outline {
+            let stroke = &outline[y * width..(y + 1) * width];
+            for ((pixel, &alpha), &edge) in pixels.zip(fill).zip(stroke) {
+                if edge == 255 {
+                    *pixel = palette[alpha as usize];
+                } else if edge != 0 {
+                    *pixel = blend(alpha, edge);
+                }
+            }
+        } else {
+            for (pixel, &alpha) in pixels.zip(fill) {
+                *pixel = palette[alpha as usize];
+            }
+        }
+    }
+}
+
+fn text_blender(color: [f32; 4], outline_color: [f32; 4]) -> impl Fn(u8, u8) -> [u8; 4] {
     let fill_rgb = [
         srgb_to_linear(color[0]),
         srgb_to_linear(color[1]),
@@ -349,8 +440,7 @@ fn colorize(fill: &[u8], outline: &[u8], color: [f32; 4], outline_color: [f32; 4
         srgb_to_linear(outline_color[2]),
     ];
     let outline_opacity = outline_color[3].clamp(0., 1.);
-    let mut rgba = Vec::with_capacity(fill.len() * 4);
-    for (&fill, &outline) in fill.iter().zip(outline) {
+    move |fill: u8, outline: u8| {
         let fill_alpha = fill as f32 / 255. * fill_opacity;
         let outline_alpha = outline as f32 / 255. * outline_opacity;
         let behind_alpha = outline_alpha * (1. - fill_alpha);
@@ -364,10 +454,7 @@ fn colorize(fill: &[u8], outline: &[u8], color: [f32; 4], outline_color: [f32; 4
         } else {
             [0.; 3]
         };
-        rgba.extend(
-            rgb.map(|component| (linear_to_srgb(component).clamp(0., 1.) * 255.).round() as u8),
-        );
-        rgba.push((alpha * 255.).round() as u8);
+        let [r, g, b] = rgb.map(|c| (linear_to_srgb(c).clamp(0., 1.) * 255.).round() as u8);
+        [r, g, b, (alpha * 255.).round() as u8]
     }
-    rgba
 }

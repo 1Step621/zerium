@@ -6,19 +6,12 @@ use std::{
 
 use super::{
     PreviewFrameStatus, WorkerKey,
-    selection::{Candidate, PreviousFrames, Sample, Slot},
+    selection::{Candidate, PreviousFrames, Sample},
 };
 use crate::engine::{
-    input::{DecodedFrame, FrameRequest, MediaError, VisualFrame},
+    input::{DecodedFrame, FallbackPolicy, FrameRequest, MediaError, VisualFrame},
     processing::visual::{FrameStreamKey, RenderError},
 };
-
-/// One job can serve several consumers. The original slots let a result that
-/// arrives after an edit serve as a placeholder only for those consumers.
-pub(super) struct Job {
-    pub(super) request: FrameRequest,
-    slots: HashSet<Slot>,
-}
 
 enum Failure {
     NoCoverage,
@@ -28,7 +21,6 @@ enum Failure {
 #[derive(Default)]
 pub(super) struct FrameDemand {
     samples: HashMap<WorkerKey, Vec<Sample>>,
-    counts: HashMap<FrameStreamKey, usize>,
     previous: PreviousFrames,
     failures: HashMap<FrameRequest, Failure>,
     notifications: Vec<String>,
@@ -41,7 +33,6 @@ impl FrameDemand {
         for sample in self.samples.drain().flat_map(|(_, samples)| samples) {
             self.previous.insert(sample);
         }
-        self.counts.clear();
         self.dirty = false;
     }
 
@@ -51,13 +42,7 @@ impl FrameDemand {
         request: FrameRequest,
     ) -> Option<Arc<VisualFrame>> {
         let key = request.affinity(&stream);
-        let count = self.counts.entry(stream.clone()).or_default();
-        let slot = Slot {
-            stream,
-            index: *count,
-        };
-        *count += 1;
-        let mut sample = Sample::new(slot, request);
+        let mut sample = Sample::new(request);
         if !matches!(
             self.failures.get(&sample.request),
             Some(Failure::Production(_))
@@ -80,6 +65,14 @@ impl FrameDemand {
         self.previous.clear();
     }
 
+    pub(super) fn waiting_for_inputs(&self) -> bool {
+        self.samples.values().flatten().any(|sample| {
+            matches!(sample.request.source.fallback(), FallbackPolicy::Exact)
+                && !sample.exact()
+                && !self.failures.contains_key(&sample.request)
+        })
+    }
+
     pub(super) fn uses(&self, key: &WorkerKey) -> bool {
         self.samples.contains_key(key)
     }
@@ -93,10 +86,10 @@ impl FrameDemand {
         key: &WorkerKey,
         cursor: &mut usize,
         pending: &HashSet<FrameRequest>,
-    ) -> Option<Job> {
+    ) -> Option<FrameRequest> {
         let samples = self.samples.get(key)?;
         // Decoders consume source-time order from the scene. Shared producers
-        // rotate through slots so continuously changing inputs all make progress.
+        // rotate through requests so continuously changing inputs all make progress.
         for _ in 0..samples.len() {
             let index = *cursor % samples.len();
             *cursor = index + 1;
@@ -107,21 +100,16 @@ impl FrameDemand {
             {
                 continue;
             }
-            let slots = samples
-                .iter()
-                .filter(|sample| sample.request == *request)
-                .map(|sample| sample.slot.clone())
-                .collect();
-            return Some(Job {
-                request: request.clone(),
-                slots,
-            });
+            return Some(request.clone());
         }
         None
     }
 
-    pub(super) fn publish(&mut self, job: Job, result: Result<DecodedFrame, RenderError>) {
-        let request = job.request;
+    pub(super) fn publish(
+        &mut self,
+        request: FrameRequest,
+        result: Result<DecodedFrame, RenderError>,
+    ) {
         let needed = self
             .samples
             .values()
@@ -146,21 +134,22 @@ impl FrameDemand {
                 self.failures.retain(|failed, _| {
                     failed.source != request.source || !decoded.covers(failed.time)
                 });
-                if needed && !decoded.covers(request.time) {
+                let missing = needed && !decoded.covers(request.time);
+                if missing {
                     self.failures.insert(request.clone(), Failure::NoCoverage);
                 }
                 let frame = Arc::new(Candidate {
                     source: request.source,
                     decoded,
                 });
-                let mut changed = false;
+                let mut changed = missing;
                 for sample in self.samples.values_mut().flatten() {
                     // A single presentation interval can serve several times and streams.
                     if !matches!(
                         self.failures.get(&sample.request),
                         Some(Failure::Production(_))
                     ) {
-                        changed |= sample.offer(&frame, job.slots.contains(&sample.slot));
+                        changed |= sample.offer(&frame);
                     }
                 }
                 changed

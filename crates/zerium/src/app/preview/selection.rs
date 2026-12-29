@@ -3,20 +3,9 @@ use std::{collections::HashMap, sync::Arc};
 
 use zerium_core::time::Time;
 
-use crate::engine::{
-    input::{DecodedFrame, FallbackPolicy, FrameRequest, FrameSource, VisualFrame},
-    processing::visual::FrameStreamKey,
-};
-
-/// Samples of a temporal reduction share a producer but can show different images.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) struct Slot {
-    pub(super) stream: FrameStreamKey,
-    pub(super) index: usize,
-}
+use crate::engine::input::{DecodedFrame, FallbackPolicy, FrameRequest, FrameSource, VisualFrame};
 
 pub(super) struct Sample {
-    pub(super) slot: Slot,
     pub(super) request: FrameRequest,
     selected: Option<(FrameMatch, Arc<Candidate>)>,
 }
@@ -33,11 +22,10 @@ enum FrameMatch {
     Exact(Time, Time),
     Nearby(Time, Time),
     Resized(u64, u32, u32),
-    Previous,
 }
 
 impl Candidate {
-    fn rank(&self, request: &FrameRequest, same_slot: bool) -> Option<FrameMatch> {
+    fn rank(&self, request: &FrameRequest) -> Option<FrameMatch> {
         if self.source == request.source {
             let start = self.decoded.presentation_time;
             let distance = (start - request.time).abs();
@@ -60,18 +48,14 @@ impl Candidate {
                     + u64::from(size.height.abs_diff(target.height));
                 Some(FrameMatch::Resized(distance, size.width, size.height))
             }
-            (FallbackPolicy::Previous, FallbackPolicy::Previous) if same_slot => {
-                Some(FrameMatch::Previous)
-            }
             _ => None,
         }
     }
 }
 
 impl Sample {
-    pub(super) fn new(slot: Slot, request: FrameRequest) -> Self {
+    pub(super) fn new(request: FrameRequest) -> Self {
         Self {
-            slot,
             request,
             selected: None,
         }
@@ -91,19 +75,15 @@ impl Sample {
         matches!(self.selected, Some((FrameMatch::Exact(..), _)))
     }
 
-    pub(super) fn offer(&mut self, frame: &Arc<Candidate>, same_slot: bool) -> bool {
-        let Some(rank) = frame.rank(&self.request, same_slot) else {
+    pub(super) fn offer(&mut self, frame: &Arc<Candidate>) -> bool {
+        let Some(rank) = frame.rank(&self.request) else {
             return false;
         };
-        if let Some((current, old)) = &self.selected {
-            // Keep a stable pixel identity for ties. A previous edit is the
-            // exception: the most recent completion is the best placeholder.
-            if *current < rank
-                || (*current == rank && rank != FrameMatch::Previous)
-                || Arc::ptr_eq(old, frame)
-            {
-                return false;
-            }
+        // Keep a stable pixel identity for ties.
+        if let Some((current, _)) = &self.selected
+            && *current <= rank
+        {
+            return false;
         }
         self.selected = Some((rank, frame.clone()));
         true
@@ -115,13 +95,11 @@ impl Sample {
 #[derive(Default)]
 pub(super) struct PreviousFrames {
     sources: HashMap<FrameSource, Vec<Arc<Candidate>>>,
-    slots: HashMap<Slot, Arc<Candidate>>,
 }
 
 impl PreviousFrames {
     pub(super) fn clear(&mut self) {
         self.sources.clear();
-        self.slots.clear();
     }
 
     pub(super) fn insert(&mut self, sample: Sample) {
@@ -130,31 +108,21 @@ impl PreviousFrames {
         };
         let frames = self.sources.entry(frame.source.clone()).or_default();
         if !frames.iter().any(|other| Arc::ptr_eq(other, &frame)) {
-            frames.push(frame.clone());
-        }
-        if matches!(frame.source.fallback(), FallbackPolicy::Previous) {
-            self.slots.insert(sample.slot, frame);
+            frames.push(frame);
         }
     }
 
     pub(super) fn select(&self, sample: &mut Sample) {
         if let Some(frames) = self.sources.get(&sample.request.source) {
             for frame in frames {
-                sample.offer(frame, false);
+                sample.offer(frame);
             }
-            return;
-        }
-        match sample.request.source.fallback() {
-            FallbackPolicy::NearestTime => {}
-            FallbackPolicy::NearestSize { .. } => {
-                for frame in self.sources.values().flatten() {
-                    sample.offer(frame, false);
-                }
-            }
-            FallbackPolicy::Previous => {
-                if let Some(frame) = self.slots.get(&sample.slot) {
-                    sample.offer(frame, true);
-                }
+        } else if matches!(
+            sample.request.source.fallback(),
+            FallbackPolicy::NearestSize { .. }
+        ) {
+            for frame in self.sources.values().flatten() {
+                sample.offer(frame);
             }
         }
     }

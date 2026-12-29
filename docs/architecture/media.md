@@ -197,16 +197,22 @@ use a `VideoFrameUploader` with independent conversion scratch and submit
 uploads before publication.
 
 Scenes with deferred sequence inputs render in a background task. Only one
-task runs per preview. During playback the next job takes the latest playhead
-time. Edits while stopped cancel obsolete work. The renderer acquires the
+task runs per preview. Edits and playback ticks coalesce while it runs.
+The renderer acquires the
 back buffer at presentation time and skips a frame if its size has changed.
 
 [Frame selection](../../crates/zerium/src/app/preview/selection.rs) keeps one
 candidate per visible sample. A decoded interval can satisfy several source
 times. Generated pixels match by signature. The source supplies a
 `FallbackPolicy` for pending requests. A sample can show a nearby video
-frame, another size of the same still image, or the previous generated image
-for that input and sample slot. Missing pixels are transparent.
+frame or another size of the same still image. Missing media pixels are
+transparent. Text and path images require an exact signature match. While
+those requests are pending the preview keeps its last presented frame.
+The pending request keeps its timeline snapshot, playhead time and output
+size until the images arrive. The next request reads the latest editor
+state, skipping intermediate edits and playback ticks. Resizing the output
+supersedes requests for the previous size. Failed requests leave the wait
+set so other layers can still be displayed.
 Only exact matches satisfy demand. Failures stay associated with visible
 requests and clear when valid pixels arrive or the request leaves the scene.
 

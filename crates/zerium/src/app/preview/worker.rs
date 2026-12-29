@@ -11,7 +11,7 @@ use std::{
 
 use futures::channel::mpsc::UnboundedSender;
 
-use super::{PreviewFrameEvent, WorkerKey, demand::Job};
+use super::{PreviewFrameEvent, WorkerKey};
 use crate::engine::{
     input::{FrameCache, FrameProducer, FrameRequest},
     processing::visual::{RenderError, VideoFrameUploader},
@@ -19,7 +19,7 @@ use crate::engine::{
 
 pub(super) struct FrameWorker {
     sender: mpsc::SyncSender<(u64, FrameRequest)>,
-    active: Option<(u64, Job)>,
+    active: Option<(u64, FrameRequest)>,
     cancelled: Arc<AtomicBool>,
     handle: thread::JoinHandle<()>,
     pub(super) cursor: usize,
@@ -80,23 +80,19 @@ impl FrameWorker {
     }
 
     pub(super) fn pending(&self) -> Option<&FrameRequest> {
-        self.active.as_ref().map(|(_, job)| &job.request)
+        self.active.as_ref().map(|(_, job)| job)
     }
 
-    pub(super) fn start(&mut self, generation: u64, job: Job) -> Result<(), Job> {
+    pub(super) fn start(&mut self, generation: u64, job: FrameRequest) -> Result<(), FrameRequest> {
         debug_assert!(self.active.is_none());
-        if self
-            .sender
-            .try_send((generation, job.request.clone()))
-            .is_err()
-        {
+        if self.sender.try_send((generation, job.clone())).is_err() {
             return Err(job);
         }
         self.active = Some((generation, job));
         Ok(())
     }
 
-    pub(super) fn complete(&mut self, generation: u64) -> Option<Job> {
+    pub(super) fn complete(&mut self, generation: u64) -> Option<FrameRequest> {
         self.active
             .take_if(|(active, _)| *active == generation)
             .map(|(_, job)| job)

@@ -112,7 +112,7 @@ impl FrameRequest {
 }
 
 /// Independent clocks keep their own seek state. Shared work rotates through
-/// visible slots and keeps reusable resources between scenes.
+/// visible requests and keeps reusable resources between scenes.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) enum WorkerAffinity<S> {
     Stream(S),
@@ -131,7 +131,7 @@ pub(crate) enum FallbackPolicy<'a> {
         asset: &'a MediaAsset,
         size: RasterSize,
     },
-    Previous,
+    Exact,
 }
 
 impl FrameSource {
@@ -139,7 +139,7 @@ impl FrameSource {
         match self {
             Self::Image(image) => image.fallback(),
             Self::Video(_) => FallbackPolicy::NearestTime,
-            Self::Text(_) | Self::Path(_) => FallbackPolicy::Previous,
+            Self::Text(_) | Self::Path(_) => FallbackPolicy::Exact,
         }
     }
 }

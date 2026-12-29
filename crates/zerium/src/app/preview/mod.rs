@@ -71,6 +71,10 @@ impl PreviewFrameScheduler {
         self.demand.request(stream, request.for_preview())
     }
 
+    pub(crate) fn waiting_for_inputs(&self) -> bool {
+        self.demand.waiting_for_inputs()
+    }
+
     pub(crate) fn needs_redraw(&self) -> bool {
         self.demand.dirty
     }
@@ -126,7 +130,7 @@ impl PreviewFrameScheduler {
                     }
                 };
                 worker.cursor = cursor;
-                pending.insert(job.request.clone());
+                pending.insert(job.clone());
                 match worker.start(generation, job) {
                     Ok(()) => break,
                     Err(job) => {

@@ -14,7 +14,7 @@ use gpui::{
 use overlays::color_pick;
 use rust_i18n::t;
 use zerium_core::{
-    project::TimelineEditor,
+    project::{TimelineEditor, TimelineSnapshot},
     time::{Frame, Time},
 };
 
@@ -24,7 +24,7 @@ use crate::{
         preview::{PreviewFrameScheduler, PreviewFrameStatus},
         project::{ProjectSession, ProjectSessionId},
         rendering::RenderRuntime,
-        transport::{TransportController, TransportMode},
+        transport::TransportController,
     },
     engine::processing::{
         CalculationPolicy,
@@ -56,10 +56,16 @@ struct RenderedFrame {
     size: RenderSize,
 }
 
-/// At most one sampled scene is rendering. Playback coalesces ticks while
-/// stopped edits cancel obsolete work at the next sample.
-struct PendingFrame {
+/// The editor is the source of the latest request. Only the request currently
+/// waiting for pixels needs its own copy of the timeline.
+struct PreviewRequest {
+    timeline: TimelineSnapshot,
+    time: Time,
     revision: u64,
+    size: RenderSize,
+}
+
+struct PendingFrame {
     cancelled: Arc<AtomicBool>,
     _task: Task<()>,
 }
@@ -85,6 +91,7 @@ pub(crate) struct Preview {
     error: Option<SharedString>,
     frame_error: Option<SharedString>,
     rendered_frame: Option<RenderedFrame>,
+    waiting_inputs: Option<PreviewRequest>,
     pending_frame: Option<PendingFrame>,
     editor_drag: Option<PreviewEditorDrag>,
     editor_overlay_hidden: bool,
@@ -151,6 +158,7 @@ impl Preview {
             this.error = None;
             this.frame_error = None;
             this.rendered_frame = None;
+            this.waiting_inputs = None;
             this.editor_drag = None;
             this.audio_level_sampler.clear();
             this.frame_scheduler.reset();
@@ -217,6 +225,7 @@ impl Preview {
             error: None,
             frame_error: None,
             rendered_frame: None,
+            waiting_inputs: None,
             pending_frame: None,
             editor_drag: None,
             editor_overlay_hidden: false,
@@ -311,6 +320,7 @@ impl Preview {
             self.render_runtime
                 .update(cx, |runtime, _| runtime.clear_preview_session());
             self.rendered_frame = None;
+            self.waiting_inputs = None;
             self.frame_error = None;
         }
         let Some(surface) = window
@@ -352,17 +362,15 @@ impl Preview {
 
     fn prepare_scene(
         &mut self,
-        render_time: Time,
-        size: RenderSize,
+        request: &PreviewRequest,
         cx: &mut Context<Self>,
     ) -> Result<(RenderScene, PreviewFrameStatus), RenderError> {
         self.frame_scheduler.begin_frame_demand();
-        let timeline = self.editor.read(cx).preview_snapshot();
         let playback = &mut self.frame_scheduler;
         let scene = RenderScene::evaluate(
-            &timeline,
-            render_time,
-            size,
+            &request.timeline,
+            request.time,
+            request.size,
             CalculationPolicy::Fallback,
             |stream, request| Ok::<_, RenderError>(playback.request_frame(stream, request)),
         );
@@ -382,7 +390,7 @@ impl Preview {
         }
     }
 
-    pub(crate) fn render_latest_frame(&mut self, cx: &mut Context<Self>) {
+    fn render_latest_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(surface) = self.surface.clone() else {
             return;
         };
@@ -391,29 +399,44 @@ impl Preview {
         }
         let (width, height) = surface.size();
         let size = RenderSize { width, height };
-        let (render_time, revision) = {
-            let editor = self.editor.read(cx);
-            let render_time = editor.playhead_time();
-            (render_time, editor.render_revision())
-        };
-        if let Some(job) = &self.pending_frame {
-            if revision != job.revision
-                && !matches!(self.transport.read(cx).mode(), TransportMode::Playing(_))
-            {
-                job.cancelled.store(true, Ordering::Release);
+        if self.pending_frame.is_some() {
+            return;
+        }
+        let editor = self.editor.read(cx);
+        let revision = editor.render_revision();
+        // A resized surface cannot present the old frame. Otherwise finish
+        // the current request even if edits or playback have advanced.
+        let request = match self.waiting_inputs.take() {
+            Some(request) if request.size == size => {
+                if self.frame_scheduler.waiting_for_inputs() {
+                    self.waiting_inputs = Some(request);
+                    return;
+                }
+                request
             }
-            return;
+            _ => {
+                if self.error.is_none()
+                    && self.rendered_frame.is_some_and(|rendered| {
+                        rendered.editor_revision == revision && rendered.size == size
+                    })
+                    && !self.frame_scheduler.needs_redraw()
+                {
+                    return;
+                }
+                PreviewRequest {
+                    timeline: editor.preview_snapshot(),
+                    time: editor.playhead_time(),
+                    revision,
+                    size,
+                }
+            }
+        };
+        // The final edit may already have notified us while we were waiting.
+        // Ensure it gets a turn even when no more input events follow.
+        if request.revision != revision {
+            self.request_next_frame(window, cx);
         }
-        // Decoder events keep demand progressing even while this scene is unchanged.
-        if self.error.is_none()
-            && self.rendered_frame.is_some_and(|rendered| {
-                rendered.editor_revision == revision && rendered.size == size
-            })
-            && !self.frame_scheduler.needs_redraw()
-        {
-            return;
-        }
-        let (scene, playback) = match self.prepare_scene(render_time, size, cx) {
+        let (scene, playback) = match self.prepare_scene(&request, cx) {
             Ok(prepared) => prepared,
             Err(error) => {
                 self.report_error(
@@ -423,11 +446,15 @@ impl Preview {
                 return;
             }
         };
+        if self.frame_scheduler.waiting_for_inputs() {
+            self.waiting_inputs = Some(request);
+            return;
+        }
         let Some(renderer) = self.render_runtime.read(cx).preview_session() else {
             return;
         };
         let frame = RenderedFrame {
-            editor_revision: revision,
+            editor_revision: request.revision,
             frame_revision: playback.revision,
             size,
         };
@@ -484,7 +511,6 @@ impl Preview {
             });
         });
         self.pending_frame = Some(PendingFrame {
-            revision: frame.editor_revision,
             cancelled,
             _task: task,
         });
