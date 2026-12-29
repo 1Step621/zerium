@@ -275,10 +275,12 @@ New items and effects receive saved properties as concrete initial values before
 initial placement length is initialized. Source FPS copies project FPS only when no
 initial value was supplied. File imports also initialize source-specific values
 from the selected asset before insertion. New plugin items, imported media, and
-scene instances use the same document insertion operation, which finds the first
-available space at or after the requested position using the initialized item's
-duration and publishes it only after validation. Collisions move the insertion
-forward; insertion never chooses an earlier gap.
+scene instances keep the requested start frame. If the interval is occupied,
+the editor searches successive layers below the target for the first fit.
+Paste and pocket placement use the same rule. A pasted selection moves down
+as a unit, preserving relative layers and frame offsets. Grouping items into a
+scene first removes the selection, then places the instance at the earliest
+selected frame, starting the search on the bottommost selected layer.
 Creation is one undoable operation, without an intermediate placeholder item.
 Duplication, paste, scene import, and project loading preserve their authored data.
 Registering defaults changes only preferences; item creation remains an ordinary
@@ -505,13 +507,15 @@ the pointer outside the pane also ends the edit. `ItemResizeEdit` captures the
 original intervals, anchor, edge, and resize mode. For snapping, the UI reads
 the IDs to exclude and, during a move, the candidate edge frames.
 
-`ItemMoveEdit` keeps the original items, placements, and source-to-copy ID mapping
-for one drag. It constrains frame and layer deltas for both snapping and commits.
+`ItemMoveEdit` captures items and their bounds once per drag. It constrains
+frame and layer deltas for both snapping and commits.
 The UI supplies pointer movement and axis choice. Ctrl at the initial pointer
 press fixes whether the drag moves originals or copies, including their scene
 bindings and effects. Changing Ctrl during the drag does not change that choice.
-Copies are created at the first valid destination and subsequent moves share the
-gesture's Undo entry. While Shift is held, movement follows the dominant axis
+Ctrl-drag reserves fresh item and effect IDs at the start of the gesture.
+The original IDs remain available for snapping until the first valid destination.
+Inserting the copies and moving them share one Undo entry.
+While Shift is held, movement follows the dominant axis
 of displacement from the drag origin. Layer-only moves preserve the original
 frame exactly, including when snapping is enabled.
 

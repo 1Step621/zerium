@@ -10,7 +10,11 @@ use crate::{
         ItemId, LayerId, SceneDefinition, SceneId, SceneVariable, TimelineDocument, TimelineEditor,
         TimelineItem,
         editing::history::{EditImpact, HistoryKey},
-        model::{document::ItemChange, properties::PropertyValues, scene_reaches},
+        model::{
+            document::{ItemBounds, ItemChange},
+            properties::PropertyValues,
+            scene_reaches,
+        },
     },
     time::Frame,
 };
@@ -38,51 +42,14 @@ impl TimelineEditor {
     }
 
     pub fn group_items_as_scene(&mut self, ids: &[ItemId], base_name: &str) -> Option<SceneId> {
-        let selected = ids.iter().copied().collect::<HashSet<_>>();
-        if selected.is_empty() || selected.iter().any(|id| self.item(*id).is_none()) {
-            return None;
-        }
-        let (start, end, min_layer, target_layer) = {
-            let document = self.active_document();
-            let mut selected_items = selected
-                .iter()
-                .filter_map(|id| Some((document.item_layer(*id)?, document.item(*id)?)));
-            let (first_layer, first) = selected_items.next()?;
-            let mut start = first.start();
-            let mut end = first.end_exclusive();
-            let mut min_layer = first_layer;
-            let mut target_layer = first_layer;
-            for (layer, item) in selected_items {
-                start = start.min(item.start());
-                end = end.max(item.end_exclusive());
-                min_layer = LayerId::new(min_layer.get().min(layer.get()));
-                target_layer = LayerId::new(target_layer.get().max(layer.get()));
-            }
-            let collides =
-                document.overlaps_on_layer_excluding(target_layer, start, end, &selected);
-            if collides {
-                return None;
-            }
-            (start, end, min_layer, target_layer)
-        };
-
+        let mut items = self.capture_layered_items(ids)?;
+        let bounds = ItemBounds::of(&items)?;
         self.edit_project_option(EditImpact::Values, None, |editor| {
             let frame_rate = editor.frame_rate();
-            let mut items = selected
-                .iter()
-                .filter_map(|id| {
-                    let layer = editor.active_document().item_layer(*id)?;
-                    let item = editor.active_document().item(*id)?.clone();
-                    Some((layer, item))
-                })
-                .collect::<Vec<_>>();
             let variables = editor.variables_for_group(&items);
-            let changes = selected.iter().map(|id| ItemChange::Remove(*id));
+            let changes = items.iter().map(|(_, item)| ItemChange::Remove(item.id()));
             editor.apply_item_changes(changes).ok()?;
-            for (layer, item) in &mut items {
-                *layer = LayerId::new(layer.get().saturating_sub(min_layer.get()));
-                item.move_to((item.start() - start).max(Frame::ZERO));
-            }
+            bounds.position_at(&mut items, LayerId::new(0), Frame::ZERO)?;
             let scene_id = SceneId::new();
             let names = editor
                 .project
@@ -92,22 +59,22 @@ impl TimelineEditor {
                 .collect::<HashSet<_>>();
             let name = unique_scene_name(base_name, |candidate| names.contains(candidate));
             let document = TimelineDocument::from_items(frame_rate, items, []);
-            let duration = end - start;
+            let duration = bounds.end - bounds.start;
             debug_assert_eq!(document.end_frame_exclusive().max(Frame::ONE), duration);
             let instance = ItemId::new();
             let scene = SceneDefinition::from_project(scene_id, name, variables, document);
             let properties = PropertyValues::forwarded_arguments(&scene.argument_schemas())?;
-            let instance_item =
-                TimelineItem::scene_instance(instance, start, duration, scene_id, properties);
+            let instance_item = TimelineItem::scene_instance(
+                instance,
+                bounds.start,
+                duration,
+                scene_id,
+                properties,
+            );
             editor
-                .apply_item_changes([ItemChange::Insert {
-                    item: instance_item,
-                    layer: target_layer,
-                }])
+                .place_items(vec![(bounds.last_layer, instance_item)])
                 .ok()?;
-
             editor.project_mut().insert_scene(scene);
-            editor.select(instance);
             Some(scene_id)
         })
     }

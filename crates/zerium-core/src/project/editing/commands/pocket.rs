@@ -2,7 +2,7 @@
 use crate::{
     project::{
         ItemId, LayerId, Pocket, PocketId, PocketTarget, TimelineEditor, TimelineItem,
-        editing::history::EditImpact, model::document::CopyPlacement,
+        editing::history::EditImpact,
     },
     time::Frame,
 };
@@ -24,14 +24,7 @@ impl TimelineEditor {
         &mut self,
         target: PocketTarget,
         items: impl IntoIterator<Item = Arc<TimelineItem>>,
-        duplicate: bool,
     ) -> Option<PocketId> {
-        let items = items.into_iter().map(|mut item| {
-            if duplicate {
-                Arc::make_mut(&mut item).renew_ids();
-            }
-            item
-        });
         if let PocketTarget::Existing(id) = target {
             self.pocket_mut(id)?.items.extend(items);
             return Some(id);
@@ -39,7 +32,7 @@ impl TimelineEditor {
         let id = PocketId::new();
         self.project_mut().pockets_mut().push(Pocket {
             id,
-            items: items.collect(),
+            items: items.into_iter().collect(),
         });
         Some(id)
     }
@@ -55,7 +48,9 @@ impl TimelineEditor {
             .items()
             .position(|candidate| candidate.id() == item)?;
         if duplicate {
-            return Some(pocket.items[index].clone());
+            let mut copy = pocket.items[index].as_ref().clone();
+            copy.renew_ids();
+            return Some(Arc::new(copy));
         }
         let item = pocket.items.remove(index);
         if pocket.items.is_empty() {
@@ -95,7 +90,7 @@ impl TimelineEditor {
         }
         self.edit_project_option(EditImpact::Metadata, None, |editor| {
             let item = editor.take_pocket_item(source, item, duplicate)?;
-            editor.store_items(target, [item], duplicate)
+            editor.store_items(target, [item])
         })
     }
 
@@ -108,13 +103,10 @@ impl TimelineEditor {
         duplicate: bool,
     ) -> bool {
         self.edit_project_option(EditImpact::Values, None, |editor| {
-            let item = editor.take_pocket_item(source, item, duplicate)?;
-            editor.insert_items(
-                [(layer, Arc::unwrap_or_clone(item))],
-                (layer, start),
-                CopyPlacement::FindSpace,
-                duplicate,
-            )
+            let mut item = Arc::unwrap_or_clone(editor.take_pocket_item(source, item, duplicate)?);
+            item.move_to(start);
+            editor.prepare_transferred_item(&mut item)?;
+            editor.place_items(vec![(layer, item)]).ok()
         })
         .is_some()
     }

@@ -6,8 +6,6 @@ use crate::project::{ItemId, LayerId, TimelineDocument, TimelineEditError, Timel
 
 /// One requested change to the items of a document.
 pub(crate) enum ItemChange {
-    /// Place a new item in free space.
-    Insert { item: TimelineItem, layer: LayerId },
     /// Insert a complete item at its exact position.
     InsertAt { item: TimelineItem, layer: LayerId },
     /// Replace an existing item, optionally moving it to another layer.
@@ -37,33 +35,15 @@ impl TimelineDocument {
         &self,
         changes: impl IntoIterator<Item = ItemChange>,
     ) -> Result<PreparedItemEdits, TimelineEditError> {
-        let changes = changes.into_iter().collect::<Vec<_>>();
         let mut removals = HashSet::new();
-        for change in &changes {
-            if let ItemChange::Remove(id) = change {
-                if self.item(*id).is_none() {
-                    return Err(TimelineEditError::ItemNotFound(*id));
-                }
-                removals.insert(*id);
-            }
-        }
-        let mut upserts: Vec<(LayerId, TimelineItem)> = Vec::new();
+        let mut upserts = Vec::new();
         for change in changes {
             match change {
-                ItemChange::Remove(_) => {}
-                ItemChange::Insert { mut item, layer } => {
-                    item.validate_playback(self.frame_rate)?;
-                    let start = self
-                        .free_start_at_or_after(
-                            layer,
-                            item.start(),
-                            item.duration(),
-                            &removals,
-                            &upserts,
-                        )
-                        .ok_or(TimelineEditError::PlacementUnavailable)?;
-                    item.move_to(start);
-                    upserts.push((layer, item));
+                ItemChange::Remove(id) => {
+                    if self.item(id).is_none() {
+                        return Err(TimelineEditError::ItemNotFound(id));
+                    }
+                    removals.insert(id);
                 }
                 ItemChange::InsertAt { item, layer } => {
                     item.validate_playback(self.frame_rate)?;

@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use crate::{
-    project::{ItemId, LayerId, TimelineDocument, TimelineItem, model::document::ItemChange},
+    project::{LayerId, TimelineDocument, TimelineItem},
     time::{Frame, FrameRate},
 };
 
@@ -20,10 +20,70 @@ pub enum ResizeMode {
     Stretch,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum CopyPlacement {
-    Exact,
-    FindSpace,
+/// Extents of a nonempty set of items. The end frame is exclusive.
+pub(crate) struct ItemBounds {
+    pub(crate) start: Frame,
+    pub(crate) end: Frame,
+    pub(crate) first_layer: LayerId,
+    pub(crate) last_layer: LayerId,
+}
+
+impl ItemBounds {
+    pub(crate) fn of(items: &[(LayerId, TimelineItem)]) -> Option<Self> {
+        let (layer, item) = items.first()?;
+        let mut bounds = Self {
+            start: item.start(),
+            end: item.end_exclusive(),
+            first_layer: *layer,
+            last_layer: *layer,
+        };
+        for (layer, item) in &items[1..] {
+            bounds.start = bounds.start.min(item.start());
+            bounds.end = bounds.end.max(item.end_exclusive());
+            bounds.first_layer = bounds.first_layer.min(*layer);
+            bounds.last_layer = bounds.last_layer.max(*layer);
+        }
+        Some(bounds)
+    }
+
+    pub(crate) fn clamp_delta(&self, frames: Frame, layers: i64) -> (Frame, i64) {
+        let layers = i128::from(layers).clamp(
+            -i128::from(self.first_layer.get()),
+            i128::from(u64::MAX - self.last_layer.get()),
+        );
+        (
+            frames.clamp(-self.start, Frame::MAX_POSITION - self.end),
+            layers as i64,
+        )
+    }
+
+    pub(crate) fn position_at(
+        &self,
+        items: &mut [(LayerId, TimelineItem)],
+        layer: LayerId,
+        start: Frame,
+    ) -> Option<()> {
+        translate_items(
+            items,
+            start.checked_sub(self.start)?,
+            i128::from(layer.get()) - i128::from(self.first_layer.get()),
+        )
+    }
+}
+
+/// Absolute placement can span the full range of unsigned layer IDs.
+pub(crate) fn translate_items(
+    items: &mut [(LayerId, TimelineItem)],
+    frame_delta: Frame,
+    layer_delta: i128,
+) -> Option<()> {
+    for (layer, item) in items {
+        let start = item.start().checked_add(frame_delta)?;
+        TimelineItem::validate_interval(start, item.duration()).ok()?;
+        item.move_to(start);
+        *layer = LayerId::new((i128::from(layer.get()) + layer_delta).try_into().ok()?);
+    }
+    Some(())
 }
 
 impl ResizeEdge {
@@ -93,103 +153,18 @@ impl ResizeEdge {
 }
 
 impl TimelineDocument {
-    /// The first free start on a layer, after the requested position.
-    ///
-    /// Items removed in the same batch and placements already planned in that
-    /// batch do not occupy the layer.
-    pub(super) fn free_start_at_or_after(
-        &self,
-        layer: LayerId,
-        requested: Frame,
-        duration: Frame,
-        excluded: &HashSet<ItemId>,
-        planned: &[(LayerId, TimelineItem)],
-    ) -> Option<Frame> {
-        let mut intervals = self
-            .items_on_layer(layer)
-            .filter(|item| !excluded.contains(&item.id()))
-            .map(|item| (item.start(), item.end_exclusive()))
-            .collect::<Vec<_>>();
-        intervals.extend(
-            planned
-                .iter()
-                .filter(|(planned_layer, _)| *planned_layer == layer)
-                .map(|(_, item)| (item.start(), item.end_exclusive())),
-        );
-        intervals.sort_unstable();
-        let mut start = requested;
-        for (occupied_start, occupied_end) in intervals {
-            if start + duration <= occupied_start {
-                break;
+    /// Shift the whole selection down until every requested interval fits.
+    /// Only the detached items move. The document is unchanged on failure.
+    pub(crate) fn find_free_layers(&self, items: &mut [(LayerId, TimelineItem)]) -> Option<()> {
+        let excluded = HashSet::new();
+        while items.iter().any(|(layer, item)| {
+            self.overlaps_on_layer_excluding(*layer, item.start(), item.end_exclusive(), &excluded)
+        }) {
+            for (layer, _) in items.iter_mut() {
+                *layer = LayerId::new(layer.get().checked_add(1)?);
             }
-            start = start.max(occupied_end);
         }
-        TimelineItem::validate_interval(start, duration).ok()?;
-        Some(start)
-    }
-
-    /// Plan the placement of copied items so the group keeps its shape.
-    ///
-    /// The copies keep the identities they were given; only their placement
-    /// and layer are decided here.
-    pub(crate) fn plan_item_copies(
-        &self,
-        copies: Vec<(LayerId, TimelineItem)>,
-        target_layer: LayerId,
-        target_start: Frame,
-        placement: CopyPlacement,
-    ) -> Option<Vec<(LayerId, TimelineItem)>> {
-        let minimum_layer = copies.iter().map(|(layer, _)| layer.get()).min()?;
-        let minimum_start = copies.iter().map(|(_, item)| item.start()).min()?;
-        let mut copies = copies
-            .into_iter()
-            .map(|(layer, contents)| {
-                let layer_offset = layer.get().checked_sub(minimum_layer)?;
-                let start_offset = contents.start().checked_sub(minimum_start)?;
-                let layer = LayerId::new(target_layer.get().checked_add(layer_offset)?);
-                Some((layer, start_offset, contents))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        copies.sort_unstable_by_key(|(layer, start_offset, item)| {
-            (layer.get(), *start_offset, item.id().get())
-        });
-
-        let mut group_start = target_start;
-        loop {
-            let mut next_group_start = group_start;
-            for (layer, start_offset, item) in &copies {
-                let start = group_start.checked_add(*start_offset)?;
-                TimelineItem::validate_interval(start, item.duration()).ok()?;
-                let end = start + item.duration();
-                for existing in self.items_on_layer(*layer) {
-                    if start < existing.end_exclusive() && existing.start() < end {
-                        let required = existing.end_exclusive().checked_sub(*start_offset)?;
-                        next_group_start = next_group_start.max(required);
-                    }
-                }
-            }
-            if next_group_start == group_start {
-                break;
-            }
-            if let CopyPlacement::Exact = placement {
-                return None;
-            }
-            group_start = next_group_start;
-        }
-
-        Some(
-            copies
-                .into_iter()
-                .map(|(layer, start_offset, mut item)| {
-                    item.move_to(
-                        group_start
-                            .checked_add(start_offset)
-                            .expect("copied item end was already checked"),
-                    );
-                    (layer, item)
-                })
-                .collect(),
-        )
+        Some(())
     }
 
     pub(crate) fn prepare_resize_items_from(
@@ -242,33 +217,6 @@ impl TimelineDocument {
                 let mut edit = origin.clone();
                 edge.resize_by(&mut edit, delta, self.frame_rate, mode)?;
                 Some(edit)
-            })
-            .collect()
-    }
-
-    pub(crate) fn prepare_move_items_from(
-        &self,
-        origins: &[(ItemId, Frame, LayerId)],
-        frame_delta: Frame,
-        layer_delta: i64,
-    ) -> Option<Vec<ItemChange>> {
-        if origins.is_empty() {
-            return None;
-        }
-        let moving = origins.iter().map(|(id, _, _)| *id).collect::<HashSet<_>>();
-        if moving.len() != origins.len() {
-            return None;
-        }
-        origins
-            .iter()
-            .map(|(id, start, layer)| {
-                let mut item = self.item(*id)?.clone();
-                item.move_to(start.checked_add(frame_delta)?);
-                let layer = LayerId::new(layer.get().checked_add_signed(layer_delta)?);
-                Some(ItemChange::Replace {
-                    item,
-                    layer: Some(layer),
-                })
             })
             .collect()
     }

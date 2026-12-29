@@ -8,7 +8,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub use self::placement::{ResizeEdge, ResizeMode};
 use self::store::StoredItem;
-pub(crate) use self::{placement::CopyPlacement, transaction::ItemChange};
+pub(crate) use self::{
+    placement::{ItemBounds, translate_items},
+    transaction::ItemChange,
+};
 use crate::{
     project::model::{ItemId, LayerId, ProjectSettingsError, item::TimelineItem},
     time::FrameRate,
