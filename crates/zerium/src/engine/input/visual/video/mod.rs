@@ -7,7 +7,7 @@ mod geometry;
 use zerium_core::media::MediaAsset;
 
 use self::decoder::VideoDecodeSession;
-use super::{DecodedFrame, FrameContext};
+use super::{DecodedFrame, FrameContext, RasterSize};
 use crate::engine::input::{MediaError, MediaReader};
 
 pub(crate) use color::{ColorConversion as VideoColorConversion, VideoColor};
@@ -22,6 +22,15 @@ pub(crate) struct VideoSignature {
 }
 
 impl VideoSignature {
+    pub(super) fn size(&self) -> RasterSize {
+        let [width, height] = self
+            .asset
+            .kind
+            .dimensions()
+            .expect("validated video source");
+        RasterSize { width, height }
+    }
+
     pub(super) fn new(asset: MediaAsset) -> Result<Self, MediaError> {
         if MediaReader::resolve(&asset.reader_id)? != MediaReader::Video {
             return Err(MediaError::Unsupported(

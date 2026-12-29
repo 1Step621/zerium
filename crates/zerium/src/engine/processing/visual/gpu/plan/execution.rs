@@ -1,25 +1,25 @@
 //! Lower the logical DAG to self-contained image tasks and an ordered execution
 //! plan. The encoder needs only this plan, never the logical graph.
 
-use std::{collections::HashMap, sync::Arc};
+use std::collections::{HashMap, VecDeque};
+
+use super::schedule::Schedule;
 
 use zerium_core::project::BlendMode;
-use zerium_shader::{EffectShaderId, ImageBinding, ItemShaderId};
+use zerium_shader::{EffectShaderId, ItemShaderId};
 
-use crate::engine::{
-    input::VisualFrame,
-    processing::visual::{
-        gpu::{
-            PROPERTY_WORD_SIZE,
-            device::interface::{GpuItem, GpuPass, GpuSurface},
-            plan::{
-                ImageInput, NodeIdentityCache, PassKind, Placed, PlacedNode, RenderGraph,
-                RenderNodeId, RenderNodeKind,
-                surfaces::{RenderRequest, SurfaceKey, SurfaceOutput, SurfaceRaster},
-            },
-            surface_size_bytes,
+use crate::engine::processing::visual::{
+    gpu::{
+        PROPERTY_WORD_SIZE,
+        device::interface::{GpuItem, GpuPass, GpuSurface},
+        plan::{
+            BoundImage, ImageValue, Placed, PlacedNode, RenderGraph, RenderNodeId, RenderNodeKind,
+            surfaces::{ImageGeometry, RenderRequest, SurfaceKey, SurfaceOutput, SurfaceRaster},
         },
-        scene::{RasterGrid, RenderError, RenderScene, RenderSize, RenderView, SurfaceRect},
+    },
+    scene::{
+        FrameInput, RasterGrid, RenderError, RenderScene, RenderSize, RenderView, ShaderKind,
+        SurfaceRect,
     },
 };
 
@@ -28,8 +28,6 @@ use crate::engine::{
 pub(crate) struct RenderData {
     pub(crate) items: Vec<GpuItem>,
     pub(crate) properties: Vec<u8>,
-    /// Unique by Arc identity; upload preparation relies on graph interning.
-    pub(crate) frames: Vec<Arc<VisualFrame>>,
 }
 
 impl RenderData {
@@ -51,7 +49,7 @@ impl RenderData {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct SurfaceId(usize);
+pub(crate) struct SurfaceId(pub(super) usize);
 
 impl SurfaceId {
     pub(crate) const fn index(self) -> usize {
@@ -61,6 +59,8 @@ impl SurfaceId {
 
 pub(crate) type PlacedSurface = Placed<SurfaceId>;
 
+pub(crate) type PlannedImage = BoundImage<PlacedSurface, ImageGeometry>;
+
 #[derive(Debug)]
 pub(crate) enum ExecutionCommand {
     Render(SurfaceId),
@@ -68,7 +68,7 @@ pub(crate) enum ExecutionCommand {
         source: PlacedSurface,
         blend_mode: BlendMode,
     },
-    /// The last consumer has been encoded; this allocation may now be overwritten.
+    /// No active consumer needs this allocation. A later read can render it again.
     Release(SurfaceId),
     /// Move a completed, allocated raster into the next frame's cache.
     Retain {
@@ -84,13 +84,13 @@ pub(crate) enum RasterOperation {
     Item {
         shader: ItemShaderId,
         instance: u32,
-        images: Vec<(ImageBinding, PlacedSurface)>,
+        images: Vec<PlannedImage>,
         uniform: GpuSurface,
     },
     Pass {
         shader: EffectShaderId,
-        kind: PassKind,
-        images: Vec<(ImageBinding, PlacedSurface)>,
+        kind: ShaderKind,
+        images: Vec<PlannedImage>,
         uniform: GpuPass,
     },
     Composite {
@@ -112,20 +112,22 @@ impl RasterOperation {
     }
 
     fn dependencies(&self) -> Vec<SurfaceId> {
-        let mut ids = match self {
-            Self::Item { images, .. } | Self::Pass { images, .. } => {
-                images.iter().map(|(_, surface)| surface.id).collect()
-            }
+        match self {
+            Self::Item { images, .. } | Self::Pass { images, .. } => images
+                .iter()
+                .filter_map(|image| match &image.value {
+                    ImageValue::Pixels(input) => Some(input.nodes()),
+                    _ => None,
+                })
+                .flatten()
+                .map(|node| node.id)
+                .collect(),
             Self::Composite { children } => {
                 children.iter().map(|(_, surface)| surface.id).collect()
             }
             Self::View { input, .. } => vec![input.id],
             Self::Clear => Vec::new(),
-        };
-        // Binding the same image twice still constitutes one consumer operation.
-        ids.sort_unstable();
-        ids.dedup();
-        ids
+        }
     }
 }
 
@@ -138,7 +140,7 @@ pub(crate) enum SurfaceTask {
         bytes: usize,
     },
     NativeFrame {
-        index: usize,
+        frame: FrameInput,
         bounds: SurfaceRect,
     },
     Raster {
@@ -151,7 +153,7 @@ pub(crate) enum SurfaceTask {
 }
 
 pub(crate) struct PlannedSurface {
-    unchanged: bool,
+    pub(super) unchanged: bool,
     pub(crate) task: SurfaceTask,
 }
 
@@ -163,36 +165,21 @@ impl PlannedSurface {
         }
     }
 
-    fn dependencies(&self) -> Vec<SurfaceId> {
+    pub(super) fn dependencies(&self) -> Vec<SurfaceId> {
         match &self.task {
             SurfaceTask::Raster { operation, .. } => operation.dependencies(),
             _ => Vec::new(),
         }
     }
-
-    fn retention(&self) -> Option<(SurfaceKey, usize)> {
-        match &self.task {
-            SurfaceTask::Cached { key, bytes } => Some((*key, *bytes)),
-            SurfaceTask::Raster {
-                key,
-                raster,
-                operation,
-                ..
-            } => Some((
-                *key,
-                surface_size_bytes(raster.size()).saturating_add(operation.uniform_bytes().len()),
-            )),
-            _ => None,
-        }
-    }
 }
 
-#[derive(Default)]
+/// A surface ID identifies a reusable recipe. The schedule decides when its
+/// result is resident and can evaluate the same recipe again after release.
 pub(crate) struct ExecutionPlan {
     pub(crate) background: [f32; 4],
     pub(crate) data: RenderData,
-    pub(crate) commands: Vec<ExecutionCommand>,
     pub(crate) surfaces: Vec<PlannedSurface>,
+    pub(crate) schedule: Schedule,
 }
 
 struct ExecutionPlanner<'a> {
@@ -201,8 +188,10 @@ struct ExecutionPlanner<'a> {
     limit: u32,
     cached_size: &'a dyn Fn(SurfaceKey) -> Option<usize>,
     by_key: HashMap<SurfaceKey, SurfaceId>,
+    pending: VecDeque<(RenderNodeId, Option<SurfaceOutput<'a>>)>,
     shader_data: Vec<Option<PreparedShader>>,
-    output: ExecutionPlan,
+    data: RenderData,
+    surfaces: Vec<PlannedSurface>,
 }
 
 /// Different rasters of one logical shader share their constant GPU data.
@@ -212,20 +201,12 @@ struct PreparedShader {
     item_instance: Option<u32>,
 }
 
-#[derive(Clone, Default)]
-struct SurfaceUsage {
-    count: usize,
-    root: bool,
-    stable_boundary: bool,
-    release_command: usize,
-}
-
-impl ExecutionPlanner<'_> {
+impl<'a> ExecutionPlanner<'a> {
     fn properties(&mut self, node: RenderNodeId, bytes: &[u8]) -> Result<GpuItem, RenderError> {
         if let Some(prepared) = self.shader_data[node.index()] {
             return Ok(prepared.properties);
         }
-        let properties = self.output.data.push_properties(bytes)?;
+        let properties = self.data.push_properties(bytes)?;
         self.shader_data[node.index()] = Some(PreparedShader {
             properties,
             item_instance: None,
@@ -241,30 +222,41 @@ impl ExecutionPlanner<'_> {
         if let Some(instance) = prepared.item_instance {
             return Ok(instance);
         }
-        let instance = u32::try_from(self.output.data.items.len()).map_err(|_| {
+        let instance = u32::try_from(self.data.items.len()).map_err(|_| {
             RenderError::ResourceLimit("too many visible items in one frame".into())
         })?;
-        self.output.data.items.push(properties);
+        self.data.items.push(properties);
         prepared.item_instance = Some(instance);
         Ok(instance)
     }
 
     fn images(
         &mut self,
-        images: &[ImageInput],
+        images: &[BoundImage<PlacedNode>],
         grid: RasterGrid,
-    ) -> Result<Vec<(ImageBinding, PlacedSurface)>, RenderError> {
+    ) -> Result<Vec<PlannedImage>, RenderError> {
         images
             .iter()
             .map(|image| {
-                let input = self.request(
-                    image.node,
-                    RenderRequest {
-                        bounds: image.node.bounds(&self.graph.nodes),
-                        grid,
-                    },
-                )?;
-                Ok((image.binding, input))
+                let request = |node: PlacedNode| RenderRequest {
+                    bounds: node.bounds(&self.graph.nodes),
+                    grid,
+                };
+                let value = match &image.value {
+                    ImageValue::Count(count) => ImageValue::Count(*count),
+                    ImageValue::Pixels(input) => {
+                        ImageValue::Pixels(input.try_map(|node| self.request(node, request(node)))?)
+                    }
+                    ImageValue::Metadata(input) => {
+                        ImageValue::Metadata(input.try_map(|node| {
+                            ImageGeometry::resolve(node, &self.graph.nodes, grid)
+                        })?)
+                    }
+                };
+                Ok(BoundImage {
+                    binding: image.binding,
+                    value,
+                })
             })
             .collect()
     }
@@ -367,174 +359,102 @@ impl ExecutionPlanner<'_> {
         node: PlacedNode,
         request: RenderRequest,
     ) -> Result<PlacedSurface, RenderError> {
-        // Keep the producer's pixel grid stable. Only the requested coverage
-        // moves back into its coordinate space; filtering happens at consumption.
-        let bounds = request.bounds.translated(node.offset.map(|v| -v));
-        let id = self.surface(node.id, RenderRequest { bounds, ..request })?;
+        let description = &self.graph.nodes[node.id.index()];
+        let output = SurfaceOutput::resolve(description, request.local(node), self.limit)?;
+        // Surface IDs are queue positions, independent of draw order. Reserving
+        // the ID now also deduplicates requests that are still pending.
+        let mut enqueue = || {
+            let id = SurfaceId(self.surfaces.len() + self.pending.len());
+            self.pending.push_back((node.id, output));
+            id
+        };
+        let id = match output {
+            Some(output) => *self
+                .by_key
+                .entry(output.key(description.identity))
+                .or_insert_with(enqueue),
+            None => enqueue(),
+        };
         Ok(Placed {
             id,
             offset: node.offset,
         })
     }
 
-    fn surface(
-        &mut self,
-        node: RenderNodeId,
-        request: RenderRequest,
-    ) -> Result<SurfaceId, RenderError> {
-        let description = &self.graph.nodes[node.index()];
-        let output = SurfaceOutput::resolve(description, request, self.limit)?
-            .map(|output| (output.key(description.identity), output));
-        if let Some((key, _)) = output
-            && let Some(id) = self.by_key.get(&key)
-        {
-            return Ok(*id);
-        }
-        let task = match output {
-            None => SurfaceTask::Transparent {
-                bounds: description.bounds,
-            },
-            Some((_, SurfaceOutput::NativeFrame { frame })) => {
-                let index = self.output.data.frames.len();
-                self.output.data.frames.push(frame.clone());
-                SurfaceTask::NativeFrame {
-                    index,
-                    bounds: description.bounds,
-                }
-            }
-            Some((key, SurfaceOutput::Raster(raster))) => {
-                if let Some(bytes) = (self.cached_size)(key) {
-                    // Retained results cut off the dependency subtree entirely.
-                    SurfaceTask::Cached { key, bytes }
-                } else {
-                    SurfaceTask::Raster {
-                        key,
-                        bounds: description.bounds,
-                        raster,
-                        operation: Box::new(self.operation(node, raster)?),
+    /// Expand one level at a time. Building a raster operation enqueues its
+    /// dependencies, while a cache hit never requests any of them.
+    fn expand(&mut self) -> Result<(), RenderError> {
+        while let Some(&(node, output)) = self.pending.front() {
+            let description = &self.graph.nodes[node.index()];
+            let bounds = description.bounds;
+            let task = match output {
+                None => SurfaceTask::Transparent { bounds },
+                Some(SurfaceOutput::NativeFrame { frame }) => SurfaceTask::NativeFrame {
+                    frame: frame.clone(),
+                    bounds,
+                },
+                Some(output @ SurfaceOutput::Raster(raster)) => {
+                    let key = output.key(description.identity);
+                    if let Some(bytes) = (self.cached_size)(key) {
+                        SurfaceTask::Cached { key, bytes }
+                    } else {
+                        SurfaceTask::Raster {
+                            key,
+                            bounds,
+                            raster,
+                            operation: Box::new(self.operation(node, raster)?),
+                        }
                     }
                 }
-            }
-        };
-        let id = SurfaceId(self.output.surfaces.len());
-        self.output.surfaces.push(PlannedSurface {
-            unchanged: description.unchanged,
-            task,
-        });
-        if let Some((key, _)) = output {
-            self.by_key.insert(key, id);
+            };
+            self.pending.pop_front();
+            self.surfaces.push(PlannedSurface {
+                unchanged: description.unchanged,
+                task,
+            });
         }
-        self.output.commands.push(ExecutionCommand::Render(id));
-        Ok(id)
+        Ok(())
     }
 }
 
 impl ExecutionPlan {
     pub(crate) fn build(
         scene: &RenderScene,
-        identities: &mut NodeIdentityCache,
+        graph: &RenderGraph,
         limit: u32,
         cached_size: impl Fn(SurfaceKey) -> Option<usize>,
         retention_budget: usize,
     ) -> Result<Self, RenderError> {
-        let graph = RenderGraph::build(scene, identities)?;
-        let mut output = {
-            let mut planner = ExecutionPlanner {
-                graph: &graph,
-                composition_size: scene.composition_size,
-                limit,
-                cached_size: &cached_size,
-                by_key: HashMap::new(),
-                shader_data: vec![None; graph.nodes.len()],
-                output: Self {
-                    background: scene.background,
-                    ..Self::default()
-                },
-            };
-            let viewport = SurfaceRect::viewport(scene.composition_size);
-            for root in &graph.roots {
-                let source = planner.request(
-                    root.layer.node,
-                    RenderRequest {
-                        bounds: viewport,
-                        grid: RasterGrid::new(
-                            scene.size,
-                            scene.composition_size,
-                            root.render_scale,
-                        ),
-                    },
-                )?;
-                planner.output.commands.push(ExecutionCommand::Composite {
-                    source,
-                    blend_mode: root.layer.blend_mode,
-                });
-            }
-            planner.output
+        let mut planner = ExecutionPlanner {
+            graph,
+            composition_size: scene.composition_size,
+            limit,
+            cached_size: &cached_size,
+            by_key: HashMap::new(),
+            pending: VecDeque::new(),
+            shader_data: vec![None; graph.nodes.len()],
+            surfaces: Vec::new(),
+            data: RenderData::default(),
         };
-        output.schedule_releases(retention_budget);
-        Ok(output)
-    }
-
-    fn reads(&self, command: &ExecutionCommand) -> Vec<SurfaceId> {
-        match command {
-            ExecutionCommand::Render(id) => self.surfaces[id.index()].dependencies(),
-            ExecutionCommand::Composite { source, .. } => vec![source.id],
-            ExecutionCommand::Release(_) | ExecutionCommand::Retain { .. } => Vec::new(),
+        let mut roots = Vec::with_capacity(graph.roots.len());
+        let viewport = SurfaceRect::viewport(scene.composition_size);
+        for root in &graph.roots {
+            let source = planner.request(
+                root.layer.node,
+                RenderRequest {
+                    bounds: viewport,
+                    grid: RasterGrid::new(scene.size, scene.composition_size, root.render_scale),
+                },
+            )?;
+            roots.push((source, root.layer.blend_mode));
         }
-    }
-
-    fn schedule_releases(&mut self, mut budget: usize) {
-        let mut usage = vec![SurfaceUsage::default(); self.surfaces.len()];
-        let commands = std::mem::take(&mut self.commands);
-        // The first consumer seen backwards is the final use. Record its release
-        // now; the retention decision below can replace it without rereading inputs.
-        for command in commands.into_iter().rev() {
-            for id in self.reads(&command).into_iter().rev() {
-                let entry = &mut usage[id.index()];
-                if entry.count == 0 {
-                    entry.release_command = self.commands.len();
-                    self.commands.push(ExecutionCommand::Release(id));
-                }
-                entry.count += 1;
-                if let ExecutionCommand::Render(consumer) = &command
-                    && !self.surfaces[consumer.index()].unchanged
-                    && self.surfaces[id.index()].unchanged
-                {
-                    entry.stable_boundary = true;
-                }
-            }
-            if let ExecutionCommand::Composite { source, .. } = &command {
-                usage[source.id.index()].root = true;
-            }
-            self.commands.push(command);
-        }
-        let mut candidates = (0..self.surfaces.len())
-            .filter(|id| {
-                usage[*id].root
-                    || usage[*id].count > 1
-                    || usage[*id].stable_boundary
-                    || self.surfaces[*id].cached_key().is_some()
-            })
-            .collect::<Vec<_>>();
-        candidates.sort_by_key(|id| {
-            (
-                std::cmp::Reverse(usage[*id].root),
-                std::cmp::Reverse(usage[*id].stable_boundary),
-                std::cmp::Reverse(usage[*id].count),
-                *id,
-            )
-        });
-        for index in candidates {
-            if let Some((key, bytes)) = self.surfaces[index].retention()
-                && bytes <= budget
-            {
-                budget -= bytes;
-                self.commands[usage[index].release_command] = ExecutionCommand::Retain {
-                    surface: SurfaceId(index),
-                    key,
-                };
-            }
-        }
-        self.commands.reverse();
+        planner.expand()?;
+        let schedule = Schedule::new(&planner.surfaces, roots, retention_budget);
+        Ok(Self {
+            background: scene.background,
+            data: planner.data,
+            surfaces: planner.surfaces,
+            schedule,
+        })
     }
 }

@@ -282,6 +282,7 @@
       "required": ["type", "shader", "bounds"],
       "properties": {
         "type": { "const": "render" },
+        "input": { "$ref": "#/$defs/wgslId" },
         "shader": { "$ref": "#/$defs/shader" },
         "overrides": { "$ref": "#/$defs/pipelineOverrides" },
         "bounds": { "$ref": "#/$defs/outputBounds" }
@@ -293,6 +294,7 @@
       "required": ["type", "shader", "bounds"],
       "properties": {
         "type": { "const": "compute" },
+        "input": { "$ref": "#/$defs/wgslId" },
         "shader": { "$ref": "#/$defs/computeShader" },
         "dispatch": {
           "type": "array",
@@ -317,6 +319,7 @@
       "required": ["type", "offset"],
       "properties": {
         "type": { "const": "translate" },
+        "input": { "$ref": "#/$defs/wgslId" },
         "offset": {
           "type": "object",
           "additionalProperties": false,
@@ -327,12 +330,22 @@
         }
       }
     },
-    "samplePass": {
+    "upstreamInput": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "sampling"],
+      "required": ["type", "id"],
+      "not": { "required": ["sampling", "samples"] },
       "properties": {
-        "type": { "const": "sample" },
+        "type": { "const": "upstream" },
+        "id": { "$ref": "#/$defs/wgslId" },
+        "samples": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["script"],
+          "properties": {
+            "script": { "type": "string", "minLength": 1, "description": "Rhai script returning an ordered array of frame offsets." }
+          }
+        },
         "sampling": {
           "oneOf": [
             {
@@ -357,42 +370,14 @@
         }
       }
     },
-    "temporalPass": {
+    "reducePass": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "sampling", "reducer", "bounds"],
+      "required": ["type", "input", "shader", "bounds"],
       "properties": {
-        "type": { "const": "temporal" },
-        "sampling": {
-          "oneOf": [
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "type",
-                "sample_count",
-                "start_offset",
-                "end_offset"
-              ],
-              "properties": {
-                "type": { "const": "range" },
-                "sample_count": { "$ref": "#/$defs/wgslId" },
-                "start_offset": { "$ref": "#/$defs/wgslId" },
-                "end_offset": { "$ref": "#/$defs/wgslId" }
-              }
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["type", "offsets"],
-              "properties": {
-                "type": { "const": "offsets" },
-                "offsets": { "$ref": "#/$defs/wgslId" }
-              }
-            }
-          ]
-        },
-        "reducer": { "$ref": "#/$defs/shader" },
+        "type": { "const": "reduce" },
+        "input": { "$ref": "#/$defs/wgslId" },
+        "shader": { "$ref": "#/$defs/shader" },
         "overrides": { "$ref": "#/$defs/pipelineOverrides" },
         "bounds": { "$ref": "#/$defs/outputBounds" }
       }
@@ -745,7 +730,7 @@
     "effectRender": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["passes"],
+      "oneOf": [{ "required": ["passes"] }, { "required": ["inputs", "output"] }],
       "properties": {
         "scale": {
           "type": "integer",
@@ -753,7 +738,17 @@
           "maximum": 4,
           "default": 1
         },
-        "inputs": { "$ref": "#/$defs/textureInputs" },
+        "output": { "$ref": "#/$defs/wgslId" },
+        "inputs": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "oneOf": [
+              { "$ref": "#/$defs/textureInput" },
+              { "$ref": "#/$defs/upstreamInput" }
+            ]
+          }
+        },
         "passes": {
           "type": "array",
           "minItems": 1,
@@ -761,9 +756,8 @@
             "oneOf": [
               { "$ref": "#/$defs/renderPass" },
               { "$ref": "#/$defs/computePass" },
-              { "$ref": "#/$defs/temporalPass" },
-              { "$ref": "#/$defs/translatePass" },
-              { "$ref": "#/$defs/samplePass" }
+              { "$ref": "#/$defs/reducePass" },
+              { "$ref": "#/$defs/translatePass" }
             ]
           }
         }

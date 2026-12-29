@@ -17,7 +17,7 @@ use crate::engine::{input::MediaError, svg};
 #[derive(PartialEq, Eq, Hash)]
 pub(crate) struct PathSignature {
     data: String,
-    size: RasterSize,
+    pub(super) size: RasterSize,
     fill: [u8; 4],
     stroke: [u8; 4],
     // Hash exact sampled values, independent of the item's placement.

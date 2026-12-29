@@ -11,16 +11,20 @@
   "category": "blur",
   "tags": ["残像", "動き", "速度", "motion blur", "temporal"],
   "render": {
+    "inputs": [
+      {
+        "type": "upstream",
+        "id": "history",
+        "samples": {
+          "script": "let n = p.get(\"samples\"); let start = p.get(\"start_offset\"); let end = p.get(\"end_offset\"); let step = (end - start) / n; let first = start + step * 0.5; let offsets = []; for i in 0..n { offsets.push(first + i * step); } offsets"
+        }
+      }
+    ],
     "passes": [
       {
-        "type": "temporal",
-        "sampling": {
-          "type": "range",
-          "sample_count": "samples",
-          "start_offset": "start_offset",
-          "end_offset": "end_offset"
-        },
-        "reducer": { "module": "effects::motion_blur::reduce" },
+        "type": "reduce",
+        "input": "history",
+        "shader": { "module": "effects::motion_blur::reduce" },
         "bounds": {
           "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
         }
@@ -38,7 +42,7 @@
       },
       "type": "u32",
       "default": 8,
-      "constraints": { "min": 1, "max": 16 },
+      "constraints": { "min": 1, "max": 100 },
       "ui": { "step": 1 }
     },
     {

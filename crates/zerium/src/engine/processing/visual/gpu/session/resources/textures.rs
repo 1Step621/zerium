@@ -12,59 +12,102 @@ use crate::engine::{
     },
 };
 
+// Bound both large inputs and the command overhead of many tiny samples.
+// An individual frame may exceed the byte budget and gets its own batch.
+const UPLOAD_BYTES: usize = 64 * 1024 * 1024;
+const UPLOAD_SLOTS: usize = 64;
+
 #[derive(Default)]
 pub(crate) struct TextureResources {
-    // Adjacent project ticks share uploaded views. Retained decoded frames own
-    // each video's final texture.
-    previous_scene: Vec<Arc<FrameTexture>>,
-    // Upload planes are scratch resources; converted frames keep only their
-    // final texture. Queue ordering lets consecutive frames reuse this slot.
+    available: Vec<FrameTexture>,
     yuv_upload: Option<YuvUpload>,
 }
 
 impl TextureResources {
-    /// The logical DAG has already interned frames by Arc identity.
+    pub(crate) fn begin(&mut self) -> UploadBatch<'_> {
+        UploadBatch {
+            resources: self,
+            active: Vec::new(),
+            bytes: 0,
+            previous: None,
+        }
+    }
+}
+
+/// The native frame pass copies each upload into a planned surface. Later
+/// consumers read that surface, so uploads can be reused after submission.
+pub(crate) struct UploadBatch<'a> {
+    resources: &'a mut TextureResources,
+    active: Vec<FrameTexture>,
+    bytes: usize,
+    previous: Option<wgpu::SubmissionIndex>,
+}
+
+impl UploadBatch<'_> {
+    /// Queue ordering makes a submitted texture safe to write again. Wait only
+    /// for the preceding submission, so CPU work overlaps the current GPU batch.
+    pub(crate) fn flush(
+        &mut self,
+        device: &RenderDevice,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<(), RenderError> {
+        let gpu = &device.gpu;
+        let next = gpu.device.create_command_encoder(&Default::default());
+        let batch = std::mem::replace(encoder, next);
+        let submission = gpu.queue.submit([batch.finish()]);
+        if let Some(previous) = self.previous.replace(submission) {
+            gpu.device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(previous),
+                    timeout: None,
+                })
+                .map_err(|error| RenderError::Backend(format!("render batch failed: {error}")))?;
+        }
+        self.recycle();
+        Ok(())
+    }
+
+    pub(crate) fn account_evictions(&mut self, bytes: usize) -> bool {
+        self.bytes = self.bytes.saturating_add(bytes);
+        bytes != 0 && self.bytes >= UPLOAD_BYTES
+    }
+
     pub(crate) fn prepare(
         &mut self,
         device: &RenderDevice,
-        frames: &[Arc<VisualFrame>],
-    ) -> Result<Vec<Arc<FrameTexture>>, RenderError> {
-        let mut images = Vec::with_capacity(frames.len());
-        for frame in frames {
-            let uploaded = self
-                .previous_scene
-                .iter()
-                .find(|uploaded| Arc::ptr_eq(uploaded.frame(), frame))
-                .cloned()
-                .map(Ok)
-                .unwrap_or_else(|| {
-                    let reusable = self.previous_scene.iter().position(|uploaded| {
-                        if let (FrameData::Rgba(_), FrameData::Rgba(_)) =
-                            (&uploaded.frame().data, &frame.data)
-                        {
-                            uploaded.frame().width == frame.width
-                                && uploaded.frame().height == frame.height
-                                && Arc::strong_count(uploaded) == 1
-                                && !frames
-                                    .iter()
-                                    .any(|desired| Arc::ptr_eq(uploaded.frame(), desired))
-                        } else {
-                            false
-                        }
-                    });
-                    let Some(reusable) = reusable else {
-                        return device.upload_frame(frame.clone(), &mut self.yuv_upload);
-                    };
-                    let mut uploaded = self.previous_scene.swap_remove(reusable);
-                    let slot =
-                        Arc::get_mut(&mut uploaded).expect("reusable texture has a single owner");
-                    device.update_frame_texture(slot, frame.clone(), &mut self.yuv_upload)?;
-                    Ok(uploaded)
-                })?;
-            images.push(uploaded);
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Arc<VisualFrame>,
+        sampled: bool,
+    ) -> Result<&FrameTexture, RenderError> {
+        // Several sub-frame requests can fall within one video interval.
+        if let Some(index) = self.active.iter().position(|image| image.matches(frame)) {
+            return Ok(&self.active[index]);
         }
-        self.previous_scene.clone_from(&images);
-        Ok(images)
+        let bytes = frame.byte_len();
+        if self.active.len() >= UPLOAD_SLOTS
+            || (self.bytes > 0 && self.bytes.saturating_add(bytes) > UPLOAD_BYTES)
+        {
+            self.flush(device, encoder)?;
+        }
+
+        let TextureResources {
+            available,
+            yuv_upload,
+        } = &mut self.resources;
+        let uploaded = device.upload_frame(frame, sampled, available, yuv_upload)?;
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.active.push(uploaded);
+        Ok(self.active.last().unwrap())
+    }
+
+    fn recycle(&mut self) {
+        self.resources.available.clear();
+        std::mem::swap(&mut self.active, &mut self.resources.available);
+        self.bytes = 0;
+    }
+
+    pub(crate) fn finish(mut self) {
+        self.recycle();
     }
 }
 
@@ -102,7 +145,7 @@ impl VideoFrameUploader {
             .scratch
             .lock()
             .map_err(|_| RenderError::Backend("video upload scratch lock poisoned".into()))?;
-        self.shared.upload_texture(frame, &mut scratch)?;
+        self.shared.upload_video(frame, &mut scratch)?;
         // Converted pixels are consumed on this same queue. Publication needs
         // submission ordering, not a wait for GPU completion.
         self.shared.gpu.queue.submit([]);

@@ -7,7 +7,7 @@ use zerium_core::{
     project::SampledProperties,
 };
 
-use crate::engine::processing::visual::scene::{RenderSize, RenderView};
+use crate::engine::processing::visual::scene::{InputImage, RenderSize, RenderView};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SurfaceRect {
@@ -30,6 +30,11 @@ impl SurfaceRect {
     pub(crate) fn key(self) -> [u64; 4] {
         [self.min[0], self.min[1], self.max[0], self.max[1]].map(f64::to_bits)
     }
+
+    pub(crate) const UNIT: Self = Self {
+        min: [0.; 2],
+        max: [1.; 2],
+    };
 
     pub(crate) const EMPTY: Self = Self {
         min: [0.; 2],
@@ -201,12 +206,18 @@ impl RenderView {
     }
 }
 
+pub(crate) struct ResolvedInput<'a, T> {
+    pub(crate) name: &'a str,
+    pub(crate) value: InputImage<T>,
+    pub(crate) bounds: SurfaceRect,
+}
+
 /// Logical rectangles available to bounds and translation programs.
-pub(crate) struct BoundsContext<'a> {
+pub(crate) struct BoundsContext<'a, T> {
     pub(crate) input: SurfaceRect,
     pub(crate) source: SurfaceRect,
     pub(crate) viewport: SurfaceRect,
-    pub(crate) images: &'a [(String, SurfaceRect)],
+    pub(crate) images: &'a [ResolvedInput<'a, T>],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -220,20 +231,26 @@ pub(crate) type BoundsOperation = GeometryOperation<OutputBoundsSchema>;
 pub(crate) type Translation = GeometryOperation<OffsetSchema>;
 
 impl BoundsOperation {
-    pub(crate) fn evaluate(&self, rects: &BoundsContext<'_>) -> Result<SurfaceRect, BoundsError> {
+    pub(crate) fn evaluate<T>(
+        &self,
+        rects: &BoundsContext<'_, T>,
+    ) -> Result<SurfaceRect, BoundsError> {
         let [min, max] = self.schema.evaluate(&mut self.context(rects))?;
         Ok(SurfaceRect { min, max })
     }
 }
 
 impl Translation {
-    pub(crate) fn evaluate(&self, rects: &BoundsContext<'_>) -> Result<[f64; 2], BoundsError> {
+    pub(crate) fn evaluate<T>(
+        &self,
+        rects: &BoundsContext<'_, T>,
+    ) -> Result<[f64; 2], BoundsError> {
         self.schema.evaluate(&mut self.context(rects))
     }
 }
 
 impl<S: Clone> GeometryOperation<S> {
-    fn context(&self, rects: &BoundsContext<'_>) -> ProgramContext {
+    fn context<T>(&self, rects: &BoundsContext<'_, T>) -> ProgramContext {
         let Self {
             values, overrides, ..
         } = self;
@@ -246,12 +263,13 @@ impl<S: Clone> GeometryOperation<S> {
                 rects.viewport.max,
             ),
         ];
-        rectangles.extend(
-            rects
-                .images
-                .iter()
-                .map(|(id, bounds)| (format!("images::{id}"), bounds.min, bounds.max)),
-        );
+        rectangles.extend(rects.images.iter().map(|image| {
+            (
+                format!("images::{}", image.name),
+                image.bounds.min,
+                image.bounds.max,
+            )
+        }));
         program_context(
             rectangles
                 .iter()

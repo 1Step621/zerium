@@ -70,8 +70,9 @@ impl GpuContext {
     ) -> Result<Self, wgpu::RequestDeviceError> {
         let mut descriptor = descriptor.clone();
         // Device limits stay at the requested values even if the adapter supports more.
-        descriptor.required_limits.max_texture_dimension_2d =
-            adapter.limits().max_texture_dimension_2d;
+        let limits = adapter.limits();
+        descriptor.required_limits.max_texture_dimension_2d = limits.max_texture_dimension_2d;
+        descriptor.required_limits.max_texture_array_layers = limits.max_texture_array_layers;
 
         if adapter
             .video_adapter_info()

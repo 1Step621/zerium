@@ -32,6 +32,16 @@ pub(crate) struct FrameRequest {
 }
 
 impl FrameRequest {
+    /// Intrinsic pixel extent for layout before decoding or rasterizing a sample.
+    pub(crate) fn size(&self) -> RasterSize {
+        match &self.source {
+            FrameSource::Image(image) => image.size,
+            FrameSource::Video(video) => video.size(),
+            FrameSource::Path(path) => path.size,
+            FrameSource::Text(text) => text.size(),
+        }
+    }
+
     pub(crate) fn media(
         asset: MediaAsset,
         playback: MediaPlayback,

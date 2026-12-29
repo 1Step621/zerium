@@ -1,12 +1,8 @@
 //! Surface keys and raster extents resolved during planning.
-use std::sync::Arc;
 
-use crate::engine::{
-    input::VisualFrame,
-    processing::visual::{
-        gpu::plan::{RenderNode, RenderNodeIdentity, RenderNodeKind},
-        scene::{RasterGrid, RenderError, RenderSize, SurfaceRect},
-    },
+use crate::engine::processing::visual::{
+    gpu::plan::{PlacedNode, RenderNode, RenderNodeIdentity, RenderNodeKind},
+    scene::{FrameInput, RasterGrid, RenderError, RenderSize, SurfaceRect},
 };
 
 /// The raster is resolved once, before lookup, allocation, or uniform creation.
@@ -51,11 +47,59 @@ pub(super) struct RenderRequest {
     pub(super) grid: RasterGrid,
 }
 
+impl RenderRequest {
+    pub(super) fn local(self, node: PlacedNode) -> Self {
+        // Keep the producer's pixel grid stable. Only coverage moves back
+        // into its coordinate space. Filtering happens at consumption.
+        Self {
+            bounds: self.bounds.translated(node.offset.map(|v| -v)),
+            ..self
+        }
+    }
+}
+
+/// Layout-only reads need no surface, decoder or texture array layer.
+#[derive(Clone, Copy)]
+pub(crate) struct ImageGeometry {
+    pub(crate) bounds: SurfaceRect,
+    pub(crate) rect: SurfaceRect,
+    pub(crate) size: RenderSize,
+}
+
+impl ImageGeometry {
+    pub(super) fn resolve(
+        node: PlacedNode,
+        nodes: &[RenderNode],
+        grid: RasterGrid,
+    ) -> Result<Self, RenderError> {
+        let source = &nodes[node.id.index()];
+        let bounds = node.bounds(nodes);
+        let request = RenderRequest { bounds, grid }.local(node);
+        // A metadata-only read does not allocate a texture on this device.
+        let (rect, size) = match SurfaceOutput::resolve(source, request, u32::MAX)? {
+            Some(SurfaceOutput::Raster(raster)) => (raster.rect(), raster.size()),
+            Some(SurfaceOutput::NativeFrame { frame }) => (source.bounds, frame.size()),
+            None => (
+                SurfaceRect::UNIT,
+                RenderSize {
+                    width: 1,
+                    height: 1,
+                },
+            ),
+        };
+        Ok(Self {
+            bounds,
+            rect: rect.translated(node.offset),
+            size,
+        })
+    }
+}
+
 /// The only allocation decision accepted by surface encoding. Native frames
 /// retain their source raster; all other nodes carry a validated raster extent.
 #[derive(Clone, Copy)]
 pub(super) enum SurfaceOutput<'a> {
-    NativeFrame { frame: &'a Arc<VisualFrame> },
+    NativeFrame { frame: &'a FrameInput },
     Raster(SurfaceRaster),
 }
 

@@ -1,5 +1,7 @@
 //! Logical frame graph and its lowering to ordered surface work.
+mod effect;
 pub(crate) mod execution;
+mod schedule;
 pub(crate) mod surfaces;
 
 use std::{
@@ -8,15 +10,14 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use zerium_core::{plugin::ComputeDispatchDimension, project::BlendMode};
-use zerium_shader::{EffectShaderId, ImageBinding, ItemShaderId};
+use zerium_core::project::BlendMode;
+use zerium_shader::{EffectShaderId, ImageAccess, ImageBinding, ImageRead, ItemShaderId};
 
 use crate::engine::{
-    input::VisualFrame,
+    input::{FrameRequest, VisualFrame},
     processing::visual::scene::{
-        BoundsContext, RenderEffect, RenderEffectPass, RenderEffectPassKind, RenderError,
-        RenderItem, RenderNodeContent, RenderScene, RenderShaderPass, RenderSize, SceneNodeId,
-        SurfaceRect,
+        BoundsContext, FrameInput, InputImage, RenderError, RenderInput, RenderItem,
+        RenderNodeContent, RenderScene, ResolvedInput, SceneNodeId, ShaderKind, SurfaceRect,
     },
 };
 
@@ -64,9 +65,53 @@ struct RenderLayer {
     blend_mode: BlendMode,
 }
 
-struct ImageInput {
-    node: PlacedNode,
-    binding: ImageBinding,
+/// One binding per input, independent of the number of samples it contains.
+#[derive(Clone)]
+pub(crate) struct BoundImage<T, M = T> {
+    pub(crate) binding: ImageBinding,
+    pub(crate) value: ImageValue<T, M>,
+}
+
+#[derive(Clone)]
+pub(crate) enum ImageValue<T, M = T> {
+    Count(u32),
+    Metadata(InputImage<M>),
+    Pixels(InputImage<T>),
+}
+
+impl<T> BoundImage<T> {
+    fn new(read: ImageRead, input: InputImage<T>) -> Self {
+        let value = match read.access {
+            ImageAccess::Count => {
+                let InputImage::Sequence(samples) = input else {
+                    unreachable!("only sequences have a count")
+                };
+                ImageValue::Count(samples.len() as u32)
+            }
+            ImageAccess::Metadata => ImageValue::Metadata(input),
+            ImageAccess::Pixels => ImageValue::Pixels(input),
+        };
+        Self {
+            binding: read.binding,
+            value,
+        }
+    }
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum ImageKey {
+    Single(ImageBinding, PlacedKey),
+    Sequence(ImageBinding, Vec<(PlacedKey, u32)>),
+    Count(ImageBinding, u32),
+    Metadata(ImageBinding, Vec<GeometryKey>),
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct GeometryKey {
+    bounds: [u64; 4],
+    offset: [u64; 2],
+    native: bool,
+    frame_offset: u32,
 }
 
 struct RenderNode {
@@ -82,10 +127,10 @@ enum RenderNodeKind {
     Item {
         shader: ItemShaderId,
         properties: Arc<[u8]>,
-        images: Vec<ImageInput>,
+        images: Vec<BoundImage<PlacedNode>>,
     },
     Frame {
-        frame: Arc<VisualFrame>,
+        frame: FrameInput,
     },
     Composite {
         children: Vec<RenderLayer>,
@@ -95,14 +140,14 @@ enum RenderNodeKind {
         view: crate::engine::processing::visual::scene::RenderView,
     },
     Pass {
-        images: Vec<ImageInput>,
+        images: Vec<BoundImage<PlacedNode>>,
         pass: ShaderPass,
     },
 }
 
 struct ShaderPass {
     shader: EffectShaderId,
-    kind: PassKind,
+    kind: ShaderKind,
     properties: Arc<[u8]>,
     temporal: TemporalSample,
 }
@@ -127,16 +172,8 @@ impl TemporalSample {
     }
 }
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub(crate) enum PassKind {
-    Render,
-    Compute {
-        dispatch: [ComputeDispatchDimension; 3],
-    },
-}
-
 #[derive(Default)]
-struct RenderGraph {
+pub(crate) struct RenderGraph {
     nodes: Vec<RenderNode>,
     roots: Vec<RenderRoot>,
 }
@@ -167,12 +204,11 @@ enum NodeContentKey {
     Transparent,
     Item {
         shader: ItemShaderId,
-        images: Vec<(ImageBinding, PlacedKey)>,
+        images: Vec<ImageKey>,
         properties: Arc<[u8]>,
     },
-    Frame {
-        frame: FrameIdentity,
-    },
+    Frame(FrameIdentity),
+    Sample(FrameRequest),
     Composite {
         children: Vec<(PlacedKey, BlendMode)>,
     },
@@ -181,10 +217,10 @@ enum NodeContentKey {
         view: [u32; 4],
     },
     Pass {
-        images: Vec<(ImageBinding, PlacedKey)>,
+        images: Vec<ImageKey>,
         shader: EffectShaderId,
         properties: Arc<[u8]>,
-        kind: PassKind,
+        kind: ShaderKind,
         temporal: [u32; 4],
     },
 }
@@ -193,10 +229,43 @@ impl RenderNodeKind {
     /// Keys are derived from the same definition that lowering consumes. Child
     /// identities keep equality independent of the size of dependency subtrees.
     fn key(&self, nodes: &[RenderNode]) -> NodeContentKey {
-        let image_keys = |images: &[ImageInput]| {
+        let image_keys = |images: &[BoundImage<PlacedNode>]| {
             images
                 .iter()
-                .map(|image| (image.binding, image.node.key(nodes)))
+                .map(|image| match &image.value {
+                    ImageValue::Count(count) => ImageKey::Count(image.binding, *count),
+                    ImageValue::Metadata(value) => {
+                        let geometry = |node: PlacedNode, time: f32| {
+                            let source = &nodes[node.id.index()];
+                            GeometryKey {
+                                bounds: source.bounds.key(),
+                                offset: node.offset.map(f64::to_bits),
+                                native: matches!(source.kind, Self::Frame { .. }),
+                                frame_offset: time.to_bits(),
+                            }
+                        };
+                        ImageKey::Metadata(
+                            image.binding,
+                            match value {
+                                InputImage::Single(node) => vec![geometry(*node, 0.)],
+                                InputImage::Sequence(samples) => samples
+                                    .iter()
+                                    .map(|s| geometry(s.input, s.frame_offset))
+                                    .collect(),
+                            },
+                        )
+                    }
+                    ImageValue::Pixels(InputImage::Single(node)) => {
+                        ImageKey::Single(image.binding, node.key(nodes))
+                    }
+                    ImageValue::Pixels(InputImage::Sequence(samples)) => ImageKey::Sequence(
+                        image.binding,
+                        samples
+                            .iter()
+                            .map(|sample| (sample.input.key(nodes), sample.frame_offset.to_bits()))
+                            .collect(),
+                    ),
+                })
                 .collect()
         };
         match self {
@@ -210,8 +279,11 @@ impl RenderNodeKind {
                 properties: properties.clone(),
                 images: image_keys(images),
             },
-            Self::Frame { frame } => NodeContentKey::Frame {
-                frame: FrameIdentity(Arc::downgrade(frame)),
+            Self::Frame { frame } => match frame {
+                FrameInput::Ready(frame) => {
+                    NodeContentKey::Frame(FrameIdentity(Arc::downgrade(frame)))
+                }
+                FrameInput::Sampled { request, .. } => NodeContentKey::Sample(request.clone()),
             },
             Self::Composite { children } => NodeContentKey::Composite {
                 children: children
@@ -246,15 +318,29 @@ pub(crate) struct NodeIdentityCache {
     next: u64,
 }
 
-struct PassInputs<'a> {
-    input: PlacedNode,
-    source: PlacedNode,
-    capabilities: &'a [PlacedNode],
+/// Entry-point dependencies, independent of the device's pipeline objects.
+pub(super) trait ShaderInputs {
+    fn item_inputs(&self, id: &ItemShaderId) -> &[ImageRead];
+    fn effect_inputs(&self, id: &EffectShaderId) -> &[ImageRead];
+}
+
+fn named_images(
+    inputs: &[ResolvedInput<'_, PlacedNode>],
+    reads: &[ImageRead],
+) -> Vec<BoundImage<PlacedNode>> {
+    reads
+        .iter()
+        .filter_map(|&read| {
+            let input = inputs.get(read.binding.index())?;
+            Some(BoundImage::new(read, input.value.clone()))
+        })
+        .collect()
 }
 
 struct RenderGraphBuilder<'a> {
     identities: &'a mut NodeIdentityCache,
     scene: &'a RenderScene,
+    shaders: &'a dyn ShaderInputs,
     output: RenderGraph,
     encoded_nodes: Vec<Option<PlacedNode>>,
     node_cache: HashMap<RenderNodeKey, RenderNodeId>,
@@ -293,17 +379,38 @@ impl RenderGraphBuilder<'_> {
         }
     }
 
-    fn encode_source(&mut self, item: &RenderItem) -> Result<PlacedNode, RenderError> {
-        let mut images = Vec::with_capacity(item.inputs.len());
-        let mut image_bounds = Vec::with_capacity(item.inputs.len());
-        for (index, input) in item.inputs.iter().enumerate() {
-            let node = self.encode_node(input.node)?;
-            images.push(ImageInput {
-                node,
-                binding: ImageBinding::named(index),
-            });
-            image_bounds.push((input.id.clone(), node.bounds(&self.output.nodes)));
+    fn resolve_inputs<'a>(
+        &mut self,
+        inputs: &'a [RenderInput],
+    ) -> Result<Vec<ResolvedInput<'a, PlacedNode>>, RenderError> {
+        inputs
+            .iter()
+            .map(|input| {
+                let value = input.value.try_map(|id| self.encode_input(id))?;
+                let bounds = value
+                    .nodes()
+                    .map(|node| node.bounds(&self.output.nodes))
+                    .filter(|bounds| !bounds.is_empty())
+                    .reduce(SurfaceRect::union)
+                    .unwrap_or(SurfaceRect::EMPTY);
+                Ok(ResolvedInput {
+                    name: &input.id,
+                    value,
+                    bounds,
+                })
+            })
+            .collect()
+    }
+
+    fn encode_input(&mut self, node: Option<SceneNodeId>) -> Result<PlacedNode, RenderError> {
+        match node {
+            Some(id) => self.encode_node(id),
+            None => Ok(self.transparent(SurfaceRect::EMPTY)),
         }
+    }
+
+    fn encode_source(&mut self, item: &RenderItem) -> Result<PlacedNode, RenderError> {
+        let inputs = self.resolve_inputs(&item.inputs)?;
         let viewport = SurfaceRect::viewport(self.scene.composition_size);
         let bounds = item
             .output_bounds
@@ -311,7 +418,7 @@ impl RenderGraphBuilder<'_> {
                 input: viewport,
                 source: viewport,
                 viewport,
-                images: &image_bounds,
+                images: &inputs,
             })
             .map_err(|error| RenderError::Bounds {
                 owner: format!("Item {:?}", item.shader),
@@ -320,16 +427,13 @@ impl RenderGraphBuilder<'_> {
         let kind = RenderNodeKind::Item {
             shader: item.shader.clone(),
             properties: item.properties.as_slice().into(),
-            images,
+            images: named_images(&inputs, self.shaders.item_inputs(&item.shader)),
         };
         Ok(self.intern_node(kind, bounds))
     }
 
-    fn encode_frame(&mut self, frame: &Arc<VisualFrame>) -> PlacedNode {
-        let bounds = SurfaceRect::viewport(RenderSize {
-            width: frame.width,
-            height: frame.height,
-        });
+    fn encode_frame(&mut self, frame: &FrameInput) -> PlacedNode {
+        let bounds = SurfaceRect::viewport(frame.size());
         self.intern_node(
             RenderNodeKind::Frame {
                 frame: frame.clone(),
@@ -340,179 +444,6 @@ impl RenderGraphBuilder<'_> {
 
     fn transparent(&mut self, bounds: SurfaceRect) -> PlacedNode {
         self.intern_node(RenderNodeKind::Transparent, bounds)
-    }
-
-    fn encode_effect(
-        &mut self,
-        input: Option<PlacedNode>,
-        effect: &RenderEffect,
-    ) -> Result<PlacedNode, RenderError> {
-        let mut node = input.unwrap_or_else(|| self.transparent(SurfaceRect::EMPTY));
-        let mut capabilities = Vec::with_capacity(effect.inputs.len());
-        let mut image_bounds = Vec::with_capacity(effect.inputs.len());
-        for input in &effect.inputs {
-            let node = self.encode_node(input.node)?;
-            capabilities.push(node);
-            image_bounds.push((input.id.clone(), node.bounds(&self.output.nodes)));
-        }
-        let mut temporal_inputs = Vec::new();
-        if let Some(RenderEffectPassKind::Temporal(samples)) = effect
-            .passes
-            .first()
-            .and_then(RenderEffectPass::shader_pass)
-            .map(|pass| &pass.kind)
-        {
-            for sample in samples {
-                temporal_inputs.push((
-                    sample
-                        .input
-                        .map(|input| self.encode_node(input))
-                        .transpose()?,
-                    sample.frame_offset,
-                ));
-            }
-        }
-
-        let basis = temporal_inputs
-            .iter()
-            .filter_map(|(input, _)| input.map(|id| id.bounds(&self.output.nodes)))
-            .filter(|bounds| !bounds.is_empty())
-            .reduce(SurfaceRect::union)
-            .unwrap_or(node.bounds(&self.output.nodes));
-        let viewport = SurfaceRect::viewport(self.scene.composition_size);
-        let pass_inputs = |input, source| PassInputs {
-            input,
-            source,
-            capabilities: &capabilities,
-        };
-        let mut source = node;
-        for pass in &effect.passes {
-            let mut context = BoundsContext {
-                input: node.bounds(&self.output.nodes),
-                source: source.bounds(&self.output.nodes),
-                viewport,
-                images: &image_bounds,
-            };
-            let pass = match pass {
-                RenderEffectPass::Translate(operation) => {
-                    let [dx, dy] =
-                        operation
-                            .evaluate(&context)
-                            .map_err(|source| RenderError::Bounds {
-                                owner: "Translation".into(),
-                                source,
-                            })?;
-                    node.offset[0] += dx;
-                    node.offset[1] += dy;
-                    if !node.bounds(&self.output.nodes).is_valid() {
-                        return Err(RenderError::ResourceLimit(
-                            "invalid translated bounds".into(),
-                        ));
-                    }
-                    continue;
-                }
-                RenderEffectPass::Shader(pass) => pass,
-            };
-            if matches!(pass.kind, RenderEffectPassKind::Temporal(_)) {
-                context.input = basis;
-                context.source = basis;
-            }
-            let bounds =
-                pass.output_bounds
-                    .evaluate(&context)
-                    .map_err(|source| RenderError::Bounds {
-                        owner: format!("Effect pass {:?}", pass.shader),
-                        source,
-                    })?;
-
-            match &pass.kind {
-                RenderEffectPassKind::Temporal(_) => {
-                    let count = temporal_inputs.len() as u32;
-                    let mut accumulation = self.transparent(bounds);
-                    for (index, (input, offset)) in temporal_inputs.iter().enumerate() {
-                        let input = input.unwrap_or_else(|| self.transparent(bounds));
-                        let temporal = TemporalSample {
-                            index: index as u32,
-                            count,
-                            frame_offset: offset.frames(self.scene.frame_rate) as f32,
-                            progress: (index as f32 + 0.5) / count.max(1) as f32,
-                        };
-                        accumulation = self.encode_pass(
-                            pass_inputs(input, accumulation),
-                            pass,
-                            PassKind::Render,
-                            temporal,
-                            bounds,
-                        );
-                    }
-
-                    node = accumulation;
-                    source = node;
-                }
-
-                RenderEffectPassKind::Render => {
-                    node = self.encode_pass(
-                        pass_inputs(node, source),
-                        pass,
-                        PassKind::Render,
-                        TemporalSample::default(),
-                        bounds,
-                    )
-                }
-                RenderEffectPassKind::Compute(dispatch) => {
-                    node = self.encode_pass(
-                        pass_inputs(node, source),
-                        pass,
-                        PassKind::Compute {
-                            dispatch: *dispatch,
-                        },
-                        TemporalSample::default(),
-                        bounds,
-                    )
-                }
-            }
-        }
-
-        Ok(node)
-    }
-
-    fn encode_pass(
-        &mut self,
-        inputs: PassInputs<'_>,
-        pass: &RenderShaderPass,
-        kind: PassKind,
-        temporal: TemporalSample,
-        bounds: SurfaceRect,
-    ) -> PlacedNode {
-        // Build a temporal pass's accumulated result before its next sample.
-        // Otherwise recursive lowering keeps every sample alive at once.
-        let mut images = vec![
-            ImageInput {
-                node: inputs.source,
-                binding: ImageBinding::SOURCE,
-            },
-            ImageInput {
-                node: inputs.input,
-                binding: ImageBinding::INPUT,
-            },
-        ];
-        images.extend(
-            inputs
-                .capabilities
-                .iter()
-                .enumerate()
-                .map(|(index, &node)| ImageInput {
-                    node,
-                    binding: ImageBinding::named(index),
-                }),
-        );
-        let pass = ShaderPass {
-            shader: pass.shader.clone(),
-            kind,
-            properties: Arc::clone(&pass.properties),
-            temporal,
-        };
-        self.intern_node(RenderNodeKind::Pass { images, pass }, bounds)
     }
 
     fn encode_composite(&mut self, children: &[SceneNodeId]) -> Result<PlacedNode, RenderError> {
@@ -544,10 +475,7 @@ impl RenderGraphBuilder<'_> {
             RenderNodeContent::Frame(frame) => self.encode_frame(frame),
             RenderNodeContent::Item(item) => self.encode_source(item)?,
             RenderNodeContent::Scene { children } => self.encode_composite(children)?,
-            RenderNodeContent::Effect { input, effect } => {
-                let input = input.map(|input| self.encode_node(input)).transpose()?;
-                self.encode_effect(input, effect)?
-            }
+            RenderNodeContent::Effect(effect) => self.encode_effect(effect)?,
             RenderNodeContent::View { input, view } => {
                 let input = self.encode_node(*input)?;
                 let bounds = SurfaceRect::viewport(self.scene.composition_size);
@@ -560,10 +488,15 @@ impl RenderGraphBuilder<'_> {
 }
 
 impl RenderGraph {
-    fn build(scene: &RenderScene, identities: &mut NodeIdentityCache) -> Result<Self, RenderError> {
+    pub(super) fn build(
+        scene: &RenderScene,
+        identities: &mut NodeIdentityCache,
+        shaders: &dyn ShaderInputs,
+    ) -> Result<Self, RenderError> {
         let mut encoder = RenderGraphBuilder {
             identities,
             scene,
+            shaders,
             output: RenderGraph::default(),
             encoded_nodes: vec![None; scene.nodes.len()],
             node_cache: HashMap::new(),

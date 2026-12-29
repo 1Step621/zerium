@@ -141,7 +141,7 @@ impl VisualFrame {
         Ok(())
     }
 
-    pub(super) fn byte_len(&self) -> usize {
+    pub(crate) fn byte_len(&self) -> usize {
         match &self.data {
             FrameData::Rgba(bytes) => bytes.len(),
             FrameData::Video(frame) => frame.byte_len(),

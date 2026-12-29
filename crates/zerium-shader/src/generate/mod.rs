@@ -15,7 +15,9 @@ pub(crate) mod contract;
 mod image;
 mod property;
 
-pub use image::{IMAGE_SAMPLER_BINDING, ImageBinding};
+pub use image::{
+    IMAGE_SAMPLER_BINDING, ImageBinding, SEQUENCE_METADATA_BINDING, SEQUENCE_TEXTURE_BINDING,
+};
 
 pub(crate) const GENERATED_DIR: &str = "generated";
 pub(crate) const MANIFEST_FINGERPRINT: &str = "manifest.fingerprint";
@@ -76,6 +78,7 @@ pub(crate) fn generated_modules(
             include_str!("wesl/internal/properties.wesl").to_owned(),
         ),
         (vec!["_internal", "image"], image::shared_interface()),
+        (vec!["_internal", "sequence"], image::sequence_interface()),
         (
             vec!["_internal", "input"],
             image::interface(ImageBinding::INPUT),
@@ -101,10 +104,15 @@ pub(crate) fn generated_modules(
             path: property_module(entity),
             source: property::interface(contract.layout, contract.scope),
         });
-        for (index, id) in contract.input_ids.iter().enumerate() {
+        for (index, input) in contract.inputs.iter().enumerate() {
+            let binding = ImageBinding::named(index);
             modules.push(GeneratedModule {
-                path: image_module(entity, id),
-                source: image::interface(ImageBinding::named(index)),
+                path: image_module(entity, input.id()),
+                source: if input.is_sequence() {
+                    image::sequence(binding)
+                } else {
+                    image::interface(binding)
+                },
             });
         }
     }

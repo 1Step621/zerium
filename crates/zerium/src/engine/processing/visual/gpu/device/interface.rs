@@ -47,6 +47,15 @@ pub(crate) struct GpuImage {
     pub(crate) padding: [f32; 2],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct GpuLayer {
+    pub(crate) image: GpuImage,
+    pub(crate) size: [u32; 2],
+    pub(crate) frame_offset: f32,
+    pub(crate) padding: u32,
+}
+
 impl GpuImage {
     pub(crate) fn new(bounds: SurfaceRect, raster: SurfaceRect, size: RenderSize) -> Self {
         let raster_size = raster.extent().map(|value| value as f32);

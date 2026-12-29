@@ -10,6 +10,7 @@ pub(crate) mod editor;
 pub(crate) mod effect;
 pub(crate) mod item;
 mod persistence;
+pub(crate) mod sampling;
 pub(crate) mod validation;
 
 #[derive(Clone, Debug, PartialEq)]

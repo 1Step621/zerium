@@ -92,6 +92,7 @@ pub(crate) fn plugin_raster_pipeline(
 }
 
 pub(crate) struct ItemPipeline {
+    pub(crate) inputs: Vec<zerium_shader::ImageRead>,
     pub(crate) pipeline: wgpu::RenderPipeline,
     pub(crate) vertex_count: u32,
 }

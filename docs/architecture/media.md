@@ -31,8 +31,9 @@ source and playback clocks use `Time`.
 Decoded frames retain the same `Arc<VisualFrame>` identity when reusing a
 presentation interval. Each preview scheduler and each export owns a separate
 [`FrameCache`](../../crates/zerium/src/engine/input/visual/cache.rs).
-All workers in that session share a 128 MiB retention budget for completed
-images, including sequence frames, text, and paths. A cache key pairs the
+Workers share a 128 MiB retention budget for completed images, including
+image sequences, text, and paths. On-demand producers for temporal samples
+share a separate cache of the same size per render session. A cache key pairs the
 source signature with the presentation start time. Stills use time zero.
 Live consumers pin their versions. If a result cannot fit after evicting
 unused entries, the caller still receives the result. Video surfaces stay
@@ -52,7 +53,12 @@ the metadata. The probe and decoder use the same selection.
 [`VideoLayout`](../../crates/zerium/src/engine/input/visual/video/geometry.rs)
 computes square-pixel dimensions and retains GStreamer's orientation method.
 Interlaced or anamorphic inputs use GStreamer for deinterlacing and scaling.
-Other H.264 sources use `gpu-video` when available, with a GStreamer software fallback.
+For ordinary playback, other H.264 sources use `gpu-video` when available,
+with a GStreamer software fallback. Video sampled through an upstream
+sequence uses GStreamer software decoding in both preview and export.
+The renderer uploads each requested sample directly from the decoder buffer
+into a [reusable texture](rendering.md#gpu-resources). The playback cursor
+keeps its current interval and lookahead. The scene retains the requests.
 
 `VideoGeometry` uses the same axes to determine the display size and map
 display pixels back to the visible rectangle in the decoded planes.
@@ -171,12 +177,13 @@ The [scene planner](rendering.md#scene-evaluation-and-render-planning) identifie
 a consumer by its placed texture input and sampling branch (`FrameStreamKey`).
 A [`FrameRequest`](../../crates/zerium/src/engine/input/visual/request.rs)
 identifies the pixels. Video and image sequences use source time. Raster
-images use the fitted pixel dimensions. SVG preview sizes round up in steps
-of 64 pixels per axis, while export uses the exact requested size.
+images use the fitted pixel dimensions. The preview scheduler rounds SVG
+sizes up in steps of 64 pixels per axis. On-demand samples and export use
+the exact requested size.
 Paths, text, and numbers use their raster signature at time zero.
 
 [`PreviewFrameScheduler`](../../crates/zerium/src/app/preview/) uses one
-`FrameDemand` for all inputs. Each `FrameWorker` owns a `FrameProducer` and
+`FrameDemand` for ordinary inputs. Each `FrameWorker` owns a `FrameProducer` and
 processes one request at a time. Equal requests across consumers share
 in-flight work. After each completion the scheduler picks missing frames from
 the current scene. A generation check discards late replies after reset.
@@ -185,8 +192,14 @@ the current scene. A generation check discards late replies after reset.
 planner supplies the stream identity. Each media stream has its own worker
 and processes samples in source-time order. When a stream leaves the scene, its worker stops without blocking the
 UI. Generated images share a persistent worker that rotates through visible
-inputs to keep animated items progressing. Workers use the same
-`VideoFrameUploader` for video conversion and submit uploads before publication.
+inputs to keep animated items progressing. For ordinary video streams, workers
+use a `VideoFrameUploader` with independent conversion scratch and submit
+uploads before publication.
+
+Scenes with deferred sequence inputs render in a background task. Only one
+task runs per preview. During playback the next job takes the latest playhead
+time. Edits while stopped cancel obsolete work. The renderer acquires the
+back buffer at presentation time and skips a frame if its size has changed.
 
 [Frame selection](../../crates/zerium/src/app/preview/selection.rs) keeps one
 candidate per visible sample. A decoded interval can satisfy several source
@@ -227,10 +240,10 @@ positions. Encoded timestamps and progress start at zero for the chosen interval
 
 Export preserves media, audio timeline and visual calculation errors as distinct
 typed causes. It freezes the timeline and processes output frames in order.
-`ExportFrames` uses the same `FrameProducer` as preview. It
-resolves every input at the requested time and resolution before submission.
-Identical requests share pixels within a scene. Video export runs this step in
-the scene prefetch thread.
+`ExportFrames` uses the same `FrameProducer` as preview. The scene prefetch
+thread resolves ordinary inputs at the requested time and resolution.
+Sequence inputs are decoded on demand during rendering. Identical requests
+within a sequence share a native frame task.
 Evaluation, decoding, rendering, and encoding overlap through bounded queues.
 Export consumes RGBA16Float scene-linear output before the display transform.
 The selected color standard, range, and precision determine conversion to NV12

@@ -9,8 +9,8 @@ fn vertex_main(@builtin(vertex_index) vertex_index: u32) -> ZeriumVertex {
 
 @fragment
 fn fragment_main(input: ZeriumVertex) -> @location(0) vec4<f32> {
-    let info = info();
-    let sample_color = sample_input(uv_to_position(input.uv));
-    let accumulation_color = sample_source(uv_to_position(input.uv));
-    return accumulation_color + sample_color / f32(max(info.sample_count, 1u));
+    let position = uv_to_position(input.uv);
+    let sample = sample_input(position);
+    let mean = sample_source(position);
+    return mean + (sample - mean) / f32(info().sample_index + 1u);
 }

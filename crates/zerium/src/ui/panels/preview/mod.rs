@@ -1,3 +1,8 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use ::ui::{
     ContextModal as _,
     slider::{SliderEvent, SliderState},
@@ -19,12 +24,12 @@ use crate::{
         preview::{PreviewFrameScheduler, PreviewFrameStatus},
         project::{ProjectSession, ProjectSessionId},
         rendering::RenderRuntime,
-        transport::TransportController,
+        transport::{TransportController, TransportMode},
     },
     engine::processing::{
         CalculationPolicy,
         audio::metering::AudioLevelSampler,
-        visual::{RenderError, RenderScene, RenderSize},
+        visual::{RenderError, RenderScene, RenderSession, RenderSize},
     },
     ui::{panels::selection::InspectorSelection, workspace::notifications::UiNotifications},
 };
@@ -51,6 +56,20 @@ struct RenderedFrame {
     size: RenderSize,
 }
 
+/// At most one sampled scene is rendering. Playback coalesces ticks while
+/// stopped edits cancel obsolete work at the next sample.
+struct PendingFrame {
+    revision: u64,
+    cancelled: Arc<AtomicBool>,
+    _task: Task<()>,
+}
+
+impl Drop for PendingFrame {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
+
 pub(crate) struct Preview {
     editor: Entity<TimelineEditor>,
     inspector_selection: Entity<InspectorSelection>,
@@ -66,6 +85,7 @@ pub(crate) struct Preview {
     error: Option<SharedString>,
     frame_error: Option<SharedString>,
     rendered_frame: Option<RenderedFrame>,
+    pending_frame: Option<PendingFrame>,
     editor_drag: Option<PreviewEditorDrag>,
     editor_overlay_hidden: bool,
     color_pick: Option<color_pick::ColorPick>,
@@ -124,6 +144,9 @@ impl Preview {
                 return;
             }
             this.cancel_color_pick(window, cx);
+            if let Some(job) = &this.pending_frame {
+                job.cancelled.store(true, Ordering::Release);
+            }
             this.session_id = session_id;
             this.error = None;
             this.frame_error = None;
@@ -194,6 +217,7 @@ impl Preview {
             error: None,
             frame_error: None,
             rendered_frame: None,
+            pending_frame: None,
             editor_drag: None,
             editor_overlay_hidden: false,
             color_pick: None,
@@ -281,6 +305,9 @@ impl Preview {
             self.cancel_color_pick(window, cx);
             self.image_task = None;
             self.frame_scheduler.set_uploader(None);
+            if let Some(job) = &self.pending_frame {
+                job.cancelled.store(true, Ordering::Release);
+            }
             self.render_runtime
                 .update(cx, |runtime, _| runtime.clear_preview_session());
             self.rendered_frame = None;
@@ -359,9 +386,6 @@ impl Preview {
         let Some(surface) = self.surface.clone() else {
             return;
         };
-        let Some(_submission_guard) = surface.try_submit_guard() else {
-            return;
-        };
         if surface.is_device_lost() {
             return;
         }
@@ -372,6 +396,14 @@ impl Preview {
             let render_time = editor.playhead_time();
             (render_time, editor.render_revision())
         };
+        if let Some(job) = &self.pending_frame {
+            if revision != job.revision
+                && !matches!(self.transport.read(cx).mode(), TransportMode::Playing(_))
+            {
+                job.cancelled.store(true, Ordering::Release);
+            }
+            return;
+        }
         // Decoder events keep demand progressing even while this scene is unchanged.
         if self.error.is_none()
             && self.rendered_frame.is_some_and(|rendered| {
@@ -394,51 +426,68 @@ impl Preview {
         let Some(renderer) = self.render_runtime.read(cx).preview_session() else {
             return;
         };
-        if self.rendered_frame
-            == Some(RenderedFrame {
-                editor_revision: revision,
-                frame_revision: playback.revision,
-                size,
-            })
-        {
+        let frame = RenderedFrame {
+            editor_revision: revision,
+            frame_revision: playback.revision,
+            size,
+        };
+        if self.rendered_frame == Some(frame) {
             return;
         }
-        let Some((target_view, actual_size)) = surface.back_view_with_size() else {
+        if scene.has_samples() {
+            self.render_sampled(scene, renderer, frame, cx);
             return;
-        };
-        let size = RenderSize {
-            width: actual_size.0,
-            height: actual_size.1,
-        };
-        let (scene, playback) = if actual_size == (width, height) {
-            (scene, playback)
-        } else {
-            match self.prepare_scene(render_time, size, cx) {
-                Ok(prepared) => prepared,
-                Err(error) => {
-                    self.report_error(
-                        t!("preview.rebuild_scene_failed", error = error).to_string(),
-                        cx,
-                    );
-                    return;
-                }
-            }
-        };
-        match renderer.submit_scene(&scene, &target_view) {
-            Ok(submission) => {
-                drop(target_view);
-                surface.present_synced_silent(submission);
-                self.rendered_frame = Some(RenderedFrame {
-                    editor_revision: revision,
-                    frame_revision: playback.revision,
-                    size,
-                });
+        }
+        self.finish_render(frame, renderer.render_preview(&scene), cx);
+    }
+
+    fn finish_render(
+        &mut self,
+        frame: RenderedFrame,
+        result: Result<bool, RenderError>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(true) => {
+                self.rendered_frame = Some(frame);
                 self.error = None;
             }
+            Ok(false) => {}
             Err(error) => {
+                // Don't start a failed background job on every paint.
+                self.rendered_frame = Some(frame);
                 self.report_error(t!("preview.render_failed", error = error).to_string(), cx);
             }
         }
+    }
+
+    fn render_sampled(
+        &mut self,
+        scene: RenderScene,
+        renderer: Arc<RenderSession>,
+        frame: RenderedFrame,
+        cx: &mut Context<Self>,
+    ) {
+        let cancelled = scene.cancelled.clone();
+        let task = cx.spawn(async move |preview, cx| {
+            let result = cx
+                .background_spawn(async move { renderer.render_preview(&scene) })
+                .await;
+            let _ = preview.update(cx, |preview, cx| {
+                let Some(job) = preview.pending_frame.take() else {
+                    return;
+                };
+                if !job.cancelled.load(Ordering::Acquire) {
+                    preview.finish_render(frame, result, cx);
+                }
+                cx.notify();
+            });
+        });
+        self.pending_frame = Some(PendingFrame {
+            revision: frame.editor_revision,
+            cancelled,
+            _task: task,
+        });
     }
 
     fn report_error(&mut self, message: String, cx: &mut Context<Self>) {

@@ -5,10 +5,13 @@ use crate::MAX_TEXTURE_INPUTS;
 const IMAGE_COUNT: usize = MAX_TEXTURE_INPUTS + 2;
 pub const IMAGE_SAMPLER_BINDING: u32 = (IMAGE_COUNT * 2) as u32;
 
+pub const SEQUENCE_TEXTURE_BINDING: u32 = IMAGE_SAMPLER_BINDING + 1;
+pub const SEQUENCE_METADATA_BINDING: u32 = SEQUENCE_TEXTURE_BINDING + 1;
+
 /// One image's texture and metadata always occupy adjacent bindings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ImageBinding {
-    texture: u32,
+    index: usize,
 }
 
 impl ImageBinding {
@@ -24,18 +27,20 @@ impl ImageBinding {
         std::array::from_fn(Self::at)
     }
 
+    pub const fn index(self) -> usize {
+        self.index
+    }
+
     pub const fn texture(self) -> u32 {
-        self.texture
+        (self.index * 2) as u32
     }
 
     pub const fn metadata(self) -> u32 {
-        self.texture + 1
+        self.texture() + 1
     }
 
     const fn at(index: usize) -> Self {
-        Self {
-            texture: (index * 2) as u32,
-        }
+        Self { index }
     }
 }
 
@@ -90,4 +95,14 @@ fn load(position: vec2<f32>) -> vec4<f32> {{
 }}
 "#
     )
+}
+
+pub(crate) fn sequence_interface() -> String {
+    include_str!("wesl/internal/sequence.wesl")
+        .replace("$TEXTURE", &SEQUENCE_TEXTURE_BINDING.to_string())
+        .replace("$METADATA", &SEQUENCE_METADATA_BINDING.to_string())
+}
+
+pub(crate) fn sequence(binding: ImageBinding) -> String {
+    include_str!("wesl/sequence.wesl").replace("$RANGE", &binding.metadata().to_string())
 }

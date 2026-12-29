@@ -8,7 +8,7 @@ use zerium_core::{
         ResolvedRenderProperties, SampledProperties, TimelineItemKind, TimelineSnapshot,
     },
     property::PropertyCoord,
-    time::Time,
+    time::{Frame, Time},
 };
 use zerium_shader::{EffectShaderId, ItemShaderId};
 
@@ -17,9 +17,9 @@ use crate::engine::{
     processing::{
         CalculationPolicy,
         visual::scene::{
-            FrameStreamKey, RenderEffect, RenderEffectPass, RenderEffectPassKind, RenderError,
+            FrameStreamKey, ImageSample, InputImage, RenderEffect, RenderEffectPass, RenderError,
             RenderInput, RenderItem, RenderNode, RenderNodeContent, RenderScene, RenderShaderPass,
-            RenderSize, RenderTemporalSample, RenderView, SceneNodeId, TextureInputId,
+            RenderSize, RenderView, SceneNodeId, ShaderKind, TextureInputId,
             composition::{CaptureDefinition, SceneCompositionPlan},
             demand::{FrameDemandGraph, ImageDemand, PlannedImage, SamplingBranch, SourceFrame},
             geometry::{BoundsOperation, Translation},
@@ -98,6 +98,7 @@ struct InputSource<'a> {
     item_id: ItemId,
     effect_id: Option<EffectInstanceId>,
     inputs: &'a [TextureInput],
+    output: Option<&'a str>,
     properties: &'a SampledProperties,
     playback: zerium_core::media::MediaPlayback,
     label: &'a str,
@@ -112,6 +113,7 @@ impl<'a> InputSource<'a> {
         Self {
             item_id: placement.runtime_id(),
             effect_id: None,
+            output: None,
             inputs: schema.inputs(),
             properties,
             playback: placement.playback(),
@@ -129,6 +131,7 @@ impl<'a> InputSource<'a> {
         Self {
             item_id,
             effect_id: Some(effect.id()),
+            output: schema.render().output(),
             inputs: schema.inputs(),
             properties,
             playback,
@@ -247,7 +250,6 @@ impl RenderScene {
                 frame_for,
             )?,
             roots,
-            timeline.frame_rate(),
         ))
     }
 }
@@ -462,106 +464,96 @@ impl SceneGraphBuilder<'_> {
         let mut upstream = request.clone();
         upstream.stage = ImageStage::BeforeEffect(effect.id());
         upstream.scale = scale;
-        let mut passes = Vec::new();
-        let first = schema.render().passes().first();
-        let input = match first {
-            Some(EffectPassSchema::Sample { sampling }) => {
-                let sample_time = sampling
-                    .sample_time(
-                        values,
-                        request.time,
-                        placement.source().duration(),
-                        self.timeline.frame_rate(),
-                    )
-                    .ok_or_else(|| RenderError::Backend("invalid source sample time".into()))?;
-                let sampled_context = context.for_sampling(&request.path, effect.id())?;
-                let input = self.sample_image(
-                    &upstream,
-                    sample_time,
-                    effect.id(),
-                    &sampled_context,
-                    demand,
-                )?;
-                // A pure sample is an alias, with no logical effect node or shader ABI.
-                if schema.render().passes().len() == 1 {
-                    return Ok(input);
-                }
-                input
-            }
-            Some(EffectPassSchema::Temporal { .. }) => None,
-            _ => demand.input(self.image(upstream.clone(), context)?),
+        let inputs = self.render_inputs(
+            InputSource::effect(placement.runtime_id(), effect, values, placement.playback()),
+            placement,
+            &upstream,
+            context,
+            demand,
+        )?;
+        let render = schema.render();
+        if render.output().is_some() {
+            // render_inputs only resolves the forwarded image.
+            let InputImage::Single(node) = inputs[0].value else {
+                unreachable!("validated single image")
+            };
+            return Ok(node);
+        }
+        let upstream = if render.passes()[0].input().is_none() {
+            demand.input(self.image(upstream, context)?)
+        } else {
+            None
+        };
+        let slot = |id: &str| {
+            inputs
+                .iter()
+                .position(|i| i.id == id)
+                .expect("validated pass input")
         };
         let properties = LazyCell::new(|| resolved.pack().map(Arc::<[u8]>::from));
-        for (pass_index, pass) in schema.render().passes().iter().enumerate() {
-            let (kind, bounds, overrides) = match pass {
-                EffectPassSchema::Sample { .. } => continue,
-                EffectPassSchema::Translate { offset } => {
-                    passes.push(RenderEffectPass::Translate(Translation::from_schema(
-                        offset,
-                        values,
-                        &Default::default(),
-                    )));
-                    continue;
-                }
+        let mut passes = Vec::with_capacity(render.passes().len());
+        for (index, pass) in render.passes().iter().enumerate() {
+            let shader = |kind, bounds, overrides| -> Result<_, RenderError> {
+                let packed = properties.as_ref().ok_or_else(|| {
+                    RenderError::Backend(format!(
+                        "Failed to pack properties for effect '{}'",
+                        schema.id()
+                    ))
+                })?;
+                Ok(RenderShaderPass {
+                    shader: EffectShaderId::plugin_pass(effect.plugin_id(), schema.id(), index),
+                    properties: packed.clone(),
+                    kind,
+                    output_bounds: BoundsOperation::from_schema(bounds, values, overrides),
+                })
+            };
+            passes.push(match pass {
+                EffectPassSchema::Translate { input, offset } => RenderEffectPass::Translate {
+                    input: input.as_deref().map(slot),
+                    offset: Translation::from_schema(offset, values, &Default::default()),
+                },
                 EffectPassSchema::Render {
-                    bounds, overrides, ..
-                } => (RenderEffectPassKind::Render, bounds, overrides),
+                    input,
+                    bounds,
+                    overrides,
+                    ..
+                } => RenderEffectPass::Shader {
+                    input: input.as_deref().map(slot),
+                    pass: shader(ShaderKind::Render, bounds, overrides)?,
+                },
                 EffectPassSchema::Compute {
+                    input,
                     dispatch,
                     bounds,
                     overrides,
                     ..
-                } => (RenderEffectPassKind::Compute(*dispatch), bounds, overrides),
-                EffectPassSchema::Temporal {
-                    sampling,
+                } => RenderEffectPass::Shader {
+                    input: input.as_deref().map(slot),
+                    pass: shader(
+                        ShaderKind::Compute {
+                            dispatch: *dispatch,
+                        },
+                        bounds,
+                        overrides,
+                    )?,
+                },
+                EffectPassSchema::Reduce {
+                    input,
                     bounds,
                     overrides,
                     ..
-                } => {
-                    let times = sampling
-                        .sample_times(values, request.time, self.timeline.frame_rate())
-                        .ok_or_else(|| {
-                            RenderError::Backend("invalid temporal source times".into())
-                        })?;
-                    (
-                        RenderEffectPassKind::Temporal(self.sample_images(
-                            &upstream,
-                            effect.id(),
-                            &times,
-                            context,
-                            demand,
-                        )?),
-                        bounds,
-                        overrides,
-                    )
-                }
-            };
-            let packed = properties.as_ref().ok_or_else(|| {
-                RenderError::Backend(format!(
-                    "Failed to pack properties for effect '{}'",
-                    schema.id()
-                ))
-            })?;
-            passes.push(RenderEffectPass::Shader(RenderShaderPass {
-                shader: EffectShaderId::plugin_pass(effect.plugin_id(), schema.id(), pass_index),
-                properties: packed.clone(),
-                kind,
-                output_bounds: BoundsOperation::from_schema(bounds, values, overrides),
-            }));
+                } => RenderEffectPass::Reduce {
+                    sequence: slot(input),
+                    pass: shader(ShaderKind::Render, bounds, overrides)?,
+                },
+            });
         }
-        let inputs = self.render_inputs(
-            InputSource::effect(placement.runtime_id(), effect, values, placement.playback()),
-            placement,
-            time,
-            context,
-            scale,
-            demand,
-        )?;
         let id = self.push_node(
-            RenderNodeContent::Effect {
-                input,
-                effect: RenderEffect { passes, inputs },
-            },
+            RenderNodeContent::Effect(RenderEffect {
+                upstream,
+                passes,
+                inputs,
+            }),
             scale,
             placement.source().blend_mode(),
         );
@@ -586,9 +578,8 @@ impl SceneGraphBuilder<'_> {
                 let inputs = self.render_inputs(
                     InputSource::item(placement, values),
                     placement,
-                    time,
+                    request,
                     context,
-                    request.scale,
                     demand,
                 )?;
                 RenderNodeContent::Item(RenderItem {
@@ -628,30 +619,66 @@ impl SceneGraphBuilder<'_> {
         )))
     }
 
-    fn sample_images(
+    fn upstream_input(
         &mut self,
-        upstream: &ImageRequest,
-        effect: EffectInstanceId,
-        times: &[Time],
+        source: &InputSource<'_>,
+        declaration: &TextureInput,
+        request: &ImageRequest,
+        duration: Frame,
         context: &RenderContext,
         demand: &mut ImageDemand,
-    ) -> Result<Vec<RenderTemporalSample>, RenderError> {
-        let sample_context = context.for_sampling(&upstream.path, effect)?;
-        let mut samples = Vec::with_capacity(times.len());
-        for &time in times {
-            samples.push(RenderTemporalSample {
-                frame_offset: time - upstream.time,
-                input: self.sample_image(upstream, time, effect, &sample_context, demand)?,
+    ) -> Result<InputImage<Option<SceneNodeId>>, RenderError> {
+        let TextureInput::Upstream {
+            id,
+            sampling,
+            samples,
+        } = declaration
+        else {
+            unreachable!()
+        };
+        let effect = source.effect_id.expect("upstream requires an effect");
+        if sampling.is_none() && samples.is_none() {
+            return Ok(InputImage::Single(
+                demand.input(self.image(request.clone(), context)?),
+            ));
+        }
+        let context = context.for_sampling(&request.path, effect)?;
+        let rate = self.timeline.frame_rate();
+        let branch = SamplingBranch {
+            path: request.path.clone(),
+            effect,
+            sequence: samples.is_some(),
+        };
+        let mut sample = |time| self.sample_image(request, time, &branch, &context, demand);
+        if let Some(sampling) = sampling {
+            let time = sampling
+                .sample_time(source.properties, request.time, duration, rate)
+                .ok_or_else(|| RenderError::Backend(format!("invalid sample time for '{id}'")))?;
+            return Ok(InputImage::Single(sample(time)?));
+        }
+        let offsets = samples
+            .as_ref()
+            .expect("validated samples")
+            .evaluate(source.properties, request.time, duration, rate)
+            .map_err(|error| {
+                RenderError::Backend(format!("{} input '{id}': {error}", source.label))
+            })?;
+        let mut sequence = Vec::with_capacity(offsets.len());
+        for offset in offsets {
+            let frame_offset = Time::from_frame(Frame::ONE, rate) * offset;
+            sequence.push(ImageSample {
+                frame_offset: offset as f32,
+                input: sample(request.time + frame_offset)?,
             });
         }
-        Ok(samples)
+        Ok(InputImage::Sequence(sequence.into()))
     }
 
     fn sample_image(
         &mut self,
         upstream: &ImageRequest,
         time: Time,
-        effect: EffectInstanceId,
+        branch: &SamplingBranch,
         context: &RenderContext,
         demand: &mut ImageDemand,
     ) -> Result<Option<SceneNodeId>, RenderError> {
@@ -662,13 +689,7 @@ impl SceneGraphBuilder<'_> {
         })?;
         let mut request = upstream.clone();
         request.time = time;
-        Ok(demand.sample(
-            self.image(request, context)?,
-            SamplingBranch {
-                path: upstream.path.clone(),
-                effect,
-            },
-        ))
+        Ok(demand.sample(self.image(request, context)?, branch.clone()))
     }
 
     fn scaled_size(&self, scale: u32) -> Result<RenderSize, RenderError> {
@@ -679,33 +700,22 @@ impl SceneGraphBuilder<'_> {
 
     fn content_scale(&self, content: &RenderNodeContent<SourceFrame>) -> u32 {
         let scale_for = |id: SceneNodeId| self.nodes[id.index()].render_scale;
-        match content {
-            RenderNodeContent::Item(item) => item
-                .inputs
+        let input_scale = |inputs: &[RenderInput]| {
+            inputs
                 .iter()
-                .map(|input| scale_for(input.node))
-                .fold(1, u32::max),
+                .flat_map(|input| input.value.nodes().flatten())
+                .map(scale_for)
+                .max()
+                .unwrap_or(1)
+        };
+        match content {
+            RenderNodeContent::Item(item) => input_scale(&item.inputs),
+            RenderNodeContent::Effect(effect) => {
+                input_scale(&effect.inputs).max(effect.upstream.map_or(1, scale_for))
+            }
             RenderNodeContent::Scene { children } => {
                 children.iter().copied().map(scale_for).fold(1, u32::max)
             }
-            RenderNodeContent::Effect { input, effect } => input
-                .iter()
-                .copied()
-                .chain(effect.inputs.iter().map(|input| input.node))
-                .chain(
-                    effect
-                        .passes
-                        .iter()
-                        .filter_map(RenderEffectPass::shader_pass)
-                        .filter_map(|pass| match &pass.kind {
-                            RenderEffectPassKind::Temporal(samples) => Some(samples),
-                            _ => None,
-                        })
-                        .flatten()
-                        .filter_map(|sample| sample.input),
-                )
-                .map(scale_for)
-                .fold(1, u32::max),
             RenderNodeContent::Frame(_) => 1,
             RenderNodeContent::View { input, .. } => scale_for(*input).max(1),
         }
@@ -731,20 +741,35 @@ impl SceneGraphBuilder<'_> {
         &mut self,
         source: InputSource<'_>,
         placement: &RenderPlacement,
-        time: Time,
+        request: &ImageRequest,
         context: &RenderContext,
-        scale: u32,
         demand: &mut ImageDemand,
     ) -> Result<Vec<RenderInput>, RenderError> {
+        let time = placement.global_time(request.time);
+        let scale = request.scale;
         let target_size = self.scaled_size(scale)?;
         let mut inputs = Vec::with_capacity(source.inputs.len());
         for capability in source.inputs {
+            if let Some(output) = source.output
+                && output != capability.id()
+            {
+                continue;
+            }
             let texture_input = || TextureInputId {
                 item_id: source.item_id,
                 effect_id: source.effect_id,
                 input_id: capability.id().to_owned(),
             };
-            let input = match capability {
+            let single = |node| InputImage::Single(Some(node));
+            let value = match capability {
+                TextureInput::Upstream { .. } => self.upstream_input(
+                    &source,
+                    capability,
+                    request,
+                    placement.source().duration(),
+                    context,
+                    demand,
+                )?,
                 TextureInput::Media { .. } => {
                     let frame = source
                         .media_request(
@@ -754,7 +779,7 @@ impl SceneGraphBuilder<'_> {
                             target_size,
                         )?
                         .map(|request| self.demands.request(demand, texture_input(), request));
-                    self.push_node(RenderNodeContent::Frame(frame), 1, BlendMode::Normal)
+                    single(self.push_node(RenderNodeContent::Frame(frame), 1, BlendMode::Normal))
                 }
                 TextureInput::Path { .. }
                 | TextureInput::Text { .. }
@@ -767,7 +792,11 @@ impl SceneGraphBuilder<'_> {
                         self.timeline.resolution(),
                     )?;
                     let frame = self.demands.request(demand, texture_input(), request);
-                    self.push_node(RenderNodeContent::Frame(Some(frame)), 1, BlendMode::Normal)
+                    single(self.push_node(
+                        RenderNodeContent::Frame(Some(frame)),
+                        1,
+                        BlendMode::Normal,
+                    ))
                 }
                 TextureInput::RenderResult { view, .. } => {
                     let scope = placement.scope();
@@ -786,19 +815,19 @@ impl SceneGraphBuilder<'_> {
                         scale,
                         BlendMode::Normal,
                     );
-                    view.as_ref().map_or(input, |view| {
+                    single(view.as_ref().map_or(input, |view| {
                         let view = RenderView::from_properties(view, source.properties);
                         self.push_node(
                             RenderNodeContent::View { input, view },
                             1,
                             BlendMode::Normal,
                         )
-                    })
+                    }))
                 }
             };
             inputs.push(RenderInput {
                 id: capability.id().to_owned(),
-                node: input,
+                value,
             });
         }
         Ok(inputs)

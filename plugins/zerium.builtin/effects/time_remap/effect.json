@@ -19,12 +19,14 @@
     "temporal"
   ],
   "render": {
-    "passes": [
+    "inputs": [
       {
-        "type": "sample",
+        "id": "remapped",
+        "type": "upstream",
         "sampling": { "type": "progress", "progress": "progress" }
       }
-    ]
+    ],
+    "output": "remapped"
   },
   "properties": [
     {

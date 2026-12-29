@@ -1,6 +1,7 @@
 //! Validate plugin shader modules and pipelines, producing renderer descriptions.
 
 mod identity;
+mod images;
 mod wgsl;
 
 use std::{collections::BTreeMap, fmt, sync::Arc};
@@ -11,11 +12,25 @@ use zerium_core::plugin::{EffectPassSchema, ShaderSchema};
 pub use self::identity::{EffectShaderId, ItemShaderId};
 use crate::{PluginLibrary, ShaderError, compile::compile_module, loader::shader_modules};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ImageAccess {
+    Count,
+    Metadata,
+    Pixels,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ImageRead {
+    pub binding: crate::ImageBinding,
+    pub access: ImageAccess,
+}
+
 #[derive(Clone, Debug)]
 pub struct ItemShader {
     id: ItemShaderId,
     shader: RasterShader,
     vertex_count: u32,
+    pub inputs: Vec<ImageRead>,
 }
 
 impl ItemShader {
@@ -66,9 +81,17 @@ pub enum EffectShader {
 }
 
 #[derive(Clone, Debug)]
+pub struct ValidatedEffect {
+    pub id: EffectShaderId,
+    pub shader: EffectShader,
+    /// Image bindings used by this pass's entry points.
+    pub inputs: Vec<ImageRead>,
+}
+
+#[derive(Clone, Debug)]
 pub struct ValidatedPluginShaders {
     items: Vec<ItemShader>,
-    effects: Vec<(EffectShaderId, EffectShader)>,
+    effects: Vec<ValidatedEffect>,
 }
 
 impl ValidatedPluginShaders {
@@ -76,7 +99,7 @@ impl ValidatedPluginShaders {
         &self.items
     }
 
-    pub fn effects(&self) -> &[(EffectShaderId, EffectShader)] {
+    pub fn effects(&self) -> &[ValidatedEffect] {
         &self.effects
     }
 }
@@ -109,6 +132,7 @@ pub fn validate_plugins(plugins: &PluginLibrary) -> Result<ValidatedPluginShader
             let id = ItemShaderId::plugin_item(plugin_id, schema.id());
             let shader = validate_raster(module, &id, render.shader(), &BTreeMap::new())?;
             validated.items.push(ItemShader {
+                inputs: module.image_inputs(&shader.entries(), schema.inputs()),
                 id,
                 shader,
                 vertex_count: render.vertex_count(),
@@ -117,24 +141,22 @@ pub fn validate_plugins(plugins: &PluginLibrary) -> Result<ValidatedPluginShader
     }
     for (plugin_id, schema) in registry.effects() {
         for (pass_index, pass) in schema.render().passes().iter().enumerate() {
+            let Some(path) = pass.shader_module() else {
+                continue;
+            };
+            let module = validated_module(&modules, plugin_id, path);
             let id = EffectShaderId::plugin_pass(plugin_id, schema.id(), pass_index);
             let effect = match pass {
-                EffectPassSchema::Sample { .. } | EffectPassSchema::Translate { .. } => continue,
+                EffectPassSchema::Translate { .. } => unreachable!("shaderless pass"),
                 EffectPassSchema::Render {
                     shader, overrides, ..
                 }
-                | EffectPassSchema::Temporal {
-                    reducer: shader,
-                    overrides,
-                    ..
-                } => {
-                    let module = validated_module(&modules, plugin_id, shader.module());
-                    EffectShader::Raster(validate_raster(module, &id, shader, overrides)?)
-                }
+                | EffectPassSchema::Reduce {
+                    shader, overrides, ..
+                } => EffectShader::Raster(validate_raster(module, &id, shader, overrides)?),
                 EffectPassSchema::Compute {
                     shader, overrides, ..
                 } => {
-                    let module = validated_module(&modules, plugin_id, shader.module());
                     let workgroup_size = module.validate_compute(&id, shader.entry(), overrides)?;
                     EffectShader::Compute {
                         wgsl: Arc::clone(module.source()),
@@ -144,7 +166,28 @@ pub fn validate_plugins(plugins: &PluginLibrary) -> Result<ValidatedPluginShader
                     }
                 }
             };
-            validated.effects.push((id, effect));
+            let entries = match &effect {
+                EffectShader::Raster(shader) => shader.entries().to_vec(),
+                EffectShader::Compute { entry, .. } => vec![entry.as_str()],
+            };
+            let inputs = module.image_inputs(&entries, schema.inputs());
+            if matches!(pass, EffectPassSchema::Reduce { .. })
+                && inputs.iter().any(|read| {
+                    schema
+                        .inputs()
+                        .get(read.binding.index())
+                        .is_some_and(|input| input.is_sequence())
+                })
+            {
+                return Err(zerium_core::plugin::PluginError::InvalidDefinition(format!(
+                    "reducer '{id}' must read its current sample through host::effect, not a random-access sequence"
+                )).into());
+            }
+            validated.effects.push(ValidatedEffect {
+                id,
+                shader: effect,
+                inputs,
+            });
         }
     }
     Ok(validated)

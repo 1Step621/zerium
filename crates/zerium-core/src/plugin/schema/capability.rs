@@ -124,6 +124,11 @@ impl PathStyle {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TextureInput {
+    Upstream {
+        id: String,
+        sampling: Option<super::sampling::SampleTimeSchema>,
+        samples: Option<super::sampling::SampleOffsets>,
+    },
     Media {
         id: String,
         file: String,
@@ -158,9 +163,20 @@ pub enum TextureInput {
 }
 
 impl TextureInput {
+    pub fn is_sequence(&self) -> bool {
+        matches!(
+            self,
+            Self::Upstream {
+                samples: Some(_),
+                ..
+            }
+        )
+    }
+
     pub fn id(&self) -> &str {
         match self {
-            Self::Path { id, .. }
+            Self::Upstream { id, .. }
+            | Self::Path { id, .. }
             | Self::Text { id, .. }
             | Self::Number { id, .. }
             | Self::RenderResult { id, .. }
@@ -215,6 +231,29 @@ impl TextureInput {
         let context = format!("{owner_kind} '{owner_id}' input '{}'", self.id());
         let references = PropertyReferences::new(&context, properties);
         match self {
+            Self::Upstream {
+                sampling, samples, ..
+            } => {
+                if owner_kind != "effect" {
+                    return Err(PluginError::InvalidDefinition(format!(
+                        "{context} requires an effect"
+                    )));
+                }
+                match (sampling, samples) {
+                    (Some(_), Some(_)) => {
+                        return Err(PluginError::InvalidDefinition(format!(
+                            "{context} cannot combine sampling and samples"
+                        )));
+                    }
+                    (Some(time), None) => time.validate(owner_id, properties)?,
+                    (None, Some(offsets)) => offsets.script.validate().map_err(|error| {
+                        PluginError::InvalidDefinition(format!(
+                            "{context} invalid samples: {error}"
+                        ))
+                    })?,
+                    (None, None) => {}
+                }
+            }
             Self::Path { path, style, .. } => {
                 references.scalar(path, ScalarPropertyType::Path)?;
                 style.validate(&references)?;

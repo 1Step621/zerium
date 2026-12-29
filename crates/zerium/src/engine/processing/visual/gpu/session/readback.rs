@@ -40,10 +40,11 @@ impl RenderSession {
                 "Color sample is outside the preview".into(),
             ));
         }
-        let state = self
-            .state
-            .lock()
-            .map_err(|_| RenderError::Backend("render state lock poisoned".into()))?;
+        let state = match self.state.try_lock() {
+            Ok(state) => state,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+            Err(_) => return Err(RenderError::Backend("render state lock poisoned".into())),
+        };
         let frame = state
             .frame
             .as_ref()

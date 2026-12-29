@@ -23,7 +23,7 @@ pub(in crate::engine::input) use self::{
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ImageSignature {
     asset: MediaAsset,
-    size: RasterSize,
+    pub(super) size: RasterSize,
 }
 
 impl Hash for ImageSignature {

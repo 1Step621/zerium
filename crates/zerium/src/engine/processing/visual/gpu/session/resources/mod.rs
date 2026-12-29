@@ -9,11 +9,11 @@ use crate::engine::processing::visual::{
             RenderDevice,
             interface::{GpuComposite, GpuItem},
         },
-        plan::{PassKind, execution::RenderData},
+        plan::execution::RenderData,
         session::RenderSession,
         surface_size_bytes, texture_2d,
     },
-    scene::{RenderError, RenderScene, RenderSize, RenderView, SurfaceRect},
+    scene::{RenderError, RenderScene, RenderSize, RenderView, ShaderKind, SurfaceRect},
 };
 
 /// Immutable data shared by all draws in one frame.
@@ -28,6 +28,7 @@ pub(super) struct FrameResources {
     pub(super) scene: wgpu::TextureView,
     pub(super) output_input: wgpu::BindGroup,
     pub(super) transparent: wgpu::TextureView,
+    pub(super) empty_layers: wgpu::TextureView,
 }
 
 /// Render targets and the small uniform that varies with the node's raster extent.
@@ -116,7 +117,7 @@ impl RenderSession {
         &self,
         frame: &FrameResources,
         resources: &NodeResources,
-        kind: PassKind,
+        kind: ShaderKind,
     ) -> wgpu::BindGroup {
         let mut entries = vec![
             wgpu::BindGroupEntry {
@@ -128,7 +129,7 @@ impl RenderSession {
                 resource: frame.buffers.properties.as_entire_binding(),
             },
         ];
-        let layout = if let PassKind::Compute { .. } = kind {
+        let layout = if let ShaderKind::Compute { .. } = kind {
             entries.push(wgpu::BindGroupEntry {
                 binding: 2,
                 resource: wgpu::BindingResource::TextureView(&resources.target),
@@ -260,6 +261,7 @@ impl FrameResources {
             buffers,
             scene: target,
             output_input,
+            empty_layers: super::images::array_view(empty.texture()),
             transparent: empty,
         })
     }

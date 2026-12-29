@@ -86,6 +86,8 @@ impl PartialEq for Script {
     }
 }
 
+impl Eq for Script {}
+
 impl Serialize for Script {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.source())

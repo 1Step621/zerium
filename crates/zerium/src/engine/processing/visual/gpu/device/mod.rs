@@ -6,7 +6,7 @@ use std::{
 };
 
 use zerium_shader::{
-    EffectShader, EffectShaderId, ItemShaderId, ValidatedPluginShaders, WgslModule,
+    EffectShader, EffectShaderId, ImageRead, ItemShaderId, ValidatedPluginShaders, WgslModule,
 };
 
 use self::{
@@ -34,6 +34,16 @@ mod validation;
 pub(crate) mod video;
 
 const COMPOSITE: &str = include_str!("wgsl/composite.wgsl");
+
+impl super::plan::ShaderInputs for RenderDevice {
+    fn item_inputs(&self, id: &ItemShaderId) -> &[ImageRead] {
+        &self.item_pipelines[id].inputs
+    }
+
+    fn effect_inputs(&self, id: &EffectShaderId) -> &[ImageRead] {
+        &self.effect_pipelines[id].inputs
+    }
+}
 
 impl RenderDevice {
     pub(crate) fn is_lost(&self) -> bool {
@@ -155,13 +165,15 @@ impl RenderDevice {
                     ItemPipeline {
                         pipeline,
                         vertex_count: item.vertex_count(),
+                        inputs: item.inputs.clone(),
                     },
                 ))
             })
             .collect::<Result<_, RenderError>>()?;
         let mut effect_pipelines = HashMap::new();
-        for (id, shader) in shaders.effects() {
-            let pipeline = match shader {
+        for effect in shaders.effects() {
+            let id = &effect.id;
+            let pipeline = match &effect.shader {
                 EffectShader::Raster(shader) => EffectPipeline::Raster(plugin_raster_pipeline(
                     &gpu,
                     &layouts.pass_pipeline,
@@ -184,7 +196,13 @@ impl RenderDevice {
                     overrides,
                 )?),
             };
-            effect_pipelines.insert(id.clone(), pipeline);
+            effect_pipelines.insert(
+                id.clone(),
+                EffectProgram {
+                    pipeline,
+                    inputs: effect.inputs.clone(),
+                },
+            );
         }
         Ok(Arc::new(Self {
             gpu,
@@ -242,6 +260,11 @@ impl RenderDevice {
     }
 }
 
+struct EffectProgram {
+    pipeline: EffectPipeline,
+    inputs: Vec<ImageRead>,
+}
+
 enum EffectPipeline {
     Raster(wgpu::RenderPipeline),
     Compute(ComputePipeline),
@@ -253,7 +276,7 @@ pub(crate) struct RenderDevice {
     pub(crate) gpu: GpuContext,
     pub(crate) layouts: layouts::RenderLayouts,
     item_pipelines: HashMap<ItemShaderId, ItemPipeline>,
-    effect_pipelines: HashMap<EffectShaderId, EffectPipeline>,
+    effect_pipelines: HashMap<EffectShaderId, EffectProgram>,
     composite_pipeline: wgpu::RenderPipeline,
     blend_pipeline: wgpu::RenderPipeline,
     output_pipeline: wgpu::RenderPipeline,

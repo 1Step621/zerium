@@ -15,11 +15,13 @@ mod generate;
 mod loader;
 mod validate;
 
-pub use generate::{IMAGE_SAMPLER_BINDING, ImageBinding};
+pub use generate::{
+    IMAGE_SAMPLER_BINDING, ImageBinding, SEQUENCE_METADATA_BINDING, SEQUENCE_TEXTURE_BINDING,
+};
 pub use loader::PluginLibrary;
 pub use validate::{
-    EffectShader, EffectShaderId, ItemShader, ItemShaderId, RasterShader, ValidatedPluginShaders,
-    WgslModule, validate_plugins,
+    EffectShader, EffectShaderId, ImageAccess, ImageRead, ItemShader, ItemShaderId, RasterShader,
+    ValidatedEffect, ValidatedPluginShaders, WgslModule, validate_plugins,
 };
 pub use zerium_core::plugin::MAX_TEXTURE_INPUTS;
 

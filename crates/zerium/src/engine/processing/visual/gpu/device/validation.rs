@@ -4,7 +4,7 @@ use crate::engine::{
     processing::visual::{
         RenderError, RenderScene,
         gpu::device::{EffectPipeline, RenderDevice},
-        scene::{RenderEffectPass, RenderEffectPassKind, RenderNodeContent},
+        scene::{FrameInput, InputImage, RenderEffectPass, RenderNodeContent, ShaderKind},
     },
 };
 
@@ -47,9 +47,11 @@ impl RenderDevice {
                     continue;
                 }
                 RenderNodeContent::Scene { .. } | RenderNodeContent::View { .. } => continue,
-                RenderNodeContent::Effect { effect, .. } => effect,
+                RenderNodeContent::Effect(effect) => effect,
                 RenderNodeContent::Frame(frame) => {
-                    self.frame_extent(frame)?;
+                    if let FrameInput::Ready(frame) = frame {
+                        self.frame_extent(frame)?;
+                    }
                     continue;
                 }
             };
@@ -58,20 +60,36 @@ impl RenderDevice {
                 .iter()
                 .filter_map(RenderEffectPass::shader_pass)
             {
-                let registered = matches!(
-                    (&pass.kind, self.effect_pipelines.get(&pass.shader)),
-                    (
-                        RenderEffectPassKind::Render | RenderEffectPassKind::Temporal(_),
-                        Some(EffectPipeline::Raster(_))
-                    ) | (
-                        RenderEffectPassKind::Compute(_),
-                        Some(EffectPipeline::Compute(_))
-                    )
-                );
-                if !registered {
-                    return Err(RenderError::Backend(format!(
-                        "effect shader '{}' is not registered",
-                        pass.shader
+                let program = self
+                    .effect_pipelines
+                    .get(&pass.shader)
+                    .filter(|program| {
+                        matches!(
+                            (&pass.kind, &program.pipeline),
+                            (ShaderKind::Render, EffectPipeline::Raster(_))
+                                | (ShaderKind::Compute { .. }, EffectPipeline::Compute(_))
+                        )
+                    })
+                    .ok_or_else(|| {
+                        RenderError::Backend(format!(
+                            "effect shader '{}' is not registered",
+                            pass.shader
+                        ))
+                    })?;
+                let count: usize = program
+                    .inputs
+                    .iter()
+                    .filter(|read| read.access == zerium_shader::ImageAccess::Pixels)
+                    .filter_map(|read| effect.inputs.get(read.binding.index()))
+                    .map(|input| match &input.value {
+                        InputImage::Sequence(samples) => samples.len(),
+                        InputImage::Single(_) => 0,
+                    })
+                    .sum();
+                if count > limits.max_texture_array_layers as usize {
+                    return Err(RenderError::ResourceLimit(format!(
+                        "shader '{}' needs {count} image layers, GPU supports {}",
+                        pass.shader, limits.max_texture_array_layers
                     )));
                 }
             }

@@ -6,6 +6,56 @@ Items and effects declare up to eight visual inputs in `render.inputs`. Order
 fixes GPU binding order; IDs are unique WGSL identifiers. Inputs use scene-linear,
 premultiplied color through generated [sampling functions](rendering.md#image-sampling).
 
+## Upstream images
+
+Effects can request the image immediately before their own stage with
+`{"type":"upstream","id":"current"}`. By default this reads the current frame.
+The optional `sampling` field selects another time using one `f32` property.
+
+| Declaration | Selected local frame |
+| --- | --- |
+| `{"type":"progress","progress":"progress"}` | Progress clamped to 0–1 times `duration - 1` |
+| `{"type":"offset","offset":"delay"}` | Current frame plus the signed offset |
+
+Both modes preserve fractional frames. Earlier effects, media, scene children
+and instance bindings use the selected time. The sampling controls and later
+effects use the consuming time. Audio keeps its own clock. Samples outside the
+owner's duration are transparent. A child can be sampled outside an ancestor's
+visible interval. This also applies to nested sampling and render-result captures.
+
+### Image sequences in effects
+
+Use `samples` instead of `sampling` to request an ordered sequence. A Rhai script
+returns a nonempty array of finite frame offsets. The order and repeated entries
+are preserved. Negative offsets look back and positive offsets look ahead.
+
+```json
+{
+  "id": "history",
+  "type": "upstream",
+  "samples": { "script": "[-3, -0.5, 0, 2, 0]" }
+}
+```
+
+Scripts have access to `p` (sampled properties), `frame` (current local frame),
+`duration` (owner duration in frames), and `fps`. For example, the following
+script uses an integer count property and samples one frame at equal intervals.
+
+```rhai
+let n = p.get("samples");
+let offsets = [];
+for i in 0..n {
+    offsets.push((i + 0.5) / n - 0.5);
+}
+offsets
+```
+
+`images.history` in a geometry script is the union of available sample bounds.
+A sequence can feed a [reduction](rendering.md#reducing-a-sequence) or be
+[indexed from a shader](rendering.md#indexed-access). The graph allows up to
+4096 sampled requests across four nested sampling levels. Normal Rhai execution
+limits also apply.
+
 ## Media
 
 ```json

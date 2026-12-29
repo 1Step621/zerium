@@ -1,5 +1,5 @@
 //! Upload and bind a frame on the device that owns its conversion pipelines.
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use crate::engine::{
     input::{FrameData, VideoPixels, VisualFrame},
@@ -17,44 +17,62 @@ use crate::engine::{
 
 /// Reusing a texture keeps its binding. Only the pixels and source frame change.
 pub(crate) struct FrameTexture {
-    frame: Arc<VisualFrame>,
+    // Uploads must not pin decoder buffers or completed CPU rasters.
+    frame: Weak<VisualFrame>,
+    shared: bool,
     texture: wgpu::Texture,
     binding: wgpu::BindGroup,
 }
 
 impl FrameTexture {
-    pub(crate) fn frame(&self) -> &Arc<VisualFrame> {
-        &self.frame
+    pub(crate) fn matches(&self, frame: &Arc<VisualFrame>) -> bool {
+        self.frame.as_ptr() == Arc::as_ptr(frame)
     }
+
+    fn fits(&self, size: wgpu::Extent3d, format: wgpu::TextureFormat) -> bool {
+        !self.shared && self.texture.size() == size && self.texture.format() == format
+    }
+
     pub(crate) fn binding(&self) -> &wgpu::BindGroup {
         &self.binding
     }
 }
 
 impl RenderDevice {
-    pub(crate) fn update_frame_texture(
-        &self,
-        uploaded: &mut FrameTexture,
-        frame: Arc<VisualFrame>,
-        yuv_upload: &mut Option<YuvUpload>,
-    ) -> Result<(), RenderError> {
-        if uploaded.frame.width != frame.width || uploaded.frame.height != frame.height {
-            return Err(RenderError::Backend(
-                "cannot reuse a video texture with different dimensions".into(),
-            ));
-        }
-        let extent = self.frame_extent(&frame)?;
-        self.write_frame(&uploaded.texture, &frame, extent, yuv_upload)?;
-        uploaded.frame = frame;
-        Ok(())
-    }
-
     pub(crate) fn upload_frame(
         &self,
-        frame: Arc<VisualFrame>,
+        frame: &Arc<VisualFrame>,
+        sampled: bool,
+        available: &mut Vec<FrameTexture>,
         yuv_upload: &mut Option<YuvUpload>,
-    ) -> Result<Arc<FrameTexture>, RenderError> {
-        let texture = self.upload_texture(&frame, yuv_upload)?;
+    ) -> Result<FrameTexture, RenderError> {
+        if let Some(index) = available.iter().position(|image| image.matches(frame)) {
+            return Ok(available.swap_remove(index));
+        }
+        // Ordinary video may also be held by the preview scheduler. Its texture
+        // belongs to the decoded frame and must never be overwritten by the pool.
+        let shared = !sampled && matches!(frame.data, FrameData::Video(_));
+        let texture = if shared {
+            self.upload_video(frame, yuv_upload)?
+        } else {
+            let extent = self.frame_extent(frame)?;
+            let format = match frame.data {
+                FrameData::Rgba(_) => INPUT_FRAME_FORMAT,
+                FrameData::Video(_) => SCENE_FORMAT,
+            };
+            if let Some(index) = available
+                .iter()
+                .position(|image| image.fits(extent, format))
+            {
+                let mut image = available.swap_remove(index);
+                self.write_frame(&image.texture, frame, extent, yuv_upload)?;
+                image.frame = Arc::downgrade(frame);
+                return Ok(image);
+            }
+            let texture = self.frame_texture(extent, format);
+            self.write_frame(&texture, frame, extent, yuv_upload)?;
+            texture
+        };
         let view = texture.create_view(&Default::default());
         let binding = self
             .gpu
@@ -73,46 +91,45 @@ impl RenderDevice {
                     },
                 ],
             });
-        Ok(Arc::new(FrameTexture {
-            frame,
+        Ok(FrameTexture {
+            frame: Arc::downgrade(frame),
+            shared,
             texture,
             binding,
-        }))
+        })
     }
 
-    pub(crate) fn upload_texture(
+    pub(crate) fn upload_video(
         &self,
         frame: &VisualFrame,
         yuv_upload: &mut Option<YuvUpload>,
     ) -> Result<wgpu::Texture, RenderError> {
-        let extent = self.frame_extent(frame)?;
-        let linear_texture = match &frame.data {
-            FrameData::Video(video) => video
-                .linear_texture(&self.gpu.device)
-                .map_err(|e| RenderError::Backend(e.to_string()))?,
-            _ => None,
+        let FrameData::Video(video) = &frame.data else {
+            unreachable!("video upload")
         };
-        if let Some(texture) = linear_texture {
+        let extent = self.frame_extent(frame)?;
+        if let Some(texture) = video.linear_texture(&self.gpu.device)? {
             return Ok(texture);
         }
-        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("zerium-video-frame-texture"),
-            size: extent,
+        let texture = self.frame_texture(extent, SCENE_FORMAT);
+        self.write_frame(&texture, frame, extent, yuv_upload)?;
+        video.store_linear_texture(&self.gpu.device, &texture);
+        Ok(texture)
+    }
+
+    fn frame_texture(&self, size: wgpu::Extent3d, format: wgpu::TextureFormat) -> wgpu::Texture {
+        self.gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("zerium-frame-texture"),
+            size,
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: if let FrameData::Video(_) = &frame.data {
-                SCENE_FORMAT
-            } else {
-                INPUT_FRAME_FORMAT
-            },
+            format,
             usage: wgpu::TextureUsages::COPY_DST
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
-        });
-        self.write_frame(&texture, frame, extent, yuv_upload)?;
-        Ok(texture)
+        })
     }
 
     fn write_frame(
@@ -159,7 +176,6 @@ impl RenderDevice {
                         self.write_pixels(target, pixels, yuv_upload);
                     }
                 }
-                video.store_linear_texture(&self.gpu.device, texture);
             }
         }
         Ok(())

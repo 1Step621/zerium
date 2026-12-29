@@ -22,6 +22,7 @@ pub use schema::{
         passes::{ComputeDispatchDimension, EffectPassSchema},
     },
     item::{ItemCategory, ItemRenderSchema, ItemSchema, playback::ItemPlaybackSchema},
+    sampling::{SampleOffsets, SampleTimeSchema},
     validation::validate_wgsl_identifier,
 };
 pub(crate) use schema::{

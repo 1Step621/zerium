@@ -8,7 +8,7 @@ use zerium_core::project::{EffectInstanceId, ItemId};
 
 use crate::engine::{
     input::{FrameRequest, VisualFrame},
-    processing::visual::scene::{RenderError, RenderNode, SceneNodeId, TextureInputId},
+    processing::visual::scene::{FrameInput, RenderError, RenderNode, SceneNodeId, TextureInputId},
 };
 
 /// A placed input and its sampling branch identify a consumer clock.
@@ -18,8 +18,16 @@ pub(crate) struct FrameStreamKey {
     branch: Vec<SamplingBranch>,
 }
 
+impl FrameStreamKey {
+    /// A sequence can hold an arbitrary number of distinct frames until draw.
+    fn is_sampled(&self) -> bool {
+        self.branch.iter().any(|branch| branch.sequence)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SamplingBranch {
+    pub(crate) sequence: bool,
     pub(crate) path: Vec<ItemId>,
     pub(crate) effect: EffectInstanceId,
 }
@@ -189,7 +197,15 @@ impl FrameDemandGraph {
             targets,
         } in bindings
         {
-            if let Some(frame) = frame_for(stream, request)? {
+            let input = if stream.is_sampled() {
+                Some(FrameInput::Sampled {
+                    stream: Arc::new(stream),
+                    request,
+                })
+            } else {
+                frame_for(stream, request)?.map(FrameInput::Ready)
+            };
+            if let Some(frame) = input {
                 for target in targets {
                     // All owners request the same source pixels. A ready owner
                     // can fill the shared node while the others retain demand.
@@ -206,7 +222,7 @@ impl FrameDemandGraph {
                 node.map_frame(|source| {
                     source
                         .and_then(|id| frames[id.0].clone())
-                        .unwrap_or_else(|| transparent.clone())
+                        .unwrap_or_else(|| FrameInput::Ready(transparent.clone()))
                 })
             })
             .collect())

@@ -170,7 +170,7 @@ fn export_timeline(
     timeline: TimelineSnapshot,
     renderer: RenderSession,
     target: ExportTarget,
-    cancelled: &AtomicBool,
+    cancelled: &Arc<AtomicBool>,
     progress: &futures::channel::mpsc::UnboundedSender<ExportEvent>,
 ) -> Result<(), ExportError> {
     if cancelled.load(Ordering::Relaxed) {
@@ -284,7 +284,13 @@ fn export_timeline(
                 gpu_operation(&gpu, || {
                     frames
                         .submit(frame_index, &scene, cancelled)
-                        .map_err(Into::into)
+                        .map_err(|error| {
+                            if cancelled.load(Ordering::Relaxed) {
+                                ExportError::Cancelled
+                            } else {
+                                error.into()
+                            }
+                        })
                 })?;
                 let completed = frame_index + 1;
                 if completed == frame_count || completed.is_multiple_of(progress_interval) {
@@ -330,7 +336,7 @@ fn export_timeline(
     })
 }
 
-/// The export prefetch thread resolves every input before submitting a scene.
+/// Prefetch ordinary inputs. Sequence requests are resolved in render order.
 #[derive(Default)]
 struct ExportFrames {
     cache: FrameCache,
@@ -385,7 +391,7 @@ fn decode_scenes(
     size: RenderSize,
     frames: Range<Frame>,
     scenes: mpsc::SyncSender<Result<(u64, RenderScene), ExportError>>,
-    cancelled: &AtomicBool,
+    cancelled: &Arc<AtomicBool>,
 ) {
     let mut inputs = ExportFrames::default();
     for position in frames.start.get()..frames.end.get() {
@@ -398,7 +404,10 @@ fn decode_scenes(
         let result = gpu_operation(gpu, || {
             inputs.evaluate(&timeline, render_time, size, gpu, cancelled)
         })
-        .map(|scene| (frame_index, scene));
+        .map(|mut scene| {
+            scene.cancelled = cancelled.clone();
+            (frame_index, scene)
+        });
         let failed = result.is_err();
         if scenes.send(result).is_err() || failed {
             break;

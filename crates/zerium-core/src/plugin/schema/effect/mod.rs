@@ -38,12 +38,18 @@ pub struct EffectRenderSchema {
     scale: u32,
     #[serde(default)]
     inputs: Vec<TextureInput>,
+    #[serde(default)]
     passes: Vec<EffectPassSchema>,
+    output: Option<String>,
 }
 
 impl EffectRenderSchema {
     pub fn scale(&self) -> u32 {
         self.scale
+    }
+
+    pub fn output(&self) -> Option<&str> {
+        self.output.as_deref()
     }
 
     pub fn passes(&self) -> &[EffectPassSchema] {
@@ -59,15 +65,37 @@ impl EffectRenderSchema {
             )));
         }
 
-        if self.passes.is_empty() {
+        let check_input = |name: &str, sequence: bool| {
+            if self
+                .inputs
+                .iter()
+                .any(|input| input.id() == name && input.is_sequence() == sequence)
+            {
+                Ok(())
+            } else {
+                let kind = if sequence {
+                    "image sequence"
+                } else {
+                    "single image"
+                };
+                Err(PluginError::InvalidDefinition(format!(
+                    "effect '{id}' requires a {kind} input named '{name}'"
+                )))
+            }
+        };
+        if let Some(output) = self.output() {
+            check_input(output, false)?;
+        }
+        if self.passes.is_empty() != self.output.is_some() {
             return Err(PluginError::InvalidDefinition(format!(
-                "effect '{}' must define at least one pass",
-                id
+                "effect '{id}' requires either passes or a named output"
             )));
         }
-
         for (pass_index, pass) in self.passes.iter().enumerate() {
-            pass.validate(id, properties, pass_index)?;
+            if let Some(input) = pass.input() {
+                check_input(input, matches!(pass, EffectPassSchema::Reduce { .. }))?;
+            }
+            pass.validate(id, pass_index)?;
         }
         Ok(())
     }

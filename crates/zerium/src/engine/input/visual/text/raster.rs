@@ -21,12 +21,9 @@ pub(super) fn rasterize(
     swash_cache: &mut SwashCache,
     signature: &TextSignature,
 ) -> Result<VisualFrame, MediaError> {
-    let scale_x = signature.target_size.width as f32 / signature.composition_size.width() as f32;
-    let scale_y = signature.target_size.height as f32 / signature.composition_size.height() as f32;
+    let [scale_x, scale_y] = signature.scale();
     let uniform_scale = scale_x.min(scale_y);
-    let width = (signature.box_size[0].max(1.) * scale_x).ceil() as u32;
-    let height = (signature.box_size[1].max(1.) * scale_y).ceil() as u32;
-    let size = RasterSize { width, height };
+    let size @ RasterSize { width, height } = signature.size();
     size.check_allocation()?;
     let pixel_count = width as usize * height as usize;
     let mut coverage = vec![0_u8; pixel_count];

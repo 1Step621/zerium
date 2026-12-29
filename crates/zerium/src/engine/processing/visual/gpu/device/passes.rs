@@ -3,10 +3,12 @@
 use zerium_core::plugin::ComputeDispatchDimension;
 use zerium_shader::{EffectShaderId, ItemShaderId};
 
-use crate::engine::processing::visual::gpu::{
-    SCENE_FORMAT,
-    device::{EffectPipeline, RenderDevice, interface::GpuComposite},
-    plan::PassKind,
+use crate::engine::processing::visual::{
+    gpu::{
+        SCENE_FORMAT,
+        device::{EffectPipeline, RenderDevice, interface::GpuComposite},
+    },
+    scene::ShaderKind,
 };
 
 pub(crate) struct PassBindings<'a> {
@@ -138,10 +140,10 @@ impl RenderDevice {
         target_view: &wgpu::TextureView,
         bindings: PassBindings<'_>,
         shader: &EffectShaderId,
-        kind: PassKind,
+        kind: ShaderKind,
     ) {
-        match (kind, self.effect_pipelines.get(shader)) {
-            (PassKind::Compute { dispatch }, Some(EffectPipeline::Compute(pipeline))) => {
+        match (kind, &self.effect_pipelines[shader].pipeline) {
+            (ShaderKind::Compute { dispatch }, EffectPipeline::Compute(pipeline)) => {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("zerium-compute-pass"),
                     timestamp_writes: None,
@@ -163,7 +165,7 @@ impl RenderDevice {
                 );
             }
 
-            (PassKind::Render, Some(EffectPipeline::Raster(pipeline))) => {
+            (ShaderKind::Render, EffectPipeline::Raster(pipeline)) => {
                 let mut pass = render_pass(
                     encoder,
                     target_view,

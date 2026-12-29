@@ -34,8 +34,8 @@ import package::generated::shape::{ZeriumProps, props};
 Common math and color helpers live in `package::generated::support::util`.
 The `_internal` namespace is private. Each shader owner has a property module at
 `package::generated::<entity_id>` and an image module per named input at
-`package::generated::<entity_id>::inputs::<input_id>`. Effects composed solely
-of `sample` and `translate` passes have no generated WESL modules.
+`package::generated::<entity_id>::inputs::<input_id>`. Effects that only forward or translate
+an input have no generated WESL modules.
 
 Module paths follow the source directory: `filters::blur` resolves to
 `filters/blur.wesl`; imports within the bundle start with `package::`.
@@ -127,9 +127,9 @@ conditionals, arrays, maps, and loops, plus math such as `abs`, `sin`, `cos`,
 `min`, `max`, `exp2`, `pow`, `lerp`, and `clamp`. Execution is bounded to 50,000
 operations and 32 call levels, with no imports or dynamic `eval`.
 
-For ordinary passes, `source` is the image entering the current effect. A temporal
-pass uses the union of available samples for its bounds inputs; later passes use
-the reduced image as `source`. See [Temporal passes](#temporal-passes).
+For ordinary passes, `source` is the first pass's input. A [reduction](#reducing-a-sequence)
+uses the union of available samples for its bounds inputs. Later passes use
+the reduced image as `source`.
 
 ### Placement and projection
 
@@ -218,7 +218,13 @@ Color helpers `straight`, `over`, and `premul` live in `host::effect`.
 
 ## Effects and passes
 
-Effects declare a non-empty `render.passes` array:
+Effects declare either a nonempty `render.passes` array or a single named
+`render.output`. A render, compute or translate pass can select a single named
+image using `input`. By default it receives the preceding pass's result, or the
+current upstream image for the first pass. A [reduction](#reducing-a-sequence)
+selects an image sequence. The last pass supplies the effect's output.
+
+An example compute pass uses the default input.
 
 ```json
 {
@@ -269,73 +275,103 @@ The next pass sees the moved image as `input`. The effect's `source` stays
 in its original position. Consecutive translations add up before sampling.
 The pass needs no shader, bounds declaration, or intermediate texture.
 
-### Sampling one image
+### Updating older effects
 
-A `sample` pass selects the image before the consuming effect and forwards it
-without a shader or bounds declaration. It must be the first pass. Later passes
-can translate or process the selected image.
+Move a former `sample` pass's `sampling` field to an `upstream` input. Select
+that input with `render.output` for a pure time remap, or with the next pass's
+`input` field for further processing. For a former `temporal` pass, generate
+the offsets in `samples.script`, select the sequence in a `reduce` pass and
+move `reducer` to `shader`. Regenerate the WESL interfaces after these changes.
 
-```json
-{
-  "type": "sample",
-  "sampling": { "type": "progress", "progress": "progress" }
-}
-```
+### Forwarding one image
 
-`progress` reads one `f32` property at the consuming time. It clamps to 0–1 and
-selects `p * (duration - 1)` in item-local frames, preserving fractional positions.
-Zero selects the first frame, one the last occupied frame, and a one-frame item
-always selects its only frame. The bundled Time Remap effect uses this pass. Its
-default progress is zero (a freeze frame); animate 0–1 for forward playback or
-1–0 for reverse playback. Alternatively,
-`{"type":"offset","offset":"frame_offset"}` reads one `f32` frame offset
-relative to the consuming time.
-
-`sample` and `temporal` requests use the owner's full duration after scene
-expansion, including source times outside an ancestor's visible interval. Samples
-outside the owner's own interval are transparent. Parent visibility limits the
-normal composition output, not the source times available to an effect. This
-also applies to nested sampling and render-result captures. Sampling a scene's
-image still respects that scene's own interval; sampling one of its children does
-not inherit that interval.
-
-Earlier effects, media, text, scene children and instance bindings use the selected
-source time; the sampling control and later effects use the consuming time.
-Sampling changes visual output only, not audio.
-
-### Temporal passes
-
-A temporal pass must be first and can occur only once:
+`render.output` forwards a named single image directly. The bundled
+[Time Remap](../../plugins/zerium.builtin/effects/time_remap/effect.json)
+selects an [upstream input](inputs.md#upstream-images) at a normalized progress
+and needs no shader or intermediate image.
 
 ```json
 {
-  "type": "temporal",
-  "sampling": {
-    "type": "range",
-    "sample_count": "samples",
-    "start_offset": "start_offset",
-    "end_offset": "end_offset"
-  },
-  "reducer": { "module": "motion_blur_accumulate" },
-  "bounds": {
-    "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+  "render": {
+    "inputs": [{
+      "id": "remapped",
+      "type": "upstream",
+      "sampling": { "type": "progress", "progress": "progress" }
+    }],
+    "output": "remapped"
   }
 }
 ```
 
-`range` samples evenly between `f32` frame offsets; its `u32` count property must
-have constraints within `1..=32`. Alternatively,
-`{"type":"offsets","offsets":"sample_offsets"}` reads an array of 1–32 `f32`
-frame offsets. Negative samples look backward, positive forward, and zero at the
-current frame. Samples evaluate the image before the current effect.
-Coincident sample times preserve the declared sample count and each
-reduction step's metadata.
+### Reducing a sequence
 
-Bounds use the union of available samples, and all reduction steps share that
-output extent. Each step's `input` is its sample and `source` is the previous
-accumulation, initially transparent. Later render or compute passes consume the
-reduced image, which also becomes their `source`.
+A `reduce` pass folds a named [image sequence](inputs.md#image-sequences-in-effects)
+in declaration order. The fragment shader reads the current sample through
+`sample_input` and the accumulated result through `sample_source`. The initial
+accumulator is transparent. Each invocation produces the next accumulator.
+The renderer can recycle intermediate textures after their final read.
 
-`host::temporal::info()` returns `sample_index`, `sample_count`, `frame_offset`,
-and `sample_progress` (0–1) in `ZeriumTemporalInfo`. Surface dimensions come from
-`context()`.
+```json
+{
+  "render": {
+    "inputs": [{
+      "id": "history",
+      "type": "upstream",
+      "samples": { "script": "[-1.5, 0, 1.5]" }
+    }],
+    "passes": [{
+      "type": "reduce",
+      "input": "history",
+      "shader": { "module": "effects::motion_blur::reduce" },
+      "bounds": {
+        "script": "#{ min: [input.min.x, input.min.y], max: [input.max.x, input.max.y] }"
+      }
+    }]
+  }
+}
+```
+
+Bounds use the union of the available samples for both `input` and `source`.
+All steps share the same output extent. The final accumulator becomes both
+`input` and `source` for the next pass. Reducers may use named single images.
+Use a render or compute pass for indexed access to a sequence.
+
+`host::temporal::info()` returns the zero-based `sample_index`, `sample_count`,
+signed `frame_offset`, and `sample_progress` equal to
+`(sample_index + 0.5) / sample_count`. See the bundled
+[Motion Blur declaration](../../plugins/zerium.builtin/effects/motion_blur/effect.json)
+and [averaging shader](../../plugins/zerium.builtin/effects/motion_blur/reduce.wesl).
+
+### Indexed access
+
+Render and compute shaders import a named sequence just like a single image.
+The generated functions take a zero-based `u32` index. This fragment selects
+a different instant for each horizontal position.
+
+```wesl
+import package::generated::slit_scan::inputs::history::{count, sample};
+import package::generated::host::effect::uv_to_position;
+import package::generated::host::render::ZeriumVertex;
+
+@fragment
+fn fragment_main(input: ZeriumVertex) -> @location(0) vec4<f32> {
+    let index = min(u32(input.uv.x * f32(count())), count() - 1u);
+    return sample(index, uv_to_position(input.uv));
+}
+```
+
+| Function | Result |
+| --- | --- |
+| `count()` | Number of samples, including transparent and repeated entries |
+| `frame_offset(index)` | Signed offset in frames |
+| `info(index)` | Logical bounds, raster coverage and density for this image |
+| `sample(index, position)` | Bilinear sample in composition coordinates |
+| `sample_uv(index, uv)` | Bilinear sample relative to this image's logical bounds |
+| `load(index, position)` | Nearest texel in composition coordinates |
+
+Out-of-range indices return transparent pixels or zero metadata. Each sequence
+used by `sample`, `sample_uv` or `load` needs one GPU array layer per entry.
+Layers share the largest width and height in that pass. The GPU layer limit
+and available memory apply. Reading only `count`, `frame_offset` or `info`
+uses no array layers for that sequence. A reduction can process images one
+at a time in the order specified by the script.

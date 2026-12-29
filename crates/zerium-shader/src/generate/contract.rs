@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use wesl::syntax::ModulePath;
-use zerium_core::plugin::{PluginEntries, PluginError, PropertyLayout, validate_wgsl_identifier};
+use zerium_core::plugin::{
+    PluginEntries, PluginError, PropertyLayout, TextureInput, validate_wgsl_identifier,
+};
 
 #[derive(Clone, Copy)]
 pub(crate) enum PropertyScope {
@@ -12,7 +14,7 @@ pub(crate) enum PropertyScope {
 pub(crate) struct ShaderContract<'a> {
     pub(crate) scope: PropertyScope,
     pub(crate) layout: &'a PropertyLayout,
-    pub(crate) input_ids: Vec<String>,
+    pub(crate) inputs: &'a [TextureInput],
 }
 
 pub(crate) fn shader_contracts(
@@ -27,11 +29,7 @@ pub(crate) fn shader_contracts(
                 ShaderContract {
                     scope: PropertyScope::Item,
                     layout: render.property_layout(),
-                    input_ids: schema
-                        .inputs()
-                        .iter()
-                        .map(|input| input.id().to_owned())
-                        .collect(),
+                    inputs: schema.inputs(),
                 },
             )?;
         }
@@ -52,11 +50,7 @@ pub(crate) fn shader_contracts(
             ShaderContract {
                 scope: PropertyScope::Pass,
                 layout: schema.property_layout(),
-                input_ids: schema
-                    .inputs()
-                    .iter()
-                    .map(|input| input.id().to_owned())
-                    .collect(),
+                inputs: schema.inputs(),
             },
         )?;
     }

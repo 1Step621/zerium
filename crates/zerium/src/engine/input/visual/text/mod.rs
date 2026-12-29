@@ -92,6 +92,21 @@ impl TextRasterizer {
 }
 
 impl TextSignature {
+    fn scale(&self) -> [f32; 2] {
+        [
+            self.target_size.width as f32 / self.composition_size.width() as f32,
+            self.target_size.height as f32 / self.composition_size.height() as f32,
+        ]
+    }
+
+    pub(super) fn size(&self) -> RasterSize {
+        let [x, y] = self.scale();
+        RasterSize {
+            width: (self.box_size[0].max(1.) * x).ceil() as u32,
+            height: (self.box_size[1].max(1.) * y).ceil() as u32,
+        }
+    }
+
     pub(super) fn new(
         capability: &TextureInput,
         properties: &SampledProperties,

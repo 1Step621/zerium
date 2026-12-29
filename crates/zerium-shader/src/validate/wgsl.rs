@@ -4,6 +4,7 @@ use std::{borrow::Cow, collections::BTreeMap, fmt::Display, sync::Arc};
 
 use naga::{ShaderStage, back::PipelineConstants};
 
+use super::{ImageRead, images};
 use crate::ShaderError;
 
 /// Parsing and structural validation are shared by all passes using a module.
@@ -40,6 +41,14 @@ impl WgslModule {
 
     pub(crate) fn source(&self) -> &Arc<str> {
         &self.source
+    }
+
+    pub(super) fn image_inputs(
+        &self,
+        entries: &[&str],
+        inputs: &[zerium_core::plugin::TextureInput],
+    ) -> Vec<ImageRead> {
+        images::reflect(&self.module, &self.info, entries, inputs)
     }
 
     /// Check render entry points and overrides against the parsed module.

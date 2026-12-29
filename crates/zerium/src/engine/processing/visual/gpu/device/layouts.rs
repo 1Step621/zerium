@@ -2,11 +2,13 @@
 use std::num::NonZeroU64;
 
 use wgpu::{BindGroupLayoutEntry, BindingType, BufferBindingType, ShaderStages};
-use zerium_shader::{IMAGE_SAMPLER_BINDING, ImageBinding};
+use zerium_shader::{
+    IMAGE_SAMPLER_BINDING, ImageBinding, SEQUENCE_METADATA_BINDING, SEQUENCE_TEXTURE_BINDING,
+};
 
 use crate::engine::processing::visual::gpu::{
     PROPERTY_WORD_SIZE, SCENE_FORMAT,
-    device::interface::{GpuComposite, GpuImage, GpuItem, GpuPass, GpuSurface},
+    device::interface::{GpuComposite, GpuImage, GpuItem, GpuLayer, GpuPass, GpuSurface},
 };
 
 pub(crate) struct RenderLayouts {
@@ -85,6 +87,23 @@ impl RenderLayouts {
             ));
         }
         capability_entries.push(binding(IMAGE_SAMPLER_BINDING, all, sampler));
+        capability_entries.push(binding(
+            SEQUENCE_TEXTURE_BINDING,
+            all,
+            BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+        ));
+        capability_entries.push(binding(
+            SEQUENCE_METADATA_BINDING,
+            all,
+            buffer(
+                BufferBindingType::Storage { read_only: true },
+                size_of::<GpuLayer>(),
+            ),
+        ));
         let capability = group("zerium-capability-input-layout", &capability_entries);
         let globals = binding(0, all, uniform(size_of::<GpuPass>()));
         let properties = binding(1, all, words);

@@ -55,21 +55,29 @@ to render-result captures: a capture can reach a child outside its parent's
 output interval. Sampling the parent scene's image still respects that scene's
 own interval. Instance bindings resolve at the requested source time.
 
-A shaderless `sample` pass selects one upstream image; a `temporal` pass combines
-several images with a shader. Both retain ancestor effect-stage boundaries during
-nested sampling. An effect containing only a `sample` pass aliases its upstream
-node. Temporal reductions include their sample metadata in image identity because
-shaders can read it.
+Named `upstream` inputs sample the image before their owning effect. When the
+first pass omits its input, the effect requests the current upstream image
+separately from its named inputs. Later omissions use the previous pass.
+Each named input keeps its image and bounds together in declaration order.
+Single images can be forwarded directly. Ordered sequences retain the time
+offset of each occurrence, even when multiple entries reference the same image.
+Nested sampling preserves ancestor effect-stage boundaries. Shader-visible
+offsets and image placement participate in cache identity.
 Texture inputs and captured children inherit the consumer's requested raster scale.
 Each scene node stores the resolved scale once, including its input requirements;
 item, effect, and composition contents do not retain separate copies.
-See [Sampling one image](../plugin/rendering.md#sampling-one-image) for time mapping.
+See [Upstream images](../plugin/inputs.md#upstream-images) for time mapping.
 
 Image planning builds a separate demand DAG for frame scheduling. Demand edges
 retain each consumer's sampling branch even when consumers share an image.
 Planning validates temporal depth and sample limits before requesting pixels.
 Traversing demand produces deduplicated `FrameRequest` values for media decoding
-or CPU rasterization. Preview or export supplies frames to bind the image graph.
+or CPU rasterization. Preview or export supplies ready pixels for ordinary
+inputs. Inside a sampled sequence, `FrameInput` carries the request and its
+stream identity. The signature supplies the pixel dimensions for layout.
+The render graph keys these frames by request so a cached result can bypass
+decoding. [SampleFrames](../../crates/zerium/src/engine/processing/visual/scene/samples.rs)
+resolves remaining requests in execution order.
 See [Media and export](media.md#preview) for stream identity and scheduling.
 
 Plugin validation provides WGSL, its entry points, and pipeline constants.
@@ -85,10 +93,20 @@ capture dependencies. Export checks failures only on consumed stages and topolog
 
 `RenderGraph` interns equivalent nodes using child identities. Composition order
 and blend modes belong to occurrences, independently of shared image nodes.
-`ExecutionPlan` resolves node requests into physical surfaces using raster
-coverage and sampling density. Equal requests share work; retained cache hits
-stop traversal. Only visible, uncached work prepares properties and input images.
-GPU encoding follows the plan's dependency and composition order.
+`ExecutionPlan` assigns a surface ID to each distinct raster request using
+coverage and sampling density. A queue expands each request once, stopping at
+retained cache hits. Only visible, uncached work prepares properties and input
+images. The ID identifies the work needed to produce the image. Its GPU
+allocation can be released and the same work executed again later.
+
+[`Schedule`](../../crates/zerium/src/engine/processing/visual/gpu/plan/schedule.rs)
+streams commands to the encoder in depth-first order. Each operation holds its
+inputs until it has been encoded, including while sibling inputs are being
+evaluated. Repeated bindings of the same image share one live input. Array
+layers and composition occurrences keep their declared order and multiplicity.
+When a reduction revisits a sample after its release, the encoder may need to
+decode and render it again. This lets long reductions reuse GPU allocations
+without storing an expanded command list.
 
 ## Images and bounds
 
@@ -147,23 +165,38 @@ initializes the font system on demand and keeps a separate glyph cache.
 creates preview and export sessions. `RenderDevice` owns pipeline lookup, pass
 encoding, and texture uploads. A shader pass ID selects one raster or compute
 pipeline. Each uploaded frame texture keeps its bind group for reuse. Each
-`RenderSession` owns its mutable resources in one `RenderState`; planning, input
-preparation, submission, and recycling use the same session lock. Preview and export use separate sessions.
-Export appends color conversion and any readback copies to the scene's command
-encoder, then submits them together before releasing session resources.
-Device creation consumes read-only shader descriptions produced by validation.
-Temporal sampling is lowered into ordinary render passes with sample metadata;
-it shares raster pipeline creation and storage with other effects.
-Background video preparation uses a `VideoFrameUploader` with independent
-conversion scratch. It shares pipelines and upload code with rendering, and
-submits converted frames before workers publish them.
+`RenderSession` owns its mutable resources in one `RenderState`. Planning, input
+preparation, submission, and recycling use the same session lock. Preview and
+export use separate sessions.
 
-Output or composition-size changes invalidate rendered images. The execution
-plan controls uploads, surface lifetimes, and cache retention within a byte
-budget. Fully cached frames need no property uploads or input preparation.
-Retained results own their targets until eviction; other targets return to the
-pool after their final consumer. Native-frame conversion resources stay with the
-input texture pool.
+During validation, Naga identifies the textures and image metadata read by
+each item or effect shader's selected entry points. Bounds expressions can
+use all declared inputs. Only shader reads create image dependencies in the
+GPU graph and its cache keys. A reduction lowers to a chain of raster passes
+with the previous result available as `source` and the current sample as
+`input`. Sequence counts need only a uniform. Metadata reads use the planned
+geometry and time offsets. Pixel reads allocate layers in a shared 2D texture
+array. Those entries come first in the metadata buffer so their indices
+match the array layers. Only pixel reads count toward the device layer limit.
+
+Each native frame pass prepares its texture in execution order. Uploads keep
+weak references to their pixel sources. The session splits command buffers
+after 64 uploads or an estimated 64 MiB of uploads and evicted scratch
+allocations. An individual image can exceed this threshold. Queue ordering
+allows reuse after submission. When submitting another intermediate batch,
+the session waits for the preceding one, letting decoding overlap GPU work.
+Export appends color conversion and readback copies to the final batch.
+The session publishes retained surfaces only after submitting that batch.
+
+Output or composition-size changes invalidate rendered images. A 256 MiB
+budget covers cached results, images held for reuse within the frame and idle
+scratch targets. Cache hits reserve space first because their inputs were
+skipped during planning. The schedule then prioritizes roots, unchanged inputs
+to changed operations and images with multiple consumers. Selected raster
+results can survive into the next frame. Selected native frames are released
+at frame end. The scratch pool evicts the least recently returned targets
+until it fits the remaining budget. Inputs required simultaneously by a pass,
+shader-visible arrays, uploads and in-flight work can exceed this budget.
 
 Uniform writes follow command order. Non-normal blending acquires its backdrop
 when encoded, allowing queue-ordered compositions to share a bounded scratch
