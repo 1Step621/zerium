@@ -97,17 +97,23 @@ impl Hit {
         match *self {
             Hit::Handle(HandleTarget::Value(ref value), axes) => {
                 let label = match value.kind {
-                    ValueKind::Position => move_label(axes, "hints.move_position"),
+                    ValueKind::Position { .. } => move_label(axes, "hints.move_position"),
                     ValueKind::Point => move_label(axes, "hints.move_vertex"),
                     ValueKind::Edge { .. } if axes == DragAxes::X => "hints.resize_width",
                     ValueKind::Edge { .. } => "hints.resize_height",
                     ValueKind::Corner { .. } => "hints.resize_proportionally",
                 };
-                bindings.push(Binding {
-                    gesture: Drag,
-                    label,
-                    operation: Operation::Values(value.clone(), axes),
-                });
+                let mut bind_value = |gesture, label| {
+                    bindings.push(Binding {
+                        gesture,
+                        label,
+                        operation: Operation::Values(value.clone(), axes),
+                    })
+                };
+                bind_value(Drag, label);
+                if !matches!(value.kind, ValueKind::Point) {
+                    bind_value(AltDrag, "hints.no_snap");
+                }
             }
             Hit::Canvas(ref path, p) if path.has_start() => {
                 bind(path, Click, "hints.add_vertex", Path::Append(p));

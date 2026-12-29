@@ -494,6 +494,13 @@ Coincident preview handles choose the key nearest the playhead for each axis.
 A variable binding excludes that axis from direct manipulation. The other
 axis can still be dragged independently.
 
+At the start of a preview move or resize, the overlay collects the canvas edges and
+center lines and the corresponding guides from other active items with a
+size tool. Moving aligns the item's edges and center independently on each
+editable axis. Standalone position handles align the point itself. Resizing
+aligns the dragged handle along its path from the fixed origin. The closest match within six window
+pixels wins. Holding Alt disables snapping for the duration of the key press.
+
 `ValueEdit` fixes its editable targets when the gesture starts. Its
 `EditSession` tracks the current edit revision and uses the starting revision
 to identify the Undo group. Each successful update advances the session.

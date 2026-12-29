@@ -20,10 +20,12 @@ mod motion;
 mod operation;
 mod path;
 mod render;
+mod snap;
 
 use editing::Drag;
 use handle::{DragAxes, Handle, HandleTarget, Hit, ValueBinding, ValueKind};
 use operation::Operation;
+use snap::Snap;
 
 #[derive(Default)]
 struct PreviewEditorOverlay {
@@ -40,6 +42,7 @@ pub(in crate::ui::panels::preview) struct PreviewEditorDrag {
     start: Vertex,
     to_screen: Affine,
     edit: ValueEdit,
+    snap: Option<Snap>,
 }
 
 /// Map composition coordinates (origin at the center) to window pixels.

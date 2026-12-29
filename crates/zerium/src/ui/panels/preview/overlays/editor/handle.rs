@@ -132,9 +132,8 @@ impl ValueBinding {
     // their role and key identities, never the moving coordinates.
     pub(super) fn same_target(&self, other: &Self) -> bool {
         let same_role = match (self.kind, other.kind) {
-            (ValueKind::Position, ValueKind::Position) | (ValueKind::Point, ValueKind::Point) => {
-                true
-            }
+            (ValueKind::Position { .. }, ValueKind::Position { .. })
+            | (ValueKind::Point, ValueKind::Point) => true,
             (ValueKind::Edge { end: a }, ValueKind::Edge { end: b }) => a == b,
             (ValueKind::Corner { corner: a, .. }, ValueKind::Corner { corner: b, .. }) => a == b,
             _ => false,
@@ -162,7 +161,9 @@ impl ValueBinding {
 
 #[derive(Clone, Copy)]
 pub(super) enum ValueKind {
-    Position,
+    Position {
+        offsets: kurbo::Rect,
+    },
     Point,
     Edge {
         end: bool,
@@ -196,7 +197,17 @@ impl ValueKind {
         })
     }
 
-    pub(super) fn moved(self, initial: Vertex, delta: Vec2) -> Vertex {
+    pub(super) fn moved(
+        self,
+        initial: Vertex,
+        delta: Vec2,
+        axes: DragAxes,
+        snap: Option<&Snap>,
+    ) -> Vertex {
+        let adjust = |v| match snap {
+            Some(Snap::Resize(targets)) => targets.nearest(v),
+            _ => v,
+        };
         match self {
             Self::Corner {
                 direction,
@@ -206,9 +217,26 @@ impl ValueKind {
             } => {
                 // Project onto the corner's ray from the fixed origin.
                 let factor = (1. + direction.dot(delta) / direction.hypot2()).clamp(min, max);
-                (initial.to_vec2() * factor).to_point()
+                (initial.to_vec2() * adjust(factor)).to_point()
             }
-            _ => initial + delta,
+            Self::Edge { .. } => {
+                let mut point = initial + delta;
+                match axes {
+                    DragAxes::X => point.x = adjust(point.x),
+                    DragAxes::Y => point.y = adjust(point.y),
+                    DragAxes::Both => unreachable!("edges edit one axis"),
+                }
+                point
+            }
+            Self::Position { .. } => {
+                let point = initial + axes.constrain(delta);
+                if let Some(Snap::Position([x, y])) = snap {
+                    Vertex::new(x.nearest(point.x), y.nearest(point.y))
+                } else {
+                    point
+                }
+            }
+            Self::Point => initial + delta,
         }
     }
 }
@@ -221,7 +249,12 @@ impl PreviewEditorOverlay {
         });
     }
 
-    pub(super) fn hit(&self, screen: Affine, pointer: Point<Pixels>) -> Option<Hit> {
+    pub(super) fn hit(
+        &self,
+        screen: Affine,
+        image: Bounds<Pixels>,
+        pointer: Point<Pixels>,
+    ) -> Option<Hit> {
         let mouse = vertex(pointer);
         self.handles
             .iter()
@@ -239,7 +272,7 @@ impl PreviewEditorOverlay {
                 // Prefer vertices over transforms only on a tie, regardless of plugin order.
                 let priority = match kind {
                     None | Some(ValueKind::Point) => 0,
-                    Some(ValueKind::Position) => 1,
+                    Some(ValueKind::Position { .. }) => 1,
                     Some(ValueKind::Edge { .. } | ValueKind::Corner { .. }) => 2,
                 };
                 Some(((center - mouse).hypot2(), priority, (&handle.target, axes)))
@@ -247,6 +280,9 @@ impl PreviewEditorOverlay {
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             .map(|(_, _, (target, axes))| Hit::Handle(target.clone(), axes))
             .or_else(|| {
+                if !image.contains(&pointer) {
+                    return None;
+                }
                 self.paths
                     .iter()
                     .enumerate()

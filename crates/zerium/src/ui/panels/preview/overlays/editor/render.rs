@@ -71,11 +71,14 @@ impl Preview {
         let active = self.editor_drag.as_ref().map(|drag| drag.drag.hit());
         let overlay = Rc::new(overlay);
         canvas(
-            move |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            |_, window, _| {
+                // Handles can extend beyond the image into the clipped preview pane.
+                window.insert_hitbox(window.content_mask().bounds, HitboxBehavior::Normal)
+            },
             move |bounds, hitbox, window, cx| {
                 let screen = scene_to_screen(bounds, resolution);
                 let hovered = if active.is_none() && hitbox.is_hovered(window) {
-                    overlay.hit(screen, window.mouse_position())
+                    overlay.hit(screen, bounds, window.mouse_position())
                 } else {
                     None
                 };
@@ -102,7 +105,7 @@ impl Preview {
                             return;
                         }
                         let Some(op) = overlay
-                            .hit(screen, event.position)
+                            .hit(screen, bounds, event.position)
                             .and_then(|hit| hit.operation(event))
                         else {
                             return;
@@ -112,6 +115,7 @@ impl Preview {
                             if !context.is_current(editor) || editor.playhead() != frame {
                                 return;
                             }
+                            preview.editor_focus.focus(window, cx);
                             preview.begin_editor_edit(op, screen, event, cx);
                         });
                         cx.stop_propagation();
@@ -141,7 +145,7 @@ impl Preview {
                         return;
                     }
                     let target = if hitbox.is_hovered(window) {
-                        overlay.hit(screen, event.position)
+                        overlay.hit(screen, bounds, event.position)
                     } else {
                         None
                     };
@@ -179,6 +183,17 @@ impl Preview {
             div()
                 .absolute()
                 .inset_0()
+                .track_focus(&self.editor_focus)
+                .on_modifiers_changed(cx.listener(|this, _, window, cx| {
+                    if this
+                        .editor_drag
+                        .as_ref()
+                        .is_some_and(|drag| drag.snap.is_some())
+                        && window.pressed_mouse_button() == Some(MouseButton::Left)
+                    {
+                        this.update_handle_drag(window.mouse_position(), window.modifiers(), cx);
+                    }
+                }))
                 .child(self.editor_controls(overlay, resolution, color, cx)),
         )
     }

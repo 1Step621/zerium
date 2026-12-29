@@ -70,12 +70,18 @@ impl Preview {
         if !inverse.is_finite() {
             return;
         }
-        let Some(edit) = self.editor.read(cx).begin_value_edit(targets) else {
+        let editor = self.editor.read(cx);
+        let Some(edit) = editor.begin_value_edit(targets) else {
             return;
         };
+        let snap = match &drag {
+            Drag::Values(value, axes) => Snap::new(editor, screen, value, *axes),
+            Drag::Path(..) => None,
+        };
         self.editor_drag = Some(PreviewEditorDrag {
+            snap,
             drag,
-            frame: self.editor.read(cx).playhead(),
+            frame: editor.playhead(),
             start: inverse * vertex(event.position),
             to_screen: transform,
             edit,
@@ -105,8 +111,9 @@ impl Preview {
                 Drag::Path(_, drag) => {
                     vec![drag.value(delta, origin.to_screen, operation::independent(modifiers))]
                 }
-                Drag::Values(value, _) => {
-                    let point = value.kind.moved(value.initial, delta);
+                Drag::Values(value, axes) => {
+                    let snap = origin.snap.as_ref().filter(|_| !modifiers.alt);
+                    let point = value.kind.moved(value.initial, delta, *axes, snap);
                     let values = origin
                         .edit
                         .addresses()

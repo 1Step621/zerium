@@ -91,7 +91,9 @@ impl OverlaySource<'_> {
                         property,
                         0,
                         Affine::IDENTITY,
-                        ValueKind::Position,
+                        ValueKind::Position {
+                            offsets: self.position_offsets(editors, id),
+                        },
                     );
                     overlay.guides.extend(self.motion_paths(property));
                 }
@@ -206,6 +208,24 @@ impl OverlaySource<'_> {
         })
     }
 
+    // Use offsets from the authored origin so each key can move independently.
+    // A standalone position handle has no extent.
+    fn position_offsets(&self, editors: &[EditorCapability], id: &str) -> kurbo::Rect {
+        for tool in editors {
+            if let EditorCapability::Size {
+                property,
+                position,
+                origin,
+            } = tool
+                && position == id
+                && let Some(rect) = self.placement(position, property, origin.as_deref())
+            {
+                return rect.bounds() - rect.position.to_vec2();
+            }
+        }
+        kurbo::Rect::ZERO
+    }
+
     fn coordinate_edits(&self, property: &PropertySchema, element: usize) -> CoordinateEdits {
         let address = PropertyAddress::new(self.item.id(), self.effect_id, property.id());
         self.editor.coordinate_edits(&address, element, self.frame)
@@ -248,12 +268,9 @@ impl OverlaySource<'_> {
         property: &PropertySchema,
         rect: Placement,
     ) {
-        let transform = rect.transform();
-        let center = transform * Vertex::new(PATH_EXTENT / 2., PATH_EXTENT / 2.);
-        overlay.bounds = Some(kurbo::Rect::from_origin_size(
-            transform * Vertex::ORIGIN,
-            rect.size.to_size(),
-        ));
+        let bounds = rect.bounds();
+        let center = bounds.center();
+        overlay.bounds = Some(bounds);
         let edits = self.coordinate_edits(property, 0);
         for (axis, values) in edits.axes().iter().enumerate() {
             for value in values {
@@ -308,7 +325,7 @@ impl OverlaySource<'_> {
                         ValueBinding {
                             kind,
                             initial,
-                            placement: Affine::IDENTITY,
+                            placement: Affine::translate(rect.position.to_vec2()),
                             targets: [Some(w.target.clone()), Some(h.target.clone())],
                         },
                     );
@@ -325,6 +342,10 @@ struct Placement {
 }
 
 impl Placement {
+    fn bounds(&self) -> kurbo::Rect {
+        kurbo::Rect::from_origin_size(self.transform() * Vertex::ORIGIN, self.size.to_size())
+    }
+
     fn transform(&self) -> Affine {
         Affine::translate(self.position.to_vec2())
             * Affine::scale_non_uniform(self.size.x, self.size.y)
@@ -336,4 +357,54 @@ impl Placement {
 pub(super) fn finite_number(value: &ScalarValue) -> Option<f64> {
     let value = value.as_number()?;
     value.is_finite().then_some(value)
+}
+
+pub(super) fn snap_bounds(
+    editor: &TimelineEditor,
+    excluded: zerium_core::project::ItemId,
+) -> Vec<kurbo::Rect> {
+    let resolution = editor.resolution();
+    let mut bounds = vec![kurbo::Rect::from_center_size(
+        Vertex::ORIGIN,
+        (resolution.width() as f64, resolution.height() as f64),
+    )];
+    let frame = editor.playhead();
+    let time = Time::from_frame(frame, editor.frame_rate());
+    let snapshot = editor.preview_snapshot();
+    let evaluation = snapshot.render_evaluation();
+    for placement in evaluation.composition(&[], time).unwrap_or_default() {
+        let item = placement.source();
+        if item.id() == excluded {
+            continue;
+        }
+        let Some(schema) = item.schema() else {
+            continue;
+        };
+        for tool in schema.editor() {
+            let EditorCapability::Size {
+                property,
+                position,
+                origin,
+            } = tool
+            else {
+                continue;
+            };
+            let Some(current) =
+                evaluation.properties(placement.path(), time, RenderPropertyTarget::Item)
+            else {
+                continue;
+            };
+            let source = OverlaySource {
+                editor,
+                item,
+                current: current.values(),
+                effect_id: None,
+                frame,
+            };
+            if let Some(rect) = source.placement(position, property, origin.as_deref()) {
+                bounds.push(rect.bounds());
+            }
+        }
+    }
+    bounds
 }
