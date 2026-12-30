@@ -59,7 +59,7 @@ impl PreviewEditorOverlay {
 impl Preview {
     fn editor_controls(
         &self,
-        overlay: PreviewEditorOverlay,
+        overlays: Vec<PreviewEditorOverlay>,
         resolution: ProjectResolution,
         color: Hsla,
         cx: &Context<Self>,
@@ -69,7 +69,7 @@ impl Preview {
         let context = editor.edit_context();
         let frame = editor.playhead();
         let active = self.editor_drag.as_ref().map(|drag| drag.drag.hit());
-        let overlay = Rc::new(overlay);
+        let overlays = Rc::new(overlays);
         canvas(
             |_, window, _| {
                 // Handles can extend beyond the image into the clipped preview pane.
@@ -78,7 +78,7 @@ impl Preview {
             move |bounds, hitbox, window, cx| {
                 let screen = scene_to_screen(bounds, resolution);
                 let hovered = if active.is_none() && hitbox.is_hovered(window) {
-                    overlay.hit(screen, bounds, window.mouse_position())
+                    PreviewEditorOverlay::hit(&overlays, screen, bounds, window.mouse_position())
                 } else {
                     None
                 };
@@ -92,10 +92,12 @@ impl Preview {
                 } else {
                     window.set_cursor_style(cursor, &hitbox);
                 }
-                overlay.paint(screen, bounds, color, target, window);
+                for overlay in overlays.iter() {
+                    overlay.paint(screen, bounds, color, target, window);
+                }
                 window.on_mouse_event({
                     let preview = preview.clone();
-                    let overlay = overlay.clone();
+                    let overlays = overlays.clone();
                     let hitbox = hitbox.clone();
                     move |event: &MouseDownEvent, phase, window, cx| {
                         if phase != DispatchPhase::Bubble
@@ -104,9 +106,9 @@ impl Preview {
                         {
                             return;
                         }
-                        let Some(op) = overlay
-                            .hit(screen, bounds, event.position)
-                            .and_then(|hit| hit.operation(event))
+                        let Some(op) =
+                            PreviewEditorOverlay::hit(&overlays, screen, bounds, event.position)
+                                .and_then(|hit| hit.operation(event))
                         else {
                             return;
                         };
@@ -145,7 +147,7 @@ impl Preview {
                         return;
                     }
                     let target = if hitbox.is_hovered(window) {
-                        overlay.hit(screen, bounds, event.position)
+                        PreviewEditorOverlay::hit(&overlays, screen, bounds, event.position)
                     } else {
                         None
                     };
@@ -171,14 +173,16 @@ impl Preview {
         color: Hsla,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
-        let overlay = self.selected_editor_overlay(cx);
+        let overlays = self.selected_editor_overlays(cx);
         if self.editor_drag.as_ref().is_some_and(|drag| {
             !drag.is_current(self.editor.read(cx))
-                || overlay.as_ref().is_none_or(|o| !drag.matches_overlay(o))
+                || !overlays.iter().any(|overlay| drag.matches_overlay(overlay))
         }) {
             self.end_editor_drag(cx);
         }
-        let overlay = overlay?;
+        if overlays.is_empty() {
+            return None;
+        }
         Some(
             div()
                 .absolute()
@@ -194,7 +198,7 @@ impl Preview {
                         this.update_handle_drag(window.mouse_position(), window.modifiers(), cx);
                     }
                 }))
-                .child(self.editor_controls(overlay, resolution, color, cx)),
+                .child(self.editor_controls(overlays, resolution, color, cx)),
         )
     }
 }

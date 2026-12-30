@@ -250,14 +250,15 @@ impl PreviewEditorOverlay {
     }
 
     pub(super) fn hit(
-        &self,
+        overlays: &[Self],
         screen: Affine,
         image: Bounds<Pixels>,
         pointer: Point<Pixels>,
     ) -> Option<Hit> {
         let mouse = vertex(pointer);
-        self.handles
+        overlays
             .iter()
+            .flat_map(|overlay| &overlay.handles)
             .filter_map(|handle| {
                 let center = screen * handle.position;
                 let pos = pixels(center);
@@ -283,9 +284,9 @@ impl PreviewEditorOverlay {
                 if !image.contains(&pointer) {
                     return None;
                 }
-                self.paths
+                overlays
                     .iter()
-                    .enumerate()
+                    .flat_map(|overlay| overlay.paths.iter().enumerate())
                     .filter_map(|(i, path)| path.surface_hit(screen, mouse, i == 0))
                     .min_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|(_, hit)| hit)

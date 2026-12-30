@@ -10,52 +10,41 @@ use crate::app::transport::TransportMode;
 use zerium_core::property::path::PATH_EXTENT;
 
 impl Preview {
-    pub(super) fn selected_editor_overlay(
-        &self,
-        cx: &Context<Self>,
-    ) -> Option<PreviewEditorOverlay> {
+    pub(super) fn selected_editor_overlays(&self, cx: &Context<Self>) -> Vec<PreviewEditorOverlay> {
         if self.editor_overlay_hidden
             || self.color_pick.is_some()
             || matches!(self.transport.read(cx).mode(), TransportMode::Playing(_))
         {
-            return None;
+            return Vec::new();
         }
         let editor = self.editor.read(cx);
         let frame = editor.playhead();
         let focused_effect = self.inspector_selection.read(cx).effect(editor);
-        let (selected, effect_id) = match focused_effect {
-            Some((item_id, effect_id)) => (editor.item(item_id)?, Some(effect_id)),
-            None => {
-                let mut selected = editor
-                    .selected_item_ids()
-                    .into_iter()
-                    .filter_map(|id| editor.item(id))
-                    .filter(|item| item.contains(frame));
-                let item = selected.next()?;
-                if selected.next().is_some() {
-                    return None;
-                }
-                (item, None)
-            }
-        };
-        if selected.scene_id().is_some() || !selected.contains(frame) {
-            return None;
-        }
         let time = Time::from_frame(frame, editor.frame_rate());
-        let target = effect_id.map_or(RenderPropertyTarget::Item, RenderPropertyTarget::Effect);
-        let current = editor.preview_snapshot().render_evaluation().properties(
-            &[selected.id()],
-            time,
-            target,
-        )?;
-        OverlaySource {
-            editor,
-            item: selected,
-            current: current.values(),
-            effect_id,
-            frame,
-        }
-        .build()
+        let snapshot = editor.preview_snapshot();
+        let evaluation = snapshot.render_evaluation();
+        editor
+            .selected_item_ids()
+            .into_iter()
+            .filter_map(|id| editor.item(id))
+            .filter(|item| item.scene_id().is_none() && item.contains(frame))
+            .filter_map(|item| {
+                let effect_id = focused_effect
+                    .filter(|(id, _)| *id == item.id())
+                    .map(|(_, effect)| effect);
+                let target =
+                    effect_id.map_or(RenderPropertyTarget::Item, RenderPropertyTarget::Effect);
+                let current = evaluation.properties(&[item.id()], time, target)?;
+                OverlaySource {
+                    editor,
+                    item,
+                    current: current.values(),
+                    effect_id,
+                    frame,
+                }
+                .build()
+            })
+            .collect()
     }
 }
 
