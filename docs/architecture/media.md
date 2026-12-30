@@ -45,6 +45,8 @@ presentation intervals. Directory revisions track image names, sizes, and
 modification times without changing authored intervals. See
 [Image sequences](../plugin/inputs.md#image-sequences) for ordering and input rules.
 
+### Video streams and geometry
+
 [`StreamSelection`](../../crates/zerium/src/engine/input/stream_selection.rs)
 ranks audio and video tracks using GStreamer stream flags. Discovery caches
 the selected track ID for multi-track inputs and the video layout alongside
@@ -79,6 +81,8 @@ Encoded GPU input preserves the keyframe headers and
 reference-picture preroll needed to decode before selecting a visible frame.
 GPU decoder teardown retains synchronization resources until outstanding consumer
 queue dependencies have completed.
+
+### Discovery and import
 
 Metadata discovery resolves only file properties through nested scene arguments,
 including inputs on scene-instance effects. Background discovery includes unused
@@ -136,6 +140,8 @@ represented. The final occupied frame holds its gain until the clip ends.
 Mixing is independent of block size. Preview retains authored gains on calculation
 failure; export reports diagnostics from contributing frames.
 
+### Playback
+
 Playback workers accept new snapshots at block boundaries. The mixer invalidates
 gain caches and reconciles sources. A decoder is reused when both the clip ID
 and its open asset match the new request, including file path and revision.
@@ -173,6 +179,15 @@ including clips whose own speed changes pitch. Export uses the normal mixer rate
 
 ## Preview
 
+[PreviewWork](../../crates/zerium/src/ui/panels/preview/mod.rs) keeps one
+snapshot in flight. While waiting for exact inputs or rendering deferred
+samples, it lets edits and playback advance in the editor. After presentation
+it reads the latest revision, skipping intermediate requests. This also
+picks up the final edit after input stops. A resize invalidates the old
+output size.
+
+### Requests and workers
+
 The [scene planner](rendering.md#scene-evaluation-and-render-planning) identifies
 a consumer by its placed texture input and sampling branch (`FrameStreamKey`).
 A [`FrameRequest`](../../crates/zerium/src/engine/input/visual/request.rs)
@@ -190,31 +205,27 @@ the current scene. A generation check discards late replies after reset.
 
 `WorkerAffinity` groups requests for scheduling and resource reuse. The scene
 planner supplies the stream identity. Each media stream has its own worker
-and processes samples in source-time order. When a stream leaves the scene, its worker stops without blocking the
-UI. Generated images share a persistent worker that rotates through visible
+and processes samples in source-time order. When a stream leaves the scene, its worker stops
+without blocking the UI. Generated images share a persistent worker that rotates through visible
 inputs to keep animated items progressing. For ordinary video streams, workers
 use a `VideoFrameUploader` with independent conversion scratch and submit
 uploads before publication.
 
-Scenes with deferred sequence inputs render in a background task. Only one
-task runs per preview. Edits and playback ticks coalesce while it runs.
-The renderer acquires the
-back buffer at presentation time and skips a frame if its size has changed.
+### Frame selection
 
 [Frame selection](../../crates/zerium/src/app/preview/selection.rs) keeps one
-candidate per visible sample. A decoded interval can satisfy several source
-times. Generated pixels match by signature. The source supplies a
-`FallbackPolicy` for pending requests. A sample can show a nearby video
-frame or another size of the same still image. Missing media pixels are
-transparent. Text and path images require an exact signature match. While
-those requests are pending the preview keeps its last presented frame.
-The pending request keeps its timeline snapshot, playhead time and output
-size until the images arrive. The next request reads the latest editor
-state, skipping intermediate edits and playback ticks. Resizing the output
-supersedes requests for the previous size. Failed requests leave the wait
-set so other layers can still be displayed.
-Only exact matches satisfy demand. Failures stay associated with visible
-requests and clear when valid pixels arrive or the request leaves the scene.
+candidate per visible sample. Only an exact match satisfies demand. One
+decoded presentation interval can satisfy several source times.
+
+| Input | While waiting |
+| --- | --- |
+| Video or image sequence | Use a nearby frame from the same source. |
+| Still image | Reuse another size of the same asset. |
+| Text, numbers or paths | Keep the last presented scene until the exact raster is ready. |
+
+Missing media pixels are transparent. A failed request leaves the wait set
+so other layers can render. Its error clears when valid pixels arrive or
+the request leaves the scene.
 
 ## Export
 
@@ -243,6 +254,8 @@ dialog with editable first and last frames, both inclusive. The dialog converts
 them to a half-open range for the export job. The timeline selection stays
 local to the panel. Video evaluation and audio mixing use the original timeline
 positions. Encoded timestamps and progress start at zero for the chosen interval.
+
+### Encoding and output
 
 Export preserves media, audio timeline and visual calculation errors as distinct
 typed causes. It freezes the timeline and processes output frames in order.
@@ -288,6 +301,8 @@ has no bitrate control. The MP4/AAC timing correction applies only to that combi
 The completed temporary file is published atomically. A typed input-closure
 result preserves the upstream failure that caused it; cancellation and writer
 failures take precedence over resulting channel errors.
+
+### Preview stills
 
 The preview context menu saves or copies its current frame at project resolution.
 It freezes the edited scene and visibility when opened, then decodes and

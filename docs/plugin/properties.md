@@ -43,19 +43,6 @@ Units are shared by projects, shaders, and controls. `ui.step` sets the button
 increment; `ui.drag_step` sets the change per horizontal pixel. Missing tuple
 scalar labels use one-based indices. Color is one scalar.
 
-### Updating an earlier v1 manifest
-
-Keep `api_version` at `1`. The loader accepts the current declaration format
-only. Property IDs, component order, and shader field names can stay the same.
-
-- Replace `"type": "tuple"` and `"elements": [...]` with `"tuple": [...]`.
-- For `"type": "array"`, move `min_items`, `max_items`, and the list of
-  initial values in `default` into an `array` object. Move the contents of
-  `element` up to the property and remove the array type tag. Convert any
-  tuple there using the same rule.
-- Omit `animatable` on file, string, boolean, and enum scalars. Only
-  `f32`, `f64`, `i32`, and `u32` accept `constraints`.
-
 ### Arrays
 
 Add an `array` block to repeat a scalar or tuple. It requires `max_items` and

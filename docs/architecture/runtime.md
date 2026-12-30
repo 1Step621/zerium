@@ -37,7 +37,7 @@ context. Editing, undo, scene navigation, or deselecting that target cancels the
 selection, so a delayed result cannot overwrite a newer edit. Panels display its
 state and invoke its operations through the shared
 [`file picker presentation`](../../crates/zerium/src/ui/panels/property_input.rs).
-[`app/project/import.rs`](../../crates/zerium/src/app/project/import.rs) owns file
+[`app/project/import/mod.rs`](../../crates/zerium/src/app/project/import/mod.rs) owns file
 preparation, insertion, and operation completion for drops. Panels choose the
 destination and present the result. An import checks its project session and
 destination scene before applying prepared files; the panel also checks its scope

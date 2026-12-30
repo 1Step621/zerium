@@ -137,13 +137,36 @@ For runtime ownership, see [Plugin loading and validation](../architecture/runti
 ## Breaking changes
 
 `api_version` stays fixed at `1`. The loader expects the current schema.
+
+### Files and IDs
+
 Move each object from the old `items` and `effects` arrays into its own
 `items/<id>/item.json` or `effects/<id>/effect.json` file. Remove both arrays
 from `plugin.json`. Keep existing IDs and shader module paths.
 
+### Properties
+
+- Replace `"type": "tuple"` and `"elements": [...]` with `"tuple": [...]`.
+- For `"type": "array"`, move `min_items`, `max_items`, and the list of
+  initial values in `default` into an `array` object. Move the contents of
+  `element` up to the property and remove the array type tag. Convert any
+  tuple there using the same rule.
+- Omit `animatable` on file, string, boolean, and enum scalars. Only
+  `f32`, `f64`, `i32`, and `u32` accept `constraints`.
+
 Write array defaults as [ordered elements](properties.md#arrays) and update bounds
 scripts to use [coordinate-based property reads](rendering.md#render-surfaces-and-bounds).
 Replace `()` in either coordinate with `0`.
+
+### Effects
+
+Move a former `sample` pass's `sampling` field to an `upstream` input. Select
+that input with `render.output` for a pure time remap, or with the next pass's
+`input` field for further processing. For a former `temporal` pass, generate
+the offsets in `samples.script`, select the sequence in a `reduce` pass and
+move `reducer` to `shader`. Regenerate the WESL interfaces after these changes.
+
+### Playback
 
 Items with [playback](inputs.md#playback-and-audio) must declare a `source_duration`
 reference to a positive `f64` property in seconds. Give it a default such as

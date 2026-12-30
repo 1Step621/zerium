@@ -276,14 +276,6 @@ The next pass sees the moved image as `input`. The effect's `source` stays
 in its original position. Consecutive translations add up before sampling.
 The pass needs no shader, bounds declaration, or intermediate texture.
 
-### Updating older effects
-
-Move a former `sample` pass's `sampling` field to an `upstream` input. Select
-that input with `render.output` for a pure time remap, or with the next pass's
-`input` field for further processing. For a former `temporal` pass, generate
-the offsets in `samples.script`, select the sequence in a `reduce` pass and
-move `reducer` to `shader`. Regenerate the WESL interfaces after these changes.
-
 ### Forwarding one image
 
 `render.output` forwards a named single image directly. The bundled

@@ -55,6 +55,8 @@ to render-result captures: a capture can reach a child outside its parent's
 output interval. Sampling the parent scene's image still respects that scene's
 own interval. Instance bindings resolve at the requested source time.
 
+### Sampling and frame demand
+
 Named `upstream` inputs sample the image before their owning effect. When the
 first pass omits its input, the effect requests the current upstream image
 separately from its named inputs. Later omissions use the previous pass.
@@ -91,6 +93,8 @@ resolves layer-relative captures in each scene scope. Normal output and captures
 have separate node lists, so hiding an original does not remove it from other
 capture dependencies. Export checks failures only on consumed stages and topology.
 
+### Graph scheduling
+
 `RenderGraph` interns equivalent nodes using child identities. Composition order
 and blend modes belong to occurrences, independently of shared image nodes.
 `ExecutionPlan` assigns a surface ID to each distinct raster request using
@@ -125,6 +129,8 @@ a time, without retaining a float copy of the source image.
 Item effects run before blending into the parent; scene-instance effects run
 after their children are composited.
 
+### Logical bounds and translation
+
 Each shader pass has logical output bounds. Scene bounds are their children's
 union. Shader nodes render complete images; composition and camera nodes choose
 the region needed by the destination. Camera zoom changes sampling density, not
@@ -141,6 +147,8 @@ offset of each input. Translation creates no raster task.
 Images pair textures with logical bounds, raster coverage, and density. Media,
 paths, text, and numbers all use renderer-owned image nodes. Plugin shaders
 sample them through [generated interfaces](../plugin/rendering.md).
+
+### Source frames
 
 [`FrameSource`](../../crates/zerium/src/engine/input/visual/request.rs)
 holds an image, video, text, or path signature. Numbers use the text
@@ -169,6 +177,8 @@ pipeline. Each uploaded frame texture keeps its bind group for reuse. Each
 preparation, submission, and recycling use the same session lock. Preview and
 export use separate sessions.
 
+### Pipeline validation
+
 During validation, Naga identifies the textures and image metadata read by
 each item or effect shader's selected entry points. Bounds expressions can
 use all declared inputs. Only shader reads create image dependencies in the
@@ -187,6 +197,8 @@ allows reuse after submission. When submitting another intermediate batch,
 the session waits for the preceding one, letting decoding overlap GPU work.
 Export appends color conversion and readback copies to the final batch.
 The session publishes retained surfaces only after submitting that batch.
+
+### Resource reuse
 
 Output or composition-size changes invalidate rendered images. A 256 MiB
 budget covers cached results, images held for reuse within the frame and idle
