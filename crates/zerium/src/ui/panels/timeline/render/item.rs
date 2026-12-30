@@ -27,6 +27,7 @@ pub(crate) struct ItemFace {
 }
 
 impl ItemFace {
+    const EDGE_WIDTH: f32 = 6.;
     const INSET: f32 = (LAYER_HEIGHT * 0.1).max(3.);
     pub(crate) const HEIGHT: f32 = (LAYER_HEIGHT - Self::INSET * 2.).max(16.);
 
@@ -44,15 +45,14 @@ impl ItemFace {
     }
 
     pub(crate) fn render(&self, colors: ::ui::ThemeColor) -> gpui::Div {
-        self.render_with_edges(colors, false, 0., |_, edge| edge)
+        self.render_face(colors, false, 0.)
     }
 
-    fn render_with_edges<E: IntoElement>(
+    fn render_face(
         &self,
         colors: ::ui::ThemeColor,
         is_selected: bool,
         item_left: f32,
-        edge_view: impl Fn(ResizeEdge, gpui::Div) -> E,
     ) -> gpui::Div {
         let tint = item_color(self.category, colors.background);
         let foreground = if self.hidden {
@@ -104,19 +104,23 @@ impl ItemFace {
                     .child(self.label.clone()),
             )
             .children([ResizeEdge::Left, ResizeEdge::Right].map(|edge| {
-                edge_view(
-                    edge,
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .when(edge == ResizeEdge::Left, |handle| handle.left_0())
-                        .when(edge == ResizeEdge::Right, |handle| handle.right_0())
-                        .w(px(6.))
-                        .bg(tint.opacity(if self.hidden { 0.12 } else { 0.35 })),
-                )
+                edge_strip(edge, Self::EDGE_WIDTH).bg(tint.opacity(if self.hidden {
+                    0.12
+                } else {
+                    0.35
+                }))
             }))
     }
+}
+
+fn edge_strip(edge: ResizeEdge, width: f32) -> gpui::Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .when(edge == ResizeEdge::Left, |handle| handle.left_0())
+        .when(edge == ResizeEdge::Right, |handle| handle.right_0())
+        .w(px(width))
 }
 
 fn resize_hints() -> Vec<Hint> {
@@ -150,15 +154,20 @@ pub(crate) fn timeline_item(
     let item_left = state.viewport.x_at_frame(item.start());
     let item_width = (item.duration().get() as f64 * state.viewport.pixels_per_frame()) as f32;
     let is_selected = editor.is_item_selected(item_id);
+    // Cover the outer border even before selection, and keep the middle of
+    // short clips available for moving.
+    let handle_width = (ItemFace::EDGE_WIDTH + 2.).min(item_width / 3.);
     let timeline = cx.entity();
     let context = editor.edit_context();
     Some(
         div()
             .id((ElementId::from(item_id.get()), "timeline-item"))
             .absolute()
-            .top(px(ItemFace::INSET))
+            .top_0()
+            .bottom_0()
+            .flex()
+            .items_center()
             .left(px(item_left))
-            .h(px(ItemFace::HEIGHT))
             .w(px(item_width))
             .min_w_0()
             .max_w(px(item_width))
@@ -198,40 +207,39 @@ pub(crate) fn timeline_item(
                     )
                 },
             )
-            .child(
-                face.render_with_edges(state.colors, is_selected, item_left, |edge, handle| {
-                    let timeline = cx.entity().downgrade();
-                    handle
-                        .id((
-                            ElementId::from(item_id.get()),
-                            match edge {
-                                ResizeEdge::Left => "timeline-item-left-handle",
-                                ResizeEdge::Right => "timeline-item-right-handle",
-                            },
-                        ))
-                        .cursor_col_resize()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.prepare_item_drag(item_id, false, cx);
-                            }),
-                        )
-                        .on_drag(DragSource::new(cx), move |source, _, window, cx| {
-                            let mode = if window.modifiers().shift {
-                                ResizeMode::Stretch
-                            } else {
-                                ResizeMode::Trim
-                            };
-                            let _ = timeline.update(cx, |this, cx| {
-                                if context.is_current(this.editor.read(cx)) {
-                                    this.begin_resize_drag(item_id, edge, mode, cx);
-                                }
-                            });
-                            source.preview(cx)
-                        })
-                        .operation_hints(resize_hints())
-                }),
-            )
+            .child(face.render_face(state.colors, is_selected, item_left))
+            .children([ResizeEdge::Left, ResizeEdge::Right].map(|edge| {
+                let timeline = cx.entity().downgrade();
+                edge_strip(edge, handle_width)
+                    .id((
+                        ElementId::from(item_id.get()),
+                        match edge {
+                            ResizeEdge::Left => "timeline-item-left-handle",
+                            ResizeEdge::Right => "timeline-item-right-handle",
+                        },
+                    ))
+                    .cursor_col_resize()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.prepare_item_drag(item_id, false, cx);
+                        }),
+                    )
+                    .on_drag(DragSource::new(cx), move |source, _, window, cx| {
+                        let mode = if window.modifiers().shift {
+                            ResizeMode::Stretch
+                        } else {
+                            ResizeMode::Trim
+                        };
+                        let _ = timeline.update(cx, |this, cx| {
+                            if context.is_current(this.editor.read(cx)) {
+                                this.begin_resize_drag(item_id, edge, mode, cx);
+                            }
+                        });
+                        source.preview(cx)
+                    })
+                    .operation_hints(resize_hints())
+            }))
             .operation_hints([
                 Hint::gesture(
                     rust_i18n::t!("hints.click").to_string(),
