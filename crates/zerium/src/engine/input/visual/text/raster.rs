@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use cosmic_text::{
-    Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Stretch, Style, SwashCache,
-    Weight, Wrap, fontdb,
+    Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Color, Family, FontSystem, Metrics, Shaping,
+    Stretch, Style, SwashCache, Weight, Wrap, fontdb,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -132,46 +132,53 @@ fn glyph_coverage(
             );
         }
         borrowed.shape_until_scroll(false);
-        // Extra leading belongs between lines, not above or below the text block.
-        let content_height = borrowed
-            .layout_runs()
-            .last()
-            .map_or(0., |run| run.line_top + run.line_height - extra_line_height);
-        let remaining_height = (height as f32 - content_height).max(0.);
-        let offset_y = (match signature.vertical_alignment {
-            1 => remaining_height / 2.,
-            2 => remaining_height,
-            _ => 0.,
-        } - extra_line_height / 2.)
-            .round() as i32;
-        borrowed.draw(
-            swash_cache,
-            Color::rgb(255, 255, 255),
-            |x, y, glyph_width, glyph_height, color| {
-                if color.a() == 0 {
-                    return;
-                }
-                for row in 0..glyph_height as i32 {
-                    let pixel_y = y + row + offset_y;
-                    if !(0..height as i32).contains(&pixel_y) {
-                        continue;
+    }
+    // Extra leading belongs between lines, not above or below the text block.
+    let content_height = buffer
+        .layout_runs()
+        .last()
+        .map_or(0., |run| run.line_top + run.line_height - extra_line_height);
+    let remaining_height = (height as f32 - content_height).max(0.);
+    let offset_y = match signature.vertical_alignment {
+        1 => remaining_height / 2.,
+        2 => remaining_height,
+        _ => 0.,
+    } - extra_line_height / 2.;
+
+    for run in buffer.layout_runs() {
+        let baseline = run.line_y + offset_y;
+        for glyph in run.glyphs {
+            // LayoutGlyph::physical truncates the baseline. Quantize the final
+            // position once, using Swash's upward-positive Y for the offset.
+            let x = glyph.x + glyph.font_size * glyph.x_offset;
+            let y = baseline + glyph.y - glyph.font_size * glyph.y_offset;
+            let (key, origin_x, origin_y) = CacheKey::new(
+                glyph.font_id,
+                glyph.glyph_id,
+                glyph.font_size,
+                (x, -y),
+                glyph.font_weight,
+                glyph.cache_key_flags | CacheKeyFlags::DISABLE_HINTING,
+            );
+            swash_cache.with_pixels(
+                font_system,
+                key,
+                Color::rgb(255, 255, 255),
+                |dx, dy, color| {
+                    let x = (origin_x + dx) as usize;
+                    let y = (dy - origin_y) as usize;
+                    if color.a() == 0 || x >= width as usize || y >= height as usize {
+                        return;
                     }
-                    for offset_x in 0..glyph_width as i32 {
-                        let pixel_x = x + offset_x;
-                        if !(0..width as i32).contains(&pixel_x) {
-                            continue;
-                        }
-                        let (x, y) = (pixel_x as usize, pixel_y as usize);
-                        bounds.left = bounds.left.min(x);
-                        bounds.top = bounds.top.min(y);
-                        bounds.right = bounds.right.max(x + 1);
-                        bounds.bottom = bounds.bottom.max(y + 1);
-                        let index = y * width as usize + x;
-                        coverage[index] = coverage[index].max(color.a());
-                    }
-                }
-            },
-        );
+                    bounds.left = bounds.left.min(x);
+                    bounds.top = bounds.top.min(y);
+                    bounds.right = bounds.right.max(x + 1);
+                    bounds.bottom = bounds.bottom.max(y + 1);
+                    let index = y * width as usize + x;
+                    coverage[index] = coverage[index].max(color.a());
+                },
+            );
+        }
     }
     (bounds.right > 0).then_some(bounds)
 }
