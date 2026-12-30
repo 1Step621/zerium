@@ -64,7 +64,7 @@ pub(super) struct FrameContext<'a> {
 }
 
 impl FrameContext<'_> {
-    fn check_cancelled(&self) -> Result<(), MediaError> {
+    pub(super) fn check_cancelled(&self) -> Result<(), MediaError> {
         if self.cancelled.load(Ordering::Acquire) {
             return Err(MediaError::Cancelled);
         }

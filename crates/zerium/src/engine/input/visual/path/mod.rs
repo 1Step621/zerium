@@ -86,10 +86,14 @@ impl PathProducer {
         signature: &PathSignature,
         context: &FrameContext<'_>,
     ) -> Result<DecodedFrame, MediaError> {
-        context.still(|| self.render(signature))
+        context.still(|| self.render(signature, context))
     }
 
-    fn render(&mut self, signature: &PathSignature) -> Result<Arc<VisualFrame>, MediaError> {
+    fn render(
+        &mut self,
+        signature: &PathSignature,
+        context: &FrameContext<'_>,
+    ) -> Result<Arc<VisualFrame>, MediaError> {
         let [start, end] =
             [signature.start, signature.end].map(|v| f64::from(f32::from_bits(v)) / 100.);
         let width = f32::from_bits(signature.stroke_width_px);
@@ -98,6 +102,7 @@ impl PathProducer {
             width: w,
             height: h,
         } = signature.size;
+        context.check_cancelled()?;
         let mut pixmap = Pixmap::new(w, h)
             .ok_or_else(|| MediaError::ResourceLimit("cannot allocate path texture".into()))?;
         let scale =
@@ -108,6 +113,7 @@ impl PathProducer {
             pixmap.fill_path(fill, &paint(signature.fill), FillRule::Winding, scale, None);
         }
         if signature.stroke[3] != 0 && width > 0. && start < end {
+            context.check_cancelled()?;
             let line = path.stroke(start, end);
             // Scale the centerline first so the pen stays round on a non-square item.
             if let Some(line) = line.and_then(|line| line.transform(scale)) {
@@ -126,6 +132,7 @@ impl PathProducer {
                 );
             }
         }
+        context.check_cancelled()?;
         Ok(Arc::new(svg::into_frame(pixmap)))
     }
 }

@@ -50,7 +50,7 @@ impl TextProducer {
         context.still(|| {
             self.rasterizer
                 .get_or_insert_with(|| Box::new(TextRasterizer::new()))
-                .render(signature)
+                .render(signature, context)
         })
     }
 }
@@ -68,12 +68,17 @@ impl TextRasterizer {
         }
     }
 
-    fn render(&mut self, signature: &TextSignature) -> Result<Arc<VisualFrame>, MediaError> {
-        let frame = Arc::new(raster::rasterize(
+    fn render(
+        &mut self,
+        signature: &TextSignature,
+        context: &FrameContext<'_>,
+    ) -> Result<Arc<VisualFrame>, MediaError> {
+        let frame = raster::rasterize(
             &mut self.font_system,
             &mut self.swash_cache,
             signature,
-        )?);
+            context,
+        );
         // Font-size animation creates a distinct raster for every glyph size.
         // Bound that cache separately from the completed text images.
         let mut remaining = GLYPH_CACHE_BYTES;
@@ -87,7 +92,7 @@ impl TextRasterizer {
             remaining -= bytes;
             true
         });
-        Ok(frame)
+        frame.map(Arc::new)
     }
 }
 

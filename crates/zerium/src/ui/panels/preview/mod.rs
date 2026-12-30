@@ -65,7 +65,66 @@ struct PreviewRequest {
     size: RenderSize,
 }
 
+/// Only one snapshot may be in flight. The editor holds the latest request.
+#[derive(Default)]
+enum PreviewWork {
+    #[default]
+    Idle,
+    Waiting(PreviewRequest),
+    Rendering(PendingFrame),
+}
+
+impl PreviewWork {
+    fn invalidate(&mut self) {
+        match self {
+            // Keep the renderer occupied until its completion callback runs.
+            Self::Rendering(job) => job.cancelled.store(true, Ordering::Release),
+            _ => *self = Self::Idle,
+        }
+    }
+
+    fn next_request(
+        &mut self,
+        editor: &TimelineEditor,
+        size: RenderSize,
+        scheduler: &PreviewFrameScheduler,
+        rendered: Option<RenderedFrame>,
+    ) -> Option<PreviewRequest> {
+        match std::mem::take(self) {
+            Self::Rendering(job) => {
+                if job.frame.size != size {
+                    job.cancelled.store(true, Ordering::Release);
+                }
+                *self = Self::Rendering(job);
+                return None;
+            }
+            // Finish this snapshot even if edits or playback advanced while waiting.
+            Self::Waiting(request) if request.size == size => {
+                if scheduler.waiting_for_inputs() {
+                    *self = Self::Waiting(request);
+                    return None;
+                }
+                return Some(request);
+            }
+            Self::Waiting(_) | Self::Idle => {}
+        }
+        let revision = editor.render_revision();
+        if rendered.is_some_and(|frame| frame.editor_revision == revision && frame.size == size)
+            && !scheduler.needs_redraw()
+        {
+            return None;
+        }
+        Some(PreviewRequest {
+            timeline: editor.preview_snapshot(),
+            time: editor.playhead_time(),
+            revision,
+            size,
+        })
+    }
+}
+
 struct PendingFrame {
+    frame: RenderedFrame,
     cancelled: Arc<AtomicBool>,
     _task: Task<()>,
 }
@@ -91,8 +150,7 @@ pub(crate) struct Preview {
     error: Option<SharedString>,
     frame_error: Option<SharedString>,
     rendered_frame: Option<RenderedFrame>,
-    waiting_inputs: Option<PreviewRequest>,
-    pending_frame: Option<PendingFrame>,
+    work: PreviewWork,
     editor_focus: gpui::FocusHandle,
     editor_drag: Option<PreviewEditorDrag>,
     editor_overlay_hidden: bool,
@@ -152,14 +210,11 @@ impl Preview {
                 return;
             }
             this.cancel_color_pick(window, cx);
-            if let Some(job) = &this.pending_frame {
-                job.cancelled.store(true, Ordering::Release);
-            }
+            this.work.invalidate();
             this.session_id = session_id;
             this.error = None;
             this.frame_error = None;
             this.rendered_frame = None;
-            this.waiting_inputs = None;
             this.editor_drag = None;
             this.audio_level_sampler.clear();
             this.frame_scheduler.reset();
@@ -226,8 +281,7 @@ impl Preview {
             error: None,
             frame_error: None,
             rendered_frame: None,
-            waiting_inputs: None,
-            pending_frame: None,
+            work: PreviewWork::Idle,
             editor_focus: cx.focus_handle(),
             editor_drag: None,
             editor_overlay_hidden: false,
@@ -316,13 +370,10 @@ impl Preview {
             self.cancel_color_pick(window, cx);
             self.image_task = None;
             self.frame_scheduler.set_uploader(None);
-            if let Some(job) = &self.pending_frame {
-                job.cancelled.store(true, Ordering::Release);
-            }
+            self.work.invalidate();
             self.render_runtime
                 .update(cx, |runtime, _| runtime.clear_preview_session());
             self.rendered_frame = None;
-            self.waiting_inputs = None;
             self.frame_error = None;
         }
         let Some(surface) = window
@@ -401,41 +452,18 @@ impl Preview {
         }
         let (width, height) = surface.size();
         let size = RenderSize { width, height };
-        if self.pending_frame.is_some() {
-            return;
-        }
         let editor = self.editor.read(cx);
-        let revision = editor.render_revision();
-        // A resized surface cannot present the old frame. Otherwise finish
-        // the current request even if edits or playback have advanced.
-        let request = match self.waiting_inputs.take() {
-            Some(request) if request.size == size => {
-                if self.frame_scheduler.waiting_for_inputs() {
-                    self.waiting_inputs = Some(request);
-                    return;
-                }
-                request
-            }
-            _ => {
-                if self.error.is_none()
-                    && self.rendered_frame.is_some_and(|rendered| {
-                        rendered.editor_revision == revision && rendered.size == size
-                    })
-                    && !self.frame_scheduler.needs_redraw()
-                {
-                    return;
-                }
-                PreviewRequest {
-                    timeline: editor.preview_snapshot(),
-                    time: editor.playhead_time(),
-                    revision,
-                    size,
-                }
-            }
+        let Some(request) = self.work.next_request(
+            editor,
+            size,
+            &self.frame_scheduler,
+            self.rendered_frame.filter(|_| self.error.is_none()),
+        ) else {
+            return;
         };
         // The final edit may already have notified us while we were waiting.
         // Ensure it gets a turn even when no more input events follow.
-        if request.revision != revision {
+        if request.revision != editor.render_revision() {
             self.request_next_frame(window, cx);
         }
         let (scene, playback) = match self.prepare_scene(&request, cx) {
@@ -449,7 +477,7 @@ impl Preview {
             }
         };
         if self.frame_scheduler.waiting_for_inputs() {
-            self.waiting_inputs = Some(request);
+            self.work = PreviewWork::Waiting(request);
             return;
         }
         let Some(renderer) = self.render_runtime.read(cx).preview_session() else {
@@ -467,7 +495,12 @@ impl Preview {
             self.render_sampled(scene, renderer, frame, cx);
             return;
         }
-        self.finish_render(frame, renderer.render_preview(&scene), cx);
+        let result = renderer.render_preview(&scene);
+        // A busy surface can skip submission even after the last edit.
+        if matches!(result, Ok(false)) {
+            self.request_next_frame(window, cx);
+        }
+        self.finish_render(frame, result, cx);
     }
 
     fn finish_render(
@@ -503,16 +536,17 @@ impl Preview {
                 .background_spawn(async move { renderer.render_preview(&scene) })
                 .await;
             let _ = preview.update(cx, |preview, cx| {
-                let Some(job) = preview.pending_frame.take() else {
+                let PreviewWork::Rendering(job) = std::mem::take(&mut preview.work) else {
                     return;
                 };
                 if !job.cancelled.load(Ordering::Acquire) {
-                    preview.finish_render(frame, result, cx);
+                    preview.finish_render(job.frame, result, cx);
                 }
                 cx.notify();
             });
         });
-        self.pending_frame = Some(PendingFrame {
+        self.work = PreviewWork::Rendering(PendingFrame {
+            frame,
             cancelled,
             _task: task,
         });

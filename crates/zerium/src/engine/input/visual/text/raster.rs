@@ -11,7 +11,7 @@ use crate::engine::{
     input::{MediaError, RasterSize, VisualFrame},
 };
 
-use super::TextSignature;
+use super::{FrameContext, TextSignature};
 
 struct ResolvedFont<'a> {
     id: Option<fontdb::ID>,
@@ -22,7 +22,9 @@ pub(super) fn rasterize(
     font_system: &mut FontSystem,
     swash_cache: &mut SwashCache,
     signature: &TextSignature,
+    context: &FrameContext<'_>,
 ) -> Result<VisualFrame, MediaError> {
+    context.check_cancelled()?;
     let [scale_x, scale_y] = signature.scale();
     let uniform_scale = scale_x.min(scale_y);
     let size @ RasterSize { width, height } = signature.size();
@@ -36,7 +38,9 @@ pub(super) fn rasterize(
         size,
         uniform_scale,
         &mut coverage,
-    );
+        context,
+    )?;
+    context.check_cancelled()?;
     // Allocate the shared frame directly to avoid copying the entire text box.
     let mut rgba: Arc<[u8]> = std::iter::repeat_n(0, pixel_count * 4).collect();
     if let Some(bounds) = bounds {
@@ -47,7 +51,8 @@ pub(super) fn rasterize(
             bounds,
             signature,
             uniform_scale,
-        );
+            context,
+        )?;
     }
     Ok(VisualFrame::rgba(width, height, rgba))
 }
@@ -67,7 +72,8 @@ fn glyph_coverage(
     size: RasterSize,
     uniform_scale: f32,
     coverage: &mut [u8],
-) -> Option<InkBounds> {
+    context: &FrameContext<'_>,
+) -> Result<Option<InkBounds>, MediaError> {
     let mut bounds = InkBounds {
         left: size.width as usize,
         top: size.height as usize,
@@ -101,6 +107,7 @@ fn glyph_coverage(
         .collect::<Vec<_>>();
     let attrs = &fonts[0].attrs;
     let font_runs = font_runs(font_system, &signature.content, &fonts, weight);
+    context.check_cancelled()?;
     let alignment = match signature.horizontal_alignment {
         1 => Align::Center,
         2 => Align::Right,
@@ -148,6 +155,7 @@ fn glyph_coverage(
     for run in buffer.layout_runs() {
         let baseline = run.line_y + offset_y;
         for glyph in run.glyphs {
+            context.check_cancelled()?;
             // LayoutGlyph::physical truncates the baseline. Quantize the final
             // position once, using Swash's upward-positive Y for the offset.
             let x = glyph.x + glyph.font_size * glyph.x_offset;
@@ -180,7 +188,7 @@ fn glyph_coverage(
             );
         }
     }
-    (bounds.right > 0).then_some(bounds)
+    Ok((bounds.right > 0).then_some(bounds))
 }
 
 fn font_family(name: &str) -> Family<'_> {
@@ -270,7 +278,9 @@ fn outline_from_distance(
     height: usize,
     origin: [usize; 2],
     radius: f32,
-) -> Vec<u8> {
+    context: &FrameContext<'_>,
+) -> Result<Vec<u8>, MediaError> {
+    context.check_cancelled()?;
     const INFINITY: f32 = 1.0e20;
     let mut distances = source
         .clone()
@@ -290,6 +300,7 @@ fn outline_from_distance(
     let mut boundaries = vec![0_f32; scratch_len + 1];
 
     for x in 0..width {
+        context.check_cancelled()?;
         for y in 0..height {
             line[y] = distances[y * width + x];
         }
@@ -305,6 +316,7 @@ fn outline_from_distance(
         }
     }
     for y in 0..height {
+        context.check_cancelled()?;
         let row = y * width..(y + 1) * width;
         line[..width].copy_from_slice(&distances[row.clone()]);
         distance_transform_1d(
@@ -316,7 +328,7 @@ fn outline_from_distance(
         );
     }
 
-    distances
+    Ok(distances
         .into_iter()
         .zip(source)
         .map(|(distance_squared, source_alpha)| {
@@ -324,7 +336,7 @@ fn outline_from_distance(
             let coverage = (radius + 1. - distance).clamp(0., 1.);
             ((coverage * 255.).round() as u8).max(source_alpha)
         })
-        .collect()
+        .collect())
 }
 
 fn distance_transform_1d(
@@ -385,7 +397,8 @@ fn colorize(
     bounds: InkBounds,
     signature: &TextSignature,
     scale: f32,
-) {
+    context: &FrameContext<'_>,
+) -> Result<(), MediaError> {
     let stride = size.width as usize;
     let color = signature.color;
     let outline_color = signature.outline_color;
@@ -401,12 +414,14 @@ fn colorize(
     let width = (bounds.right + pad).min(stride) - left;
     let height = (bounds.bottom + pad).min(size.height as usize) - top;
     let rows = (top..top + height).map(|y| y * stride + left);
-    let outline = (radius > 0.).then(|| {
-        let fill = rows
-            .clone()
-            .flat_map(|start| coverage[start..start + width].iter().copied());
-        outline_from_distance(fill, width, height, [left, top], radius)
-    });
+    let outline = (radius > 0.)
+        .then(|| {
+            let fill = rows
+                .clone()
+                .flat_map(|start| coverage[start..start + width].iter().copied());
+            outline_from_distance(fill, width, height, [left, top], radius, context)
+        })
+        .transpose()?;
 
     let blend = text_blender(color, outline_color);
     // A fill mask has only 256 possible values. With an outline, every
@@ -415,6 +430,7 @@ fn colorize(
     let palette: [[u8; 4]; 256] = std::array::from_fn(|i| blend(i as u8, base));
     let (rgba, _) = rgba.as_chunks_mut::<4>();
     for (y, start) in rows.enumerate() {
+        context.check_cancelled()?;
         let pixels = rgba[start..start + width].iter_mut();
         let fill = &coverage[start..start + width];
         if let Some(outline) = &outline {
@@ -432,6 +448,7 @@ fn colorize(
             }
         }
     }
+    Ok(())
 }
 
 fn text_blender(color: [f32; 4], outline_color: [f32; 4]) -> impl Fn(u8, u8) -> [u8; 4] {
