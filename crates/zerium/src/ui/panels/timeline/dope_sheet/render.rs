@@ -6,6 +6,7 @@ use gpui::{
 };
 use zerium_core::{project::ScalarAddress, time::Time};
 
+use super::STOP_HIT_WIDTH;
 use crate::ui::{
     components::{animation::animation_stop_marker, operation_hints::OperationHintExt as _},
     panels::timeline::{
@@ -69,11 +70,22 @@ pub(crate) fn animation_row(
                 .absolute()
                 .left(px(left))
                 .w(px(right - left))
-                .top(px(5.))
-                .bottom(px(5.))
-                .rounded_sm()
-                .bg(color.opacity(if selected { 0.25 } else { 0.08 }))
-                .hover(move |style| style.bg(color.opacity(if selected { 0.35 } else { 0.16 })))
+                .top_0()
+                .bottom_0()
+                .group("dope-segment")
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(px(5.))
+                        .bottom(px(5.))
+                        .rounded_sm()
+                        .bg(color.opacity(if selected { 0.25 } else { 0.08 }))
+                        .group_hover("dope-segment", |style| {
+                            style.bg(color.opacity(if selected { 0.35 } else { 0.16 }))
+                        }),
+                )
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
@@ -105,7 +117,7 @@ pub(crate) fn animation_row(
         }
         let time = clock.key_time_at(stop.frame());
         let x = state.viewport.x_at_time(time);
-        if x < -8. || x > state.viewport_width + 8. {
+        if x < -STOP_HIT_WIDTH / 2. || x > state.viewport_width + STOP_HIT_WIDTH / 2. {
             continue;
         }
         let fixed = index == 0 || index + 1 == track.stops().len();
@@ -220,9 +232,12 @@ fn stop_marker(
     let key = div()
         .id(("dope-stop", index))
         .absolute()
-        .left(px(x - 7.))
-        .top(px(LAYER_HEIGHT * 0.5 - 7.))
-        .size(px(14.))
+        .left(px(x - STOP_HIT_WIDTH / 2.))
+        .w(px(STOP_HIT_WIDTH))
+        .top_0()
+        .bottom_0()
+        .block_mouse_except_scroll()
+        .hover(|style| style.bg(state.colors.primary.opacity(0.16)))
         .flex()
         .items_center()
         .justify_center()

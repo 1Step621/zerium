@@ -252,6 +252,7 @@ fn pocket_row(
     let editor = editor.clone();
     div()
         .id(ElementId::from(item.id().get()))
+        .group(ItemFace::HOVER_GROUP)
         .cursor_grab()
         .flex_shrink_0()
         .child(face.render(cx.theme().colors))

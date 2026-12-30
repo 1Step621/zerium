@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 
-use gpui::{Bounds, Context, Pixels, point, px};
+use gpui::{Bounds, Context, Pixels, point, px, size};
 use zerium_core::{
     project::{ScalarAddress, animation::StopValueSource},
     time::Frame,
 };
 
+use super::STOP_HIT_WIDTH;
 use crate::{
     app::project::TimelineEditorEntityExt as _,
     ui::panels::{
@@ -76,7 +77,9 @@ impl Timeline {
                         px(self.viewport.x_at_time(clock.key_time_at(stop.frame()))),
                         px((row.index as f32 + 0.5) * LAYER_HEIGHT),
                     );
-                if bounds.contains(&position) {
+                let hitbox =
+                    Bounds::centered_at(position, size(px(STOP_HIT_WIDTH), px(LAYER_HEIGHT)));
+                if bounds.intersects(&hitbox) {
                     selection.keys.insert((address.clone(), index));
                 }
             }

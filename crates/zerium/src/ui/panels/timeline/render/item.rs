@@ -27,6 +27,7 @@ pub(crate) struct ItemFace {
 }
 
 impl ItemFace {
+    pub(crate) const HOVER_GROUP: &'static str = "item-face";
     const EDGE_WIDTH: f32 = 6.;
     const INSET: f32 = (LAYER_HEIGHT * 0.1).max(3.);
     pub(crate) const HEIGHT: f32 = (LAYER_HEIGHT - Self::INSET * 2.).max(16.);
@@ -84,6 +85,15 @@ impl ItemFace {
                 tint.opacity(if self.hidden { 0.16 } else { 0.4 })
             })
             .bg(colors.background.blend(tint.opacity(fill)))
+            .group_hover(Self::HOVER_GROUP, |style| {
+                style
+                    .bg(colors.background.blend(tint.opacity(fill + 0.1)))
+                    .border_color(if is_selected {
+                        tint
+                    } else {
+                        tint.opacity(if self.hidden { 0.4 } else { 0.8 })
+                    })
+            })
             .when(is_selected, |item| item.border_2())
             .text_sm()
             .text_color(foreground)
@@ -162,6 +172,7 @@ pub(crate) fn timeline_item(
     Some(
         div()
             .id((ElementId::from(item_id.get()), "timeline-item"))
+            .group(ItemFace::HOVER_GROUP)
             .absolute()
             .top_0()
             .bottom_0()
