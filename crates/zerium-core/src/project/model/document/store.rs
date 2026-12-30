@@ -60,6 +60,23 @@ impl TimelineDocument {
             .map(|id| self.items[id].item.as_ref())
     }
 
+    pub(crate) fn items_in_time_range(
+        &self,
+        layer: LayerId,
+        start: Time,
+        end: Time,
+    ) -> impl Iterator<Item = &TimelineItem> {
+        // Non-overlapping items are ordered by both start and end. Compare in
+        // time units so a partial frame at either viewport edge stays visible.
+        let ids = self.ids_on_layer(layer);
+        let at = |frame| Time::from_frame(frame, self.frame_rate);
+        let first = ids.partition_point(|id| at(self.items[id].item.end_exclusive()) <= start);
+        ids[first..]
+            .iter()
+            .map(|id| self.items[id].item.as_ref())
+            .take_while(move |item| start < end && at(item.start()) < end)
+    }
+
     pub(crate) fn item_at(&self, layer: LayerId, frame: Frame) -> Option<&TimelineItem> {
         let ids = self.ids_on_layer(layer);
         let index = ids.partition_point(|id| self.items[id].item.end_exclusive() <= frame);

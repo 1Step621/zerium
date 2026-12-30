@@ -236,17 +236,15 @@ pub(crate) fn layer_row(
     cx: &Context<Timeline>,
 ) -> Stateful<Div> {
     let layer_number = layer_index + 1;
-    let visible_range = state.viewport.visible_time_range(state.viewport_width);
+    let (start, end) = state.viewport.visible_time_range(state.viewport_width);
     let drop_x = state
         .drop_target
         .filter(|target| target.layer == LayerId::new(layer_index as u64))
         .map(|target| state.viewport.x_at_frame(target.start));
     let layer = LayerId::new(layer_index as u64);
     let editor = state.editor.read(cx);
-    let items = editor.items_on_layer(layer);
-    let has_animation = items
-        .iter()
-        .any(|item| state.selected_item_ids.contains(&item.id()) && item.has_animation());
+    let items = editor.items_in_time_range(layer, start, end);
+    let has_animation = state.animated_layers.contains(&layer);
 
     div()
         .id(("timeline-layer", layer_index))
@@ -268,11 +266,7 @@ pub(crate) fn layer_row(
                             state.colors.border.opacity(0.45),
                             state.colors.border.opacity(0.20),
                         ))
-                        .children(
-                            items
-                                .into_iter()
-                                .filter_map(|item| timeline_item(item, state, visible_range, cx)),
-                        )
+                        .children(items.filter_map(|item| timeline_item(item, state, cx)))
                         .when_some(drop_x, |this, drop_x| {
                             this.child(
                                 div()

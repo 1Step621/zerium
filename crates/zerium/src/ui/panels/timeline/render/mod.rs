@@ -50,7 +50,7 @@ pub(crate) struct LayerRenderState {
     pub(crate) viewport: TimelineViewport,
     pub(crate) viewport_width: f32,
     detached_items: Rc<HashSet<ItemId>>,
-    pub(crate) selected_item_ids: Rc<HashSet<ItemId>>,
+    animated_layers: Rc<HashSet<LayerId>>,
     pub(crate) hidden_layers: Rc<HashSet<LayerId>>,
     pub(crate) drop_target: Option<DropTarget>,
     pub(crate) grid: TimelineGrid,
@@ -101,12 +101,17 @@ impl Render for Timeline {
         let rows = self.rows.clone();
         let colors = cx.theme().colors;
         let viewport_width = self.track_viewport_width(window);
-        let (frame_rate, playhead, selected_item_ids, hidden_layers, active_scene_is_empty) = {
+        let (frame_rate, playhead, animated_layers, hidden_layers, active_scene_is_empty) = {
             let editor = self.editor.read(cx);
             (
                 editor.frame_rate(),
                 editor.playhead(),
-                Rc::new(editor.selected_item_ids().into_iter().collect()),
+                Rc::new(
+                    editor
+                        .selected_items()
+                        .filter_map(|(layer, item)| item.has_animation().then_some(layer))
+                        .collect(),
+                ),
                 Rc::new(editor.hidden_layer_ids().clone()),
                 editor.active_scene_id() != editor.main_scene_id()
                     && editor.active_scene().is_empty(),
@@ -114,13 +119,13 @@ impl Render for Timeline {
         };
         self.viewport.update_frame_rate(frame_rate);
         self.viewport.follow_playhead(playhead, viewport_width);
-        let grid = timeline_grid(
+        let (ticks, grid) = timeline_grid(
             self.viewport,
             viewport_width,
             frame_rate,
             self.editor.read(cx).beat_guide(),
         );
-        let ruler = self.ruler(colors, viewport_width, grid.ruler_ticks.clone(), cx);
+        let ruler = self.ruler(colors, viewport_width, ticks, cx);
         let row_state = LayerRenderState {
             editor: self.editor.clone(),
             expanded_layers: Rc::new(self.expanded_layers.clone()),
@@ -145,7 +150,7 @@ impl Render for Timeline {
             colors,
             viewport: self.viewport,
             viewport_width,
-            selected_item_ids,
+            animated_layers,
             detached_items: Rc::new(self.detached_items(cx).into_iter().collect()),
             hidden_layers,
             drop_target: self.drop_target,

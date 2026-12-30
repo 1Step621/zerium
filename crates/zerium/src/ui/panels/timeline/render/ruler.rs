@@ -5,8 +5,8 @@ use ::ui::{
     button::{Button, ButtonVariants as _},
 };
 use gpui::{
-    Bounds, Context, Div, Hsla, MouseButton, PathBuilder, Pixels, Window, canvas, div, point,
-    prelude::*, px,
+    Bounds, Context, Div, Hsla, MouseButton, Pixels, Window, canvas, div, fill, point, prelude::*,
+    px, size,
 };
 use rust_i18n::t;
 use zerium_core::{project::BeatGuide, time::FrameRate};
@@ -25,7 +25,6 @@ use crate::{
 
 #[derive(Clone)]
 pub(crate) struct TimelineGrid {
-    pub(crate) ruler_ticks: Rc<Vec<(String, f32)>>,
     pub(crate) beat_ticks: Rc<Vec<f32>>,
     pub(crate) frame_ticks: Rc<Vec<f32>>,
 }
@@ -37,7 +36,7 @@ impl Timeline {
         &self,
         colors: ThemeColor,
         viewport_width: f32,
-        ruler_ticks: Rc<Vec<(String, f32)>>,
+        ruler_ticks: Vec<(String, f32)>,
         cx: &mut Context<Self>,
     ) -> Div {
         let (active_scene_name, scenes, active_scene_id, can_select) = {
@@ -60,7 +59,6 @@ impl Timeline {
                 gpui::Modifiers::default(),
             )
         });
-        let ruler_ticks = ruler_ticks.as_ref().clone();
         let mut label_width = 0;
         let active_scene_label = active_scene_name
             .char_indices()
@@ -207,7 +205,7 @@ pub(crate) fn timeline_grid(
     viewport_width: f32,
     frame_rate: FrameRate,
     beat_guide: BeatGuide,
-) -> TimelineGrid {
+) -> (Vec<(String, f32)>, TimelineGrid) {
     let (start, end) = viewport.visible_time_range(viewport_width);
     let pixels_per_second = viewport.pixels_per_second();
     let positions = |grid: time_grid::Grid| {
@@ -224,18 +222,20 @@ pub(crate) fn timeline_grid(
             )
         })
         .collect();
-    TimelineGrid {
-        ruler_ticks: Rc::new(ruler_ticks),
-        beat_ticks: Rc::new(positions(time_grid::Grid::beats(
-            pixels_per_second,
-            beat_guide,
-            frame_rate,
-        ))),
-        frame_ticks: Rc::new(positions(time_grid::Grid::frames(
-            pixels_per_second,
-            frame_rate,
-        ))),
-    }
+    (
+        ruler_ticks,
+        TimelineGrid {
+            beat_ticks: Rc::new(positions(time_grid::Grid::beats(
+                pixels_per_second,
+                beat_guide,
+                frame_rate,
+            ))),
+            frame_ticks: Rc::new(positions(time_grid::Grid::frames(
+                pixels_per_second,
+                frame_rate,
+            ))),
+        },
+    )
 }
 
 fn paint_vertical_lines(
@@ -246,17 +246,16 @@ fn paint_vertical_lines(
 ) {
     let scale = window.scale_factor();
     let pixel = px(1. / scale);
-    let mut builder = PathBuilder::stroke(pixel);
+    // Pixel-aligned grid lines need no stroke tessellation.
     for tick_x in positions {
         if tick_x < -1. || tick_x > f32::from(bounds.size.width) + 1. {
             continue;
         }
-        let x = px(((f32::from(bounds.origin.x) + tick_x) * scale).floor() / scale) + pixel * 0.5;
-        builder.move_to(point(x, bounds.origin.y));
-        builder.line_to(point(x, bounds.origin.y + bounds.size.height));
-    }
-    if let Ok(path) = builder.build() {
-        window.paint_path(path, color);
+        let x = px(((f32::from(bounds.origin.x) + tick_x) * scale).floor() / scale);
+        window.paint_quad(fill(
+            Bounds::new(point(x, bounds.origin.y), size(pixel, bounds.size.height)),
+            color,
+        ));
     }
 }
 

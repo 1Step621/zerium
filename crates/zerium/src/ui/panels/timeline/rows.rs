@@ -10,11 +10,13 @@ use crate::ui::panels::{
 };
 use crate::ui::workspace::ItemDrag;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct TimelineRows {
     animations: Vec<AnimationRow>,
+    revision: Option<u64>,
 }
 
+#[derive(Clone)]
 pub(crate) struct AnimationRow {
     pub(crate) index: usize,
     pub(crate) layer: LayerId,
@@ -39,9 +41,7 @@ impl TimelineRow<'_> {
 impl TimelineRows {
     fn new(editor: &TimelineEditor, expanded: &HashSet<LayerId>) -> Self {
         let mut items = editor
-            .selected_item_ids()
-            .into_iter()
-            .filter_map(|id| Some((editor.item_layer(id)?, editor.item(id)?)))
+            .selected_items()
             .filter(|(layer, _)| expanded.contains(layer))
             .collect::<Vec<_>>();
         items.sort_by_key(|(layer, item)| (layer.get(), item.start(), item.id().get()));
@@ -64,7 +64,10 @@ impl TimelineRows {
                 });
             }
         }
-        Self { animations }
+        Self {
+            animations,
+            revision: Some(editor.project_revision()),
+        }
     }
 
     pub(crate) fn animations(&self) -> &[AnimationRow] {
@@ -131,14 +134,16 @@ impl Timeline {
             TimelineRows::default()
         } else {
             let selection = editor
-                .selected_item_ids()
-                .into_iter()
-                .filter_map(|id| editor.item_layer(id).map(|layer| (id, layer)))
+                .selected_items()
+                .map(|(layer, item)| (item.id(), layer))
                 .collect::<HashSet<_>>();
             if selection != self.last_item_selection {
                 self.expanded_layers
                     .extend(selection.iter().map(|(_, layer)| *layer));
                 self.last_item_selection = selection;
+            } else if self.rows.revision == Some(editor.project_revision()) {
+                // Scrolling and playhead changes leave the row layout intact.
+                return;
             }
             TimelineRows::new(editor, &self.expanded_layers)
         };
@@ -154,6 +159,7 @@ impl Timeline {
     }
 
     pub(crate) fn toggle_animation_rows(&mut self, layer: LayerId, cx: &mut Context<Self>) {
+        Rc::make_mut(&mut self.rows).revision = None;
         if !self.expanded_layers.remove(&layer) {
             self.expanded_layers.insert(layer);
         }

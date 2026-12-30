@@ -2,7 +2,6 @@ use gpui::{ClickEvent, Context, ElementId, MouseButton, div, prelude::*, px};
 use zerium_core::{
     plugin::ItemCategory,
     project::{ResizeEdge, ResizeMode, TimelineItem},
-    time::Time,
 };
 
 use crate::{
@@ -138,17 +137,9 @@ fn resize_hints() -> Vec<Hint> {
 pub(crate) fn timeline_item(
     item: &TimelineItem,
     state: &LayerRenderState,
-    visible_range: (Time, Time),
     cx: &Context<Timeline>,
 ) -> Option<gpui::AnyElement> {
-    let item_start = Time::from_frame(item.start(), state.viewport.frame_rate());
-    let item_end = Time::from_frame(item.end_exclusive(), state.viewport.frame_rate());
-    let (visible_start, visible_end) = visible_range;
-
-    if item_end <= visible_start
-        || item_start >= visible_end
-        || state.detached_items.contains(&item.id())
-    {
+    if state.detached_items.contains(&item.id()) {
         return None;
     }
 
@@ -156,9 +147,9 @@ pub(crate) fn timeline_item(
     let is_scene = item.scene_id().is_some();
     let editor = state.editor.read(cx);
     let face = ItemFace::new(editor, item);
-    let item_left = state.viewport.x_at_time(item_start);
+    let item_left = state.viewport.x_at_frame(item.start());
     let item_width = (item.duration().get() as f64 * state.viewport.pixels_per_frame()) as f32;
-    let is_selected = state.selected_item_ids.contains(&item_id);
+    let is_selected = editor.is_item_selected(item_id);
     let timeline = cx.entity();
     let context = editor.edit_context();
     Some(

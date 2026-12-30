@@ -15,13 +15,7 @@ impl Timeline {
     ) -> Option<impl IntoElement> {
         let editor = self.editor.read(cx);
         let mut ranges = Vec::new();
-        for id in editor.selected_item_ids() {
-            let Some(item) = editor.item(id) else {
-                continue;
-            };
-            let Some(source_layer) = editor.item_layer(id) else {
-                continue;
-            };
+        for (source_layer, item) in editor.selected_items() {
             for settings in editor.render_result_ranges(item) {
                 let Some((top, bottom)) = settings.layer_bounds(source_layer) else {
                     continue;

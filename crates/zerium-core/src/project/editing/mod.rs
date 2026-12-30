@@ -493,6 +493,13 @@ impl TimelineEditor {
     }
 
     /// The user's explicit selection in layer and start order, independent of playhead position.
+    /// Iterate the selection without allocating or imposing timeline order.
+    pub fn selected_items(&self) -> impl Iterator<Item = (LayerId, &TimelineItem)> {
+        self.selection
+            .iter()
+            .filter_map(|&id| Some((self.item_layer(id)?, self.item(id)?)))
+    }
+
     pub fn selected_item_ids(&self) -> Vec<ItemId> {
         let mut ids = self.selection.iter().copied().collect::<Vec<_>>();
         ids.sort_unstable_by_key(|id| {
@@ -527,6 +534,17 @@ impl TimelineEditor {
 
     pub fn items_on_layer(&self, layer: LayerId) -> Vec<&TimelineItem> {
         self.active_document().items_on_layer(layer).collect()
+    }
+
+    /// Items intersecting the half-open time interval, in playback order.
+    pub fn items_in_time_range(
+        &self,
+        layer: LayerId,
+        start: Time,
+        end: Time,
+    ) -> impl Iterator<Item = &TimelineItem> {
+        self.active_document()
+            .items_in_time_range(layer, start, end)
     }
 
     pub fn item_at(&self, layer: LayerId, frame: Frame) -> Option<&TimelineItem> {
