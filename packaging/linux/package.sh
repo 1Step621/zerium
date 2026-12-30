@@ -27,6 +27,10 @@ target/tools/linuxdeploy.AppImage --appimage-extract-and-run \
   --icon-file assets/zerium.png \
   --custom-apprun packaging/linux/AppRun
 
+# Velopack packs the existing AppDir without generating root icon files.
+cp assets/zerium.png "$appdir/.DirIcon"
+cp assets/zerium.png "$appdir/zerium.png"
+
 vpk pack --packId zerium --packTitle Zerium \
   --packVersion "$version" \
   --packDir "$appdir" --mainExe zerium --runtime linux-x64 \
