@@ -11,9 +11,10 @@ kurbo.workspace = true
 rhai.workspace = true
 naga.workspace = true
 num-rational.workspace = true
+num-traits.workspace = true
 rust-i18n.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 svgtypes.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

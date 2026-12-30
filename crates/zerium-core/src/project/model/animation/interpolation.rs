@@ -225,6 +225,21 @@ fn cubic(point_a: f32, point_b: f32, t: f32) -> f32 {
     3. * inverse.powi(2) * t * point_a + 3. * inverse * t.powi(2) * point_b + t.powi(3)
 }
 
+fn lerp<T: num_traits::Float>(from: T, to: T, progress: T) -> T {
+    if progress == T::zero() {
+        return from;
+    }
+    if progress == T::one() {
+        return to;
+    }
+    // Avoid overflow in the difference when the endpoints have opposite signs.
+    if from.is_sign_positive() != to.is_sign_positive() {
+        from * (T::one() - progress) + to * progress
+    } else {
+        from + (to - from) * progress
+    }
+}
+
 pub fn interpolate_scalar(
     from_value: &ScalarValue,
     to_value: &ScalarValue,
@@ -233,21 +248,13 @@ pub fn interpolate_scalar(
     if !progress.is_finite() {
         return None;
     }
-    let lerp = |from: f32, to: f32| {
-        if progress == 0. {
-            return from;
-        }
-        if progress == 1. {
-            return to;
-        }
-        if from.is_sign_positive() != to.is_sign_positive() {
-            from * (1. - progress) + to * progress
-        } else {
-            from + (to - from) * progress
-        }
-    };
     match (from_value, to_value) {
-        (ScalarValue::F32(from), ScalarValue::F32(to)) => Some(ScalarValue::F32(lerp(*from, *to))),
+        (ScalarValue::F64(from), ScalarValue::F64(to)) => {
+            Some(ScalarValue::F64(lerp(*from, *to, f64::from(progress))))
+        }
+        (ScalarValue::F32(from), ScalarValue::F32(to)) => {
+            Some(ScalarValue::F32(lerp(*from, *to, progress)))
+        }
         (ScalarValue::I32(from), ScalarValue::I32(to)) => {
             let progress = f64::from(progress);
             let value = f64::from(*from) + (f64::from(*to) - f64::from(*from)) * progress;
@@ -269,7 +276,7 @@ pub fn interpolate_scalar(
         )),
         (ScalarValue::Color(from), ScalarValue::Color(to)) => {
             Some(ScalarValue::Color(std::array::from_fn(|index| {
-                lerp(from[index], to[index])
+                lerp(from[index], to[index], progress)
             })))
         }
         _ => None,

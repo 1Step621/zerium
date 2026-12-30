@@ -63,6 +63,7 @@ impl NumericInputSpec {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NumericInput {
+    F64,
     F32,
     I32,
     U32,
@@ -73,7 +74,7 @@ impl NumericInput {
         let NumberInputEvent::Step { action, fine } = event;
         let step = step * if *fine { 0.1 } else { 1. };
         let step = match self {
-            Self::F32 => step,
+            Self::F32 | Self::F64 => step,
             Self::I32 | Self::U32 => step.max(1.),
         };
         match action {
@@ -83,7 +84,11 @@ impl NumericInput {
     }
 
     pub(crate) fn step(&self, float_step: f64) -> f64 {
-        if let Self::F32 = self { float_step } else { 1. }
+        if let Self::F32 | Self::F64 = self {
+            float_step
+        } else {
+            1.
+        }
     }
 
     pub(crate) fn format(&self, value: f64) -> String {
@@ -100,6 +105,7 @@ impl NumericInput {
             return None;
         }
         Some(match self {
+            Self::F64 => value,
             Self::F32 => f64::from(value as f32),
             Self::I32 => f64::from(value.round() as i32),
             Self::U32 => f64::from(value.round() as u32),
@@ -109,6 +115,7 @@ impl NumericInput {
     pub(crate) fn parse(&self, text: &str) -> Option<f64> {
         let text = text.trim();
         match self {
+            Self::F64 => self.normalize(text.parse().ok()?),
             Self::F32 => {
                 let value = text.parse::<f32>().ok()?;
                 value.is_finite().then_some(f64::from(value))
@@ -124,6 +131,7 @@ impl NumericInput {
 
     pub(crate) fn bounds(&self) -> (f64, f64) {
         match self {
+            Self::F64 => (f64::MIN, f64::MAX),
             Self::F32 => (f64::from(f32::MIN), f64::from(f32::MAX)),
             Self::I32 => (f64::from(i32::MIN), f64::from(i32::MAX)),
             Self::U32 => (0., f64::from(u32::MAX)),

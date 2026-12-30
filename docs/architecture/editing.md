@@ -162,15 +162,11 @@ identities from parent instances and scene paths.
 An item declares playback once, using ordinary property references. All its
 visual, audio, and effect media inputs share the resolved clock. Sequence inputs
 copy project FPS only when created, then preserve their authored source rate.
-Every item stores its start and positive duration in integer frames. Source FPS,
-source start, and playback speed edits preserve that interval and its animation
-timing; changing source FPS can select different images. Trimming explicitly
-changes duration and source start, while stretching changes duration and speed.
-Import initializes duration once from source metadata. A project FPS change
-converts every item's start and end to the new frame rate with the same rule.
-Project and scene files store these frame durations explicitly. Migration preserves
-legacy source-derived lengths and removes obsolete source-length overrides when
-their plugin no longer declares the property.
+Every item exposes a start and positive duration in integer frames. Media
+items keep the unrounded source span in an `f64` property. Import reads it once from
+source metadata. Changing playback speed preserves this span and updates the
+right edge and animation timing in one edit. Placement checks reject overlaps
+before publication. Source FPS and source start edits preserve clip length.
 
 ## Property contracts
 
@@ -622,7 +618,7 @@ split items in the selection. Other selected items stay selected. The batch is
 one atomic, undoable edit; interval boundaries are not split.
 
 All items store their start and duration in integer frames. Playback declarations
-reference ordinary source-start, speed, and EOF properties. `TimeMapping` resolves
+reference source start, source duration, speed and EOF properties. `TimeMapping` resolves
 the source start and speed; occupied timeline intervals are read directly from
 the item, without FPS or source-span reconstruction.
 
@@ -631,11 +627,14 @@ The available left extension is always rounded down to whole frames, without
 correcting for an authored `f32` source start. Rounding can leave one fewer frame
 available near the source origin. Applying a trim clamps a negative source start
 to zero without an `f32` equality exception.
-Stretching preserves the sampled source interval by changing speed in proportion
-to the old and new frame durations. These operations resize animation intervals
-as part of the same detached item edit. Ordinary speed and source-start property
-edits preserve clip length and animation timing. FPS changes retime every item's
-start and end with the same rational conversion; playback properties stay intact.
+Stretching divides the source span by the requested timeline duration to
+obtain the speed. Speed edits and project FPS changes divide the source span
+by the speed and round up to at least one frame. A whole-frame stretch survives
+rounding when the inverse calculation gives the same `f32` speed. Audio stops
+at the exact source span even when the last frame is only partially used.
+Zero speed freezes the source start and keeps the current frame duration.
+Resizing a frozen item preserves the source span for resumed playback.
+Frozen items and items without playback retime both endpoints on FPS changes.
 Scene expansion increases the stored frame duration while preserving speed.
 Imports initialize duration once from the named primary source; later metadata
 refreshes leave authored timing unchanged.
@@ -666,14 +665,20 @@ project identity. Loading checks item and effect IDs across all scenes and
 rejects nil and duplicate identities.
 Layer IDs remain numeric row positions. Scene lists place the main scene first,
 then sort by name; selections enumerate items by layer and start frame.
-Clipboard data uses a format marker. Versions 8 and 9 migrate their scalar rows
-to grouped properties. Versions 8–10 upgrade render-result offsets and versions
-8–11 convert built-in splines to paths for the current clipboard version 12.
-Clipboard payloads include their source FPS so placement and animation keys can be
-retimed when pasted into a project with another frame rate. Playback properties
-retain their source start and speed.
-Saving writes format version 15. Legacy project versions 1–14 and scene
-versions 10–14 remain readable. Since v12, an item's `properties` is saved as an
+Clipboard data uses the `zerium/timeline-items` marker and the current project
+`format_version`. Paste accepts only that format and version. It uses the source
+FPS to retime placement and animation keys while retaining the source start,
+source duration and playback speed.
+
+Saving writes format version 16. Legacy project versions 1–15 and scene
+versions 10–15 remain readable. The [source duration migration](../../crates/zerium-core/src/project/persistence/migration/v15_to_v16.rs)
+keeps a saved source span in the property named by `playback.source_duration`.
+When a legacy `f32` value matches a whole-frame boundary at its original
+precision, the migration restores that boundary. Fractional final frames keep
+their original span. Items with only a timeline interval derive their source
+span from the frame count, source FPS and playback speed.
+
+Since v12, an item's `properties` is saved as an
 object with `item` and `effects` groups, with each property holding elements
 in order. Each element holds its scalar states in component order.
  Projects through v9 migrate directly to grouped properties. Migration sets
@@ -682,10 +687,8 @@ in order. Each element holds its scalar states in component order.
  positions and combines values, tracks, and scene connections. Explicit empty
  arrays remain empty if the schema permits them; required arrays use
  schema defaults. Dangling element references are rejected.
- The row migration handles project and scene v10–11 and clipboard v8–9. It
- fills gaps for v10 documents and v8 clipboard data, and rejects gaps for
- v11 documents and v9 clipboard data. Completely omitted properties use schema
- defaults.
+ The row migration fills gaps in v10 projects and scenes and rejects gaps in
+ v11. Completely omitted properties use schema defaults.
 Version 13 keeps the grouped layout and replaces animated render-result start
 and end offsets with their first key's value. Track length is derived from the
 final key, and each key owns its outgoing interpolation.

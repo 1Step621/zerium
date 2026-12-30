@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ScalarValue {
     File(Option<PathBuf>),
+    F64(f64),
     F32(f32),
     I32(i32),
     U32(u32),
@@ -22,6 +23,7 @@ impl PartialEq for ScalarValue {
         match (self, other) {
             (Self::File(left), Self::File(right)) => left == right,
             // Scripts and shaders can distinguish negative zero from positive zero.
+            (Self::F64(left), Self::F64(right)) => left.to_bits() == right.to_bits(),
             (Self::F32(left), Self::F32(right)) => left.to_bits() == right.to_bits(),
             (Self::I32(left), Self::I32(right)) => left == right,
             (Self::U32(left), Self::U32(right)) | (Self::Enum(left), Self::Enum(right)) => {
@@ -42,6 +44,7 @@ impl PartialEq for ScalarValue {
 impl ScalarValue {
     pub fn as_number(&self) -> Option<f64> {
         match self {
+            Self::F64(value) => Some(*value),
             Self::F32(value) => Some(f64::from(*value)),
             Self::I32(value) => Some(f64::from(*value)),
             Self::U32(value) => Some(f64::from(*value)),

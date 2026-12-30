@@ -41,6 +41,7 @@ fn one() -> usize {
 fn parse_scalar(ty: &ScalarPropertyType, value: Value) -> Result<ScalarValue, serde_json::Error> {
     match ty {
         ScalarPropertyType::File => serde_json::from_value(value).map(ScalarValue::File),
+        ScalarPropertyType::F64 => serde_json::from_value(value).map(ScalarValue::F64),
         ScalarPropertyType::F32 => serde_json::from_value(value).map(ScalarValue::F32),
         ScalarPropertyType::I32 => serde_json::from_value(value).map(ScalarValue::I32),
         ScalarPropertyType::U32 => serde_json::from_value(value).map(ScalarValue::U32),
@@ -91,6 +92,7 @@ fn element_value(value: &[ScalarValue]) -> Result<Value, serde_json::Error> {
 fn plain_value(value: &ScalarValue) -> Result<Value, serde_json::Error> {
     match value {
         ScalarValue::File(value) => serde_json::to_value(value),
+        ScalarValue::F64(value) => serde_json::to_value(value),
         ScalarValue::F32(value) => serde_json::to_value(value),
         ScalarValue::I32(value) => serde_json::to_value(value),
         ScalarValue::U32(value) | ScalarValue::Enum(value) => serde_json::to_value(value),

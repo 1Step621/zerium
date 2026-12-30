@@ -129,12 +129,15 @@ impl AudioClip {
         } else {
             timing.speed()
         };
-        self.decoder.set_playback_rate(speed, pitch)?;
         let channels = usize::from(format.channels);
         let sample_count = sample_frames
             .checked_mul(channels)
             .ok_or_else(|| MediaError::External("Audio block is too large".into()))?;
         let mut output = vec![0.; sample_count];
+        if speed == 0. {
+            return Ok(output);
+        }
+        self.decoder.set_playback_rate(speed, pitch)?;
         let mut written = 0;
         while written < sample_frames {
             let local_sample_frame = start_sample_frame.saturating_add(Frame::new(written as u64));
@@ -158,6 +161,9 @@ impl AudioClip {
                 .min(until_source_end)
                 .min(until_item_end);
             let samples = self.decoder.decode_sample_frames(source_time, requested)?;
+            if source_time == Time::ZERO && samples.is_empty() {
+                break;
+            }
             let start = written * channels;
             output[start..start + samples.len()].copy_from_slice(&samples);
             written += requested;

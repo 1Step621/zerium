@@ -17,11 +17,23 @@ use crate::{
 pub struct ItemPlaybackSchema {
     pub source: MediaInputReference,
     pub source_start: String,
+    pub source_duration: String,
     pub playback_speed: String,
     pub end_behavior: String,
 }
 
 impl ItemPlaybackSchema {
+    pub(crate) fn span<V: Borrow<ScalarValue>>(
+        &self,
+        value: impl Fn(&str) -> Option<V>,
+    ) -> Result<Time, MediaPlaybackError> {
+        value(&self.source_duration)
+            .and_then(|v| v.borrow().as_number())
+            .and_then(Time::new)
+            .filter(|span| *span > Time::ZERO && span.to_duration().is_some())
+            .ok_or(MediaPlaybackError::InvalidSourceRange)
+    }
+
     pub(crate) fn mapping<V: Borrow<ScalarValue>>(
         &self,
         value: impl Fn(&str) -> Option<V>,
@@ -44,6 +56,7 @@ impl ItemPlaybackSchema {
         if item_duration <= Time::ZERO {
             return Err(MediaPlaybackError::InvalidSourceRange);
         }
+        self.span(&value)?;
         let end = match value(&self.end_behavior).and_then(|v| v.borrow().as_enum()) {
             Some(0) => MediaEndBehavior::Stop,
             Some(1) => MediaEndBehavior::Loop,
@@ -85,6 +98,15 @@ impl ItemPlaybackSchema {
                 },
             )?;
         }
+        references.check(
+            &self.source_duration,
+            "an f64 without animation or scene bindings",
+            |property| {
+                property.single_scalar().is_some_and(|scalar| {
+                    scalar.ty() == ScalarPropertyType::F64 && scalar.is_static()
+                })
+            },
+        )?;
         references.check(
             &self.end_behavior,
             "an enum [0, 1, 2] without animation or scene bindings",

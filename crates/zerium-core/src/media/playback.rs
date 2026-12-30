@@ -61,6 +61,16 @@ impl MediaPlayback {
         }
     }
 
+    /// Audio sample boundaries can fall inside the last occupied video frame.
+    pub(crate) fn limit_to_source_span(mut self, span: Option<Time>) -> Self {
+        if let Some(span) = span
+            && self.speed() > 0.
+        {
+            self.item_duration = self.item_duration.min(span / self.speed());
+        }
+        self
+    }
+
     pub fn item_duration(self) -> Time {
         self.item_duration
     }

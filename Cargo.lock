@@ -9495,6 +9495,7 @@ dependencies = [
  "kurbo",
  "naga",
  "num-rational",
+ "num-traits",
  "rhai",
  "rust-i18n",
  "serde",

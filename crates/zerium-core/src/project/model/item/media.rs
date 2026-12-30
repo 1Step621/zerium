@@ -94,8 +94,8 @@ impl TimelineItem {
                 PropertyCoord::SINGLE,
                 ScalarValue::F32(0.),
             )?;
-            let speed = item.source_mapping().expect("validated playback").speed();
-            item.duration = rate.duration_in_frames(duration / speed);
+            item.set_source_duration(duration)?;
+            item.update_playback_duration(rate)?;
         }
 
         let dimensions = assets.iter().find_map(|asset| asset.kind.dimensions());

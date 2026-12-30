@@ -117,7 +117,7 @@ impl ResizeEdge {
                 }
             }
             ResizeMode::Stretch => {
-                if let Some((minimum, maximum)) = item.stretch_duration_bounds() {
+                if let Some((minimum, maximum)) = item.stretch_duration_bounds(frame_rate) {
                     let duration = item.duration();
                     let (min_delta, max_delta) = match self {
                         Self::Left => (duration - maximum, duration - minimum),

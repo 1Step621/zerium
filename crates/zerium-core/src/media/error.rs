@@ -4,7 +4,11 @@ use thiserror::Error;
 /// Invalid source timing or playback properties.
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum MediaPlaybackError {
-    #[error("Playback speed must be between 25% and 400%")]
+    #[error(
+        "Playback speed must be between {}× and {}×",
+        super::TimeMapping::MIN_SPEED,
+        super::TimeMapping::MAX_SPEED
+    )]
     InvalidSpeed,
     #[error("Source interval must have a finite nonnegative start and a finite positive duration")]
     InvalidSourceRange,

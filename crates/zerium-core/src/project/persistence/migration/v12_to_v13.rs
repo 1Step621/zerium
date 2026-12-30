@@ -36,10 +36,7 @@ struct CaptureItem {
     properties: StoredProperties,
 }
 
-pub(super) fn items(
-    items: Option<&mut Value>,
-    plugins: &PluginRegistry,
-) -> Result<(), ProjectError> {
+fn items(items: Option<&mut Value>, plugins: &PluginRegistry) -> Result<(), ProjectError> {
     for item in entries(items, "items")? {
         let fields = item
             .as_object_mut()

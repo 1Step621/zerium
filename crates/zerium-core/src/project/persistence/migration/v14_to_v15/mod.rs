@@ -47,7 +47,7 @@ pub(super) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError>
     Ok(())
 }
 
-pub(super) fn items(items: Option<&mut Value>) -> Result<(), ProjectError> {
+fn items(items: Option<&mut Value>) -> Result<(), ProjectError> {
     for item in entries(items, "items")? {
         let kind = ProjectItemKind::deserialize(&item["kind"]).map_err(invalid_format)?;
         let replace = is_spline_item(&kind);

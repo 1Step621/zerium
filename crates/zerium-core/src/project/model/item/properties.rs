@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 use crate::{
     project::{
         ArrayEdit, EffectInstanceId, PropertyAddress, Scalar, ScalarAddress, SceneVariable,
-        SceneVariableEditError, TimelineItem,
+        SceneVariableEditError, TimelineEditError, TimelineItem,
         animation::{AnimationTiming, ScalarTrack},
         model::{
             SceneDefinitions,
@@ -13,6 +13,7 @@ use crate::{
         },
     },
     property::{PropertyError, PropertySchema, ScalarSchema, ScalarValue},
+    time::FrameRate,
 };
 
 impl TimelineItem {
@@ -109,9 +110,25 @@ impl TimelineItem {
         address: &ScalarAddress,
         schema: &PropertySchema,
         value: ScalarValue,
-    ) -> Result<(), PropertyError> {
-        self.property_values_mut(address.property())?
-            .set_constant(schema, address.coord(), value)
+        rate: FrameRate,
+    ) -> Result<(), TimelineEditError> {
+        self.property_values_mut(address.property())?.set_constant(
+            schema,
+            address.coord(),
+            value,
+        )?;
+        if address.effect_id().is_none()
+            && self
+                .schema()
+                .and_then(|schema| schema.playback())
+                .is_some_and(|playback| {
+                    let id = address.property().property_id();
+                    playback.playback_speed == id || playback.source_duration == id
+                })
+        {
+            self.update_playback_duration(rate)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn edit_array(

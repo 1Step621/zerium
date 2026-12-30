@@ -9,7 +9,7 @@ use crate::{
     property::{ScalarPropertyType, SchemaError},
 };
 
-fn is_one(value: &f32) -> bool {
+fn is_one(value: &f64) -> bool {
     *value == 1.
 }
 
@@ -41,9 +41,9 @@ pub struct PropertyUi {
     #[serde(skip_serializing_if = "String::is_empty")]
     unit: String,
     #[serde(skip_serializing_if = "is_one")]
-    step: f32,
+    step: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    drag_step: Option<f32>,
+    drag_step: Option<f64>,
     #[serde(skip_serializing_if = "TextEditor::is_default")]
     editor: TextEditor,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -101,11 +101,11 @@ impl PropertyUi {
         &self.unit
     }
 
-    pub const fn step(&self) -> f32 {
+    pub const fn step(&self) -> f64 {
         self.step
     }
 
-    pub const fn drag_step(&self) -> Option<f32> {
+    pub const fn drag_step(&self) -> Option<f64> {
         self.drag_step
     }
 

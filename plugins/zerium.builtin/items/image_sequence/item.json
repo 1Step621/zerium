@@ -232,6 +232,20 @@
       "ui": { "unit": "s", "step": 0.1, "drag_step": 0.01 }
     },
     {
+      "id": "source_duration",
+      "label": {
+        "ja-JP": "使用時間",
+        "en-US": "Source duration",
+        "zh-CN": "素材使用时长",
+        "ru-RU": "Длительность фрагмента"
+      },
+      "type": "f64",
+      "default": 5,
+      "scene_bindable": false,
+      "constraints": { "min": 0 },
+      "ui": { "unit": "s", "step": 0.01, "drag_step": 0.01 }
+    },
+    {
       "id": "playback_speed",
       "label": {
         "ja-JP": "再生速度",
@@ -242,7 +256,7 @@
       "type": "f32",
       "default": 1,
       "scene_bindable": false,
-      "constraints": { "min": 0.25, "max": 4 },
+      "constraints": { "min": 0, "max": 1000 },
       "ui": { "unit": "×", "step": 0.01, "drag_step": 0.01 }
     },
     {
@@ -321,6 +335,7 @@
       "id": "source"
     },
     "source_start": "source_start",
+    "source_duration": "source_duration",
     "playback_speed": "playback_speed",
     "end_behavior": "end_behavior"
   }

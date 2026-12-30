@@ -145,9 +145,10 @@ Write array defaults as [ordered elements](properties.md#arrays) and update boun
 scripts to use [coordinate-based property reads](rendering.md#render-surfaces-and-bounds).
 Replace `()` in either coordinate with `0`.
 
-Playback declarations now omit `source_duration`. Each timeline item stores
-its clip length, which is preserved when speed changes. Remove the old playback
-reference and any unused source-length property.
+Items with [playback](inputs.md#playback-and-audio) must declare a `source_duration`
+reference to a positive `f64` property in seconds. Give it a default such as
+`5`, set `scene_bindable` to `false` and omit `animatable`. Zerium updates the
+timeline length when the source duration or playback speed changes.
 
 Project-file migrations preserve old playback timing for the bundled video,
 audio, and image-sequence items. Old projects using custom playback declarations

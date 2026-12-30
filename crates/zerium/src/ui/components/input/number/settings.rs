@@ -75,7 +75,7 @@ impl SettingsNumberInput {
     fn set_number(&mut self, value: f64, window: &mut Window, cx: &mut Context<Self>) {
         let (min, max) = self.bounds;
         let value = match self.number {
-            NumericInput::F32 => value,
+            NumericInput::F32 | NumericInput::F64 => value,
             NumericInput::I32 | NumericInput::U32 => snap_to_step(value, self.step),
         };
         let Some(text) = self

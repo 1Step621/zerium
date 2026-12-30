@@ -82,9 +82,10 @@
     "itemPlayback": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["source", "source_start", "playback_speed", "end_behavior"],
+      "required": ["source", "source_start", "source_duration", "playback_speed", "end_behavior"],
       "properties": {
         "source_start": { "$ref": "#/$defs/wgslId" },
+        "source_duration": { "$ref": "#/$defs/wgslId" },
         "playback_speed": { "$ref": "#/$defs/wgslId" },
         "end_behavior": { "$ref": "#/$defs/wgslId" },
         "source": {
@@ -515,6 +516,14 @@
               "type": "object",
               "required": ["type", "default"],
               "properties": {
+                "type": { "const": "f64" },
+                "default": { "type": "number" }
+              }
+            },
+            {
+              "type": "object",
+              "required": ["type", "default"],
+              "properties": {
                 "type": { "const": "i32" },
                 "default": {
                   "type": "integer",
@@ -767,11 +776,11 @@
       "type": "object",
       "allOf": [
         {
-          "if": { "properties": { "type": { "enum": ["f32", "i32", "u32"] } } },
+          "if": { "properties": { "type": { "enum": ["f32", "f64", "i32", "u32"] } } },
           "else": { "properties": { "constraints": false } }
         },
         {
-          "if": { "properties": { "type": { "enum": ["f32", "i32", "u32", "color", "path"] } } },
+          "if": { "properties": { "type": { "enum": ["f32", "f64", "i32", "u32", "color", "path"] } } },
           "else": { "properties": { "animatable": false } }
         },
         {

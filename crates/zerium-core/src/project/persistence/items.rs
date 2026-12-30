@@ -233,7 +233,7 @@ impl ProjectItem {
             start: self.start,
             duration: self.duration,
         };
-        let item = TimelineItem::from_project(
+        TimelineItem::from_project(
             interval,
             self.hidden,
             self.blend_mode,
@@ -245,8 +245,7 @@ impl ProjectItem {
         .map_err(|source| ProjectError::Edit {
             context: "Invalid item playback",
             source,
-        })?;
-        Ok(item)
+        })
     }
 }
 

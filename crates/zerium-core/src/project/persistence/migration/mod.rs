@@ -1,9 +1,10 @@
-//! Convert old documents and clipboard data to the current representation.
+//! Convert old project and scene files to the current representation.
 mod ordinals_to_v12;
 mod rows_to_v12;
 mod v12_to_v13;
 mod v13_to_v14;
 mod v14_to_v15;
+mod v15_to_v16;
 mod v1_to_v2;
 mod v2_to_v5;
 mod v4_to_v5;
@@ -14,22 +15,16 @@ mod v8_to_v9;
 
 pub use v14_to_v15::migrate_spline_defaults;
 
-use std::collections::HashMap;
-
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::{
     plugin::PluginRegistry,
-    project::{
-        SceneId,
-        persistence::{
-            CurrentJson, DocumentKind, FORMAT_VERSION, ProjectError,
-            clipboard::{TIMELINE_CLIPBOARD_FORMAT, invalid_clipboard},
-            invalid_format,
-        },
+    project::persistence::{
+        CurrentJson, DocumentKind, FORMAT_VERSION, ProjectError, invalid_format,
     },
     property::{PropertySchema, ScalarValue},
+    time::FrameRate,
 };
 
 pub(super) fn document<'a>(
@@ -69,40 +64,6 @@ pub(super) fn document<'a>(
     Ok((kind, CurrentJson::Value(Value::Object(migration.file))))
 }
 
-pub(super) fn clipboard<'a>(
-    source: &'a str,
-    plugins: &PluginRegistry,
-    arguments: &HashMap<SceneId, Vec<PropertySchema>>,
-) -> Result<CurrentJson<'a>, ProjectError> {
-    #[derive(Deserialize)]
-    struct Header {
-        format: String,
-    }
-
-    let header: Header = serde_json::from_str(source).map_err(invalid_clipboard)?;
-    let policy = match header.format.as_str() {
-        TIMELINE_CLIPBOARD_FORMAT => return Ok(CurrentJson::Text(source)),
-        "zerium/timeline-items/v11" | "zerium/timeline-items/v10" => None,
-        "zerium/timeline-items/v9" => Some(rows_to_v12::RowPolicy::Complete),
-        "zerium/timeline-items/v8" => Some(rows_to_v12::RowPolicy::RepairGaps),
-        _ => {
-            return Err(ProjectError::UnsupportedFormat(
-                "Unsupported clipboard format".into(),
-            ));
-        }
-    };
-    let mut file: Map<String, Value> = serde_json::from_str(source).map_err(invalid_clipboard)?;
-    if let Some(policy) = policy {
-        rows_to_v12::items(file.get_mut("items"), plugins, arguments, policy)?;
-    }
-    if header.format != "zerium/timeline-items/v11" {
-        v12_to_v13::items(file.get_mut("items"), plugins)?;
-    }
-    v14_to_v15::items(file.get_mut("items"))?;
-    file.insert("format".into(), Value::from(TIMELINE_CLIPBOARD_FORMAT));
-    Ok(CurrentJson::Value(Value::Object(file)))
-}
-
 fn element_defaults(schema: &PropertySchema, element: usize) -> Vec<ScalarValue> {
     if let Some(initial) = schema
         .initial_array()
@@ -115,6 +76,16 @@ fn element_defaults(schema: &PropertySchema, element: usize) -> Vec<ScalarValue>
         .iter()
         .map(|scalar| scalar.default_value())
         .collect()
+}
+
+fn frame_rate(file: &Map<String, Value>) -> Result<FrameRate, ProjectError> {
+    let [numerator, denominator] = <[u32; 2]>::deserialize(
+        file.get("frame_rate")
+            .ok_or_else(|| ProjectError::InvalidData("Missing frame rate".into()))?,
+    )
+    .map_err(invalid_format)?;
+    FrameRate::new(numerator, denominator)
+        .ok_or_else(|| ProjectError::InvalidData("Invalid frame rate".into()))
 }
 
 fn entries<'a>(value: Option<&'a mut Value>, field: &str) -> Result<&'a mut [Value], ProjectError> {
@@ -151,6 +122,7 @@ impl Migration<'_> {
             12 => (13, v12_to_v13::migrate),
             13 => (14, v13_to_v14::migrate),
             14 => (15, v14_to_v15::migrate),
+            15 => (16, v15_to_v16::migrate),
             version => return Err(unsupported_version(version)),
         })
     }

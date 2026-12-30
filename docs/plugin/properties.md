@@ -7,11 +7,16 @@
 Properties appear in declaration order. Inputs and editor features reference
 their IDs; shaders use the generated [property interface](rendering.md#property-access).
 
-Scalar types are `f32`, `i32`, `u32`, `bool`, `color`, `string`, `path`, `file`, and finite
+Scalar types are `f32`, `f64`, `i32`, `u32`, `bool`, `color`, `string`, `path`, `file`, and finite
 `enum` choices. A scalar declares its type, plain default, and editing settings.
 A property declares either a scalar with `type` and `default` or a `tuple` of
 2–64 scalar declarations. Either form can have an `array` block. Tuple
 components are always scalars.
+
+Use `f64` for double-precision values such as the source duration. The
+inspector, project files and scripts preserve this precision. Shader property
+blocks omit `f64` components. An ordinary `f64` property supports animation.
+A property referenced by `playback.source_duration` must be static.
 
 ```json
 {
@@ -29,9 +34,9 @@ including those inside tuples and arrays.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `animatable` | `false` | Available on numbers, colors, and paths |
+| `animatable` | `false` | Available on `f32`, `f64`, `i32`, `u32`, colors and paths |
 | `scene_bindable` | `true` | Allow connections to scene variables |
-| `constraints` | Unrestricted | `min` and `max` for `f32`, `i32`, and `u32` defaults, edits, loaded values, and animation keys |
+| `constraints` | Unrestricted | `min` and `max` for `f32`, `f64`, `i32`, and `u32` defaults, edits, loaded values, and animation keys |
 | `ui` | Scalar defaults | Labels, units, steps, and editor hints |
 
 Units are shared by projects, shaders, and controls. `ui.step` sets the button
@@ -49,7 +54,7 @@ only. Property IDs, component order, and shader field names can stay the same.
   `element` up to the property and remove the array type tag. Convert any
   tuple there using the same rule.
 - Omit `animatable` on file, string, boolean, and enum scalars. Only
-  `f32`, `i32`, and `u32` accept `constraints`.
+  `f32`, `f64`, `i32`, and `u32` accept `constraints`.
 
 ### Arrays
 

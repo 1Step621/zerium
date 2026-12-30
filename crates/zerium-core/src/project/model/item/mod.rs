@@ -2,6 +2,7 @@ mod blend_mode;
 mod effect;
 mod media;
 mod properties;
+mod timing;
 
 use std::sync::Arc;
 
@@ -13,12 +14,11 @@ use crate::{
         PropertyOverride, ResizeMode, SceneDefinition, TimelineEditError,
         animation::{AnimationClock, RepeatMode, ScalarTrack},
         model::{
-            EffectInstanceId, ItemId, ProjectSettingsError, SceneDefinitions, SceneId,
+            EffectInstanceId, ItemId, SceneDefinitions, SceneId,
             properties::{PropertyValues, Scalar},
-            retime_frame,
         },
     },
-    property::{PropertyCoord, ScalarValue},
+    property::ScalarValue,
     time::{Frame, FrameRate, Time},
 };
 
@@ -27,7 +27,7 @@ const DEFAULT_ITEM_DURATION: Time = Time::new(5.).unwrap();
 /// Placement and property overrides for a new item.
 pub struct ItemCreation {
     pub start: Frame,
-    /// Omission uses the default placement length (five seconds).
+    /// Omission uses the playback properties, falling back to five seconds.
     pub duration: Option<Frame>,
     pub overrides: Vec<PropertyOverride>,
 }
@@ -61,6 +61,7 @@ pub struct TimelineItem {
     id: ItemId,
     hidden: bool,
     start: Frame,
+    // Cached timeline extent for indexing. Frozen and non-media items own it directly.
     duration: Frame,
     blend_mode: BlendMode,
     kind: TimelineItemKind,
@@ -105,10 +106,6 @@ impl TimelineItem {
 
     pub(crate) fn set_blend_mode(&mut self, mode: BlendMode) {
         self.blend_mode = mode;
-    }
-
-    pub(crate) fn extend_duration(&mut self, extra: Frame) {
-        self.duration = self.duration.saturating_add(extra).max(Frame::ONE);
     }
 
     pub(crate) fn properties(&self) -> &PropertyValues {
@@ -198,13 +195,12 @@ impl TimelineItem {
             frame_rate,
             overrides,
         )?;
-        let duration =
-            duration.unwrap_or_else(|| frame_rate.duration_in_frames(DEFAULT_ITEM_DURATION));
-        let item = Self {
+        let mut item = Self {
             id: ItemId::new(),
             hidden: false,
             start,
-            duration,
+            duration: duration
+                .unwrap_or_else(|| frame_rate.duration_in_frames(DEFAULT_ITEM_DURATION)),
             blend_mode: BlendMode::Normal,
             kind: TimelineItemKind::Plugin {
                 plugin_id: plugin_id.to_owned(),
@@ -213,6 +209,14 @@ impl TimelineItem {
             properties,
             effects: Vec::new(),
         };
+        if let Some(duration) = duration
+            && let Some(mapping) = item.source_mapping()
+            && mapping.speed() > 0.
+        {
+            item.set_source_duration(Time::from_frame(duration, frame_rate) * mapping.speed())?;
+        } else {
+            item.update_playback_duration(frame_rate)?;
+        }
         item.validate_playback(frame_rate)?;
         Ok(item)
     }
@@ -334,114 +338,11 @@ impl TimelineItem {
     ) -> Result<(), crate::project::TimelineEditError> {
         Self::validate_interval(self.start, self.duration)?;
         self.try_playback(rate)?;
-        Ok(())
-    }
-
-    fn source_speed_bounds(&self) -> (f64, f64) {
-        let (min, max) = self
-            .schema()
-            .and_then(|schema| schema.property(&schema.playback()?.playback_speed))
-            .and_then(|property| {
-                let scalar = property.single_scalar()?;
-                scalar.constraints().bounds(&scalar.ty())
-            })
-            .unwrap_or((TimeMapping::MIN_SPEED, TimeMapping::MAX_SPEED));
-        (
-            min.max(TimeMapping::MIN_SPEED),
-            max.min(TimeMapping::MAX_SPEED),
-        )
-    }
-
-    pub(crate) fn left_extension(&self, rate: FrameRate) -> Option<Frame> {
-        let mapping = self.source_mapping()?;
-        let extension = mapping.source_offset() / mapping.speed();
-        Some(Frame::new(extension.frames(rate).floor() as i128))
-    }
-
-    pub(crate) fn stretch_duration_bounds(&self) -> Option<(Frame, Frame)> {
-        let span = self.duration.get() as f64 * self.source_mapping()?.speed();
-        let (min, max) = self.source_speed_bounds();
-        Some((
-            Frame::new((span / max).ceil() as i128),
-            Frame::new((span / min).floor() as i128),
-        ))
+        self.validate_source_duration(rate)
     }
 
     pub(crate) fn move_to(&mut self, start: Frame) {
         self.start = start;
-    }
-
-    fn write_source_mapping(&mut self, mapping: TimeMapping) -> Option<()> {
-        let schema = self.schema_arc()?.clone();
-        let playback = schema.playback()?;
-        let values = [
-            (&playback.source_start, mapping.source_offset().get()),
-            (&playback.playback_speed, mapping.speed()),
-        ]
-        .map(|(id, value)| {
-            let property = schema.property(id).expect("validated playback property");
-            (
-                property,
-                PropertyCoord::SINGLE,
-                ScalarValue::F32(value as f32),
-            )
-        });
-        self.properties.set_constants(values).ok()
-    }
-
-    pub(crate) fn resize_to(
-        &mut self,
-        start: Frame,
-        duration: Frame,
-        mode: ResizeMode,
-        rate: FrameRate,
-    ) -> Option<()> {
-        Self::validate_interval(start, duration).ok()?;
-        let old_start = self.start;
-        let old_duration = self.duration();
-        if let Some(mapping) = self.source_mapping() {
-            let (offset, speed) = match mode {
-                ResizeMode::Stretch => (
-                    mapping.source_offset(),
-                    (mapping.speed() * old_duration.get() as f64 / duration.get() as f64) as f32,
-                ),
-                ResizeMode::Trim => (
-                    (mapping.source_offset()
-                        + Time::from_frame(start - old_start, rate) * mapping.speed())
-                    .max(Time::ZERO),
-                    mapping.speed() as f32,
-                ),
-            };
-            self.write_source_mapping(TimeMapping::new(offset, speed).ok()?)?;
-        }
-        self.duration = duration;
-        self.start = start;
-        self.resize_animations(old_start, old_duration, mode);
-        Some(())
-    }
-
-    pub(crate) fn retimed(
-        &self,
-        previous_rate: FrameRate,
-        frame_rate: FrameRate,
-    ) -> Result<Self, ProjectSettingsError> {
-        let start = retime_frame(self.start(), previous_rate, frame_rate)?;
-        let previous_duration = self.duration();
-        let end = retime_frame(self.end_exclusive(), previous_rate, frame_rate)?;
-        let duration = end
-            .checked_sub(start)
-            .filter(|duration| *duration > Frame::ZERO)
-            .ok_or(ProjectSettingsError::ItemBelowFrame { item_id: self.id })?;
-        let mut item = self.clone();
-        item.start = start;
-        item.duration = duration;
-        item.resize_animations(self.start, previous_duration, ResizeMode::Stretch);
-        item.validate_playback(frame_rate)
-            .map_err(|error| ProjectSettingsError::InvalidItem {
-                item_id: self.id,
-                source: Box::new(error),
-            })?;
-        Ok(item)
     }
 
     fn resize_animations(

@@ -1,5 +1,5 @@
 //! Timeline clipboard encoding using the same checked item representation as project files.
-use std::{collections::HashMap, path::Path};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -7,15 +7,14 @@ use crate::{
     project::{
         ItemId, LayerId, TimelineDocument, TimelineEditor, TimelineItem,
         persistence::{
-            ProjectError,
+            FORMAT_VERSION, ProjectError,
             items::{ItemLoader, ProjectItem, capture_items},
-            migration,
         },
     },
     time::FrameRate,
 };
 
-pub(super) const TIMELINE_CLIPBOARD_FORMAT: &str = "zerium/timeline-items/v12";
+const TIMELINE_CLIPBOARD_FORMAT: &str = "zerium/timeline-items";
 
 pub fn encode_timeline_clipboard(
     ids: &[ItemId],
@@ -32,6 +31,7 @@ pub fn encode_timeline_clipboard(
     items.sort_unstable_by_key(|(layer, item)| (layer.get(), item.start(), item.id()));
     let file = TimelineClipboardFile {
         format: TIMELINE_CLIPBOARD_FORMAT.to_owned(),
+        format_version: FORMAT_VERSION,
         frame_rate: [
             editor.frame_rate().numerator(),
             editor.frame_rate().denominator(),
@@ -48,7 +48,17 @@ pub fn decode_timeline_clipboard(
     source: &str,
     editor: &TimelineEditor,
 ) -> Result<Vec<(LayerId, TimelineItem)>, ProjectError> {
-    let scene_schemas = editor
+    let file: TimelineClipboardFile = serde_json::from_str(source).map_err(invalid_clipboard)?;
+    if file.format != TIMELINE_CLIPBOARD_FORMAT || file.format_version != FORMAT_VERSION {
+        return Err(ProjectError::UnsupportedFormat(
+            "Unsupported clipboard format".into(),
+        ));
+    }
+    let [numerator, denominator] = file.frame_rate;
+    let source_rate = FrameRate::new(numerator, denominator)
+        .ok_or_else(|| ProjectError::InvalidData("Invalid clipboard frame rate".into()))?;
+    let mut loader = ItemLoader::default();
+    loader.schemas = editor
         .scenes()
         .into_iter()
         .map(|scene| {
@@ -61,16 +71,7 @@ pub fn decode_timeline_clipboard(
                     .collect::<Vec<_>>(),
             )
         })
-        .collect::<HashMap<_, _>>();
-    let file: TimelineClipboardFile =
-        migration::clipboard(source, editor.plugin_registry(), &scene_schemas)?
-            .deserialize()
-            .map_err(invalid_clipboard)?;
-    let [numerator, denominator] = file.frame_rate;
-    let source_rate = FrameRate::new(numerator, denominator)
-        .ok_or_else(|| ProjectError::InvalidData("Invalid clipboard frame rate".into()))?;
-    let mut loader = ItemLoader::default();
-    loader.schemas = scene_schemas;
+        .collect();
     let items = loader.load(
         file.items,
         Path::new(""),
@@ -88,7 +89,7 @@ pub fn decode_timeline_clipboard(
     .map_err(ProjectError::Settings)
 }
 
-pub(super) fn invalid_clipboard(source: serde_json::Error) -> ProjectError {
+fn invalid_clipboard(source: serde_json::Error) -> ProjectError {
     ProjectError::InvalidFormat {
         message: format!("Invalid clipboard data format: {source}"),
         source,
@@ -99,6 +100,7 @@ pub(super) fn invalid_clipboard(source: serde_json::Error) -> ProjectError {
 #[serde(deny_unknown_fields)]
 struct TimelineClipboardFile {
     format: String,
+    format_version: u32,
     frame_rate: [u32; 2],
     items: Vec<ProjectItem>,
 }

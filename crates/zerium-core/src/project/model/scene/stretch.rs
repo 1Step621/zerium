@@ -38,6 +38,7 @@ impl SceneStretchPlan {
         if item.contains(self.point) {
             item.extend_duration(self.extra);
             return Some(AnimationExtension {
+                extra: self.extra,
                 at: (self.point - item.start()).max(Frame::ZERO),
                 span: (item.duration() - Frame::ONE).max(Frame::ONE),
             });
@@ -52,6 +53,7 @@ impl SceneStretchPlan {
 /// A placement can extend a non-repeating track at the scene's stretch point.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AnimationExtension {
+    pub(crate) extra: Frame,
     at: Frame,
     span: Frame,
 }

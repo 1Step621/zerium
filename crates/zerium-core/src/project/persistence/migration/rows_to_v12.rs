@@ -19,7 +19,7 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) enum RowPolicy {
+enum RowPolicy {
     RepairGaps,
     Complete,
 }
@@ -70,7 +70,7 @@ pub(super) fn argument_schema(source: &mut Value) -> Result<PropertySchema, Proj
     PropertySchema::deserialize(&source["schema"]).map_err(invalid_format)
 }
 
-pub(super) fn items(
+fn items(
     items: Option<&mut Value>,
     plugins: &PluginRegistry,
     arguments: &HashMap<SceneId, Vec<PropertySchema>>,

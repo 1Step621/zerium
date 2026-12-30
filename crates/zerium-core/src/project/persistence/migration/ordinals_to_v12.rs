@@ -14,7 +14,7 @@ use crate::{
         persistence::{
             DocumentKind, ProjectError,
             migration::{
-                Migration, element_defaults, invalid_format,
+                Migration, element_defaults, frame_rate, invalid_format,
                 rows_to_v12::{LegacyCoord, argument_schema},
             },
             properties::{StoredOwner, StoredProperties, property_error},
@@ -107,6 +107,7 @@ impl LegacyDocument<'_> {
             .get_mut("kind")
             .ok_or_else(|| invalid("Missing item kind"))?;
         let legacy;
+        let mut missing_span = None;
         let (schema, scene_schemas) = match kind["type"].as_str() {
             Some("plugin")
                 if super::v14_to_v15::spline_item(
@@ -126,7 +127,16 @@ impl LegacyDocument<'_> {
                     .ok_or_else(|| invalid("Item plugin not found"))?;
                 if schema.playback().is_some() {
                     let property = source_duration_property(plugin_id, item_id)?;
-                    migrate_playback(item, &schema, property, self.playback_rate)?;
+                    if item.get("duration").is_none_or(Value::is_null) {
+                        let frames = duration(item, &schema, property, self.playback_rate)?;
+                        item.insert("duration".into(), Value::from(frames.get() as u64));
+                    } else if item
+                        .get("properties")
+                        .and_then(|props| props.get(property))
+                        .is_none()
+                    {
+                        missing_span = Some(property);
+                    }
                 }
                 (Some(schema), None)
             }
@@ -151,6 +161,11 @@ impl LegacyDocument<'_> {
             item: migrate_owner(item, id, None, schemas, bindings)?,
             ..StoredProperties::default()
         };
+        // migrate_owner fills omitted properties with current defaults. Keep
+        // interval-only items distinguishable from authored five-second clips.
+        if let Some(property) = missing_span {
+            properties.item.remove(property);
+        }
         for effect in entries(item.get_mut("effects"), "effects")? {
             let effect_id = effect_uuid(self.project_id, ordinal(effect.get("id"))?)?;
             let plugin = string(effect, "plugin_id")?;
@@ -492,38 +507,6 @@ fn migrate_track(animation: &mut Value) -> Result<(), ProjectError> {
         stop.insert("interpolation".into(), interpolation);
     }
     Ok(())
-}
-
-fn migrate_playback(
-    item: &mut Map<String, Value>,
-    schema: &ItemSchema,
-    source_duration_property: &str,
-    rate: FrameRate,
-) -> Result<(), ProjectError> {
-    if item.get("duration").is_none_or(Value::is_null) {
-        let duration = duration(item, schema, source_duration_property, rate)?;
-        item.insert("duration".into(), Value::from(duration.get() as u64));
-    }
-    if let (None, Some(properties)) = (
-        schema.property(source_duration_property),
-        item.get_mut("properties").and_then(Value::as_object_mut),
-    ) {
-        properties.remove(source_duration_property);
-    }
-    Ok(())
-}
-
-pub(super) fn frame_rate(file: &Map<String, Value>) -> Result<FrameRate, ProjectError> {
-    let rate: [u32; 2] = serde_json::from_value(
-        file.get("frame_rate")
-            .cloned()
-            .ok_or_else(|| invalid("Missing frame rate"))?,
-    )
-    .map_err(|source| ProjectError::InvalidFormat {
-        message: "Invalid frame rate".into(),
-        source,
-    })?;
-    FrameRate::new(rate[0], rate[1]).ok_or_else(|| invalid("Invalid frame rate"))
 }
 
 /// The old bundled playback items shared this property ID and a five-second default.

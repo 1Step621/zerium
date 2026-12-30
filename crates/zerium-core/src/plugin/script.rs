@@ -131,6 +131,7 @@ pub(super) fn point(x: f64, y: f64) -> Dynamic {
 
 pub fn to_dynamic(value: &ScalarValue) -> Dynamic {
     match value {
+        ScalarValue::F64(x) => Dynamic::from_float(*x),
         ScalarValue::F32(x) => Dynamic::from_float(f64::from(*x)),
         ScalarValue::I32(x) => Dynamic::from_int(i64::from(*x)),
         ScalarValue::U32(x) | ScalarValue::Enum(x) => Dynamic::from_int(i64::from(*x)),
@@ -169,6 +170,7 @@ pub(crate) fn from_dynamic(
         expected: ty.clone(),
     };
     let result = match ty {
+        ScalarPropertyType::F64 => ScalarValue::F64(number(&value)?),
         ScalarPropertyType::F32 => {
             let x = number(&value)? as f32;
             if !x.is_finite() {

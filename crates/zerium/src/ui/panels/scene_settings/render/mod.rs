@@ -22,7 +22,7 @@ use crate::{
 
 fn scalar_type_label(value: &ScalarPropertyType) -> String {
     match value {
-        ScalarPropertyType::F32 => t!("args.number"),
+        ScalarPropertyType::F64 | ScalarPropertyType::F32 => t!("args.number"),
         ScalarPropertyType::I32 => t!("args.integer"),
         ScalarPropertyType::U32 => t!("args.unsigned_integer"),
         ScalarPropertyType::Bool => t!("args.boolean"),
@@ -226,7 +226,10 @@ impl SceneSettings {
                 },
             )
             .into_any_element(),
-            ScalarValue::F32(_) | ScalarValue::I32(_) | ScalarValue::U32(_) => {
+            ScalarValue::F64(_)
+            | ScalarValue::F32(_)
+            | ScalarValue::I32(_)
+            | ScalarValue::U32(_) => {
                 details = details.child(self.numeric_scene_argument_settings(argument_id, render));
                 let applied_text = match (render.is_main_scene, render.evaluation.get(argument_id))
                 {

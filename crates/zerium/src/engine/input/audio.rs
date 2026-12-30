@@ -38,6 +38,14 @@ pub(crate) struct AudioDecodeSession {
     finished: bool,
 }
 
+// SoundTouch limits both rate and tempo to 0.1–10 per element.
+// Keep the residual in f64 until we assign the final factor to GStreamer.
+fn take_factor(remaining: &mut f64) -> f32 {
+    let factor = remaining.clamp(0.1, 10.);
+    *remaining /= factor;
+    factor as f32
+}
+
 impl AudioDecodeSession {
     pub(crate) fn open(asset: &MediaAsset, format: AudioFormat) -> Result<Self, MediaError> {
         if MediaReader::resolve(&asset.reader_id)? != MediaReader::Audio {
@@ -104,12 +112,13 @@ impl AudioDecodeSession {
             .field("channels", i32::from(format.channels))
             .build();
         let mut chain = vec![convert, resample];
-        if self.speed != 1. || self.pitch != 1. {
-            // SoundTouch handles both tempo-only and speed/pitch changes.
+        let mut rate = self.pitch;
+        let mut tempo = self.speed / self.pitch;
+        while rate as f32 != 1. || tempo as f32 != 1. {
             chain.push(
                 gst::ElementFactory::make("pitch")
-                    .property("tempo", (self.speed / self.pitch) as f32)
-                    .property("rate", self.pitch as f32)
+                    .property("tempo", take_factor(&mut tempo))
+                    .property("rate", take_factor(&mut rate))
                     .build()
                     .map_err(|error| MediaError::External(error.to_string()))?,
             );
@@ -152,9 +161,13 @@ impl AudioDecodeSession {
             .pipeline
             .set_state(gst::State::Paused)
             .map_err(|error| MediaError::External(error.to_string()))?;
-        pipeline
-            .pull(true, None)?
-            .ok_or_else(|| MediaError::External("Audio contains no samples".into()))?;
+        if pipeline.pull(true, None)?.is_none() {
+            if self.speed <= 1. {
+                return Err(MediaError::External("Audio contains no samples".into()));
+            }
+            // A short source can end before SoundTouch emits its first sample.
+            self.finished = true;
+        }
         self.pipeline = Some(pipeline);
         Ok(())
     }
@@ -243,11 +256,8 @@ impl AudioDecodeSession {
 
     /// Configure output speed and pitch independently. Seeking uses source time.
     pub(crate) fn set_playback_rate(&mut self, speed: f64, pitch: f64) -> Result<(), MediaError> {
-        if !speed.is_finite()
-            || !pitch.is_finite()
-            || !(0.1..=10.).contains(&pitch)
-            || !(0.1..=10.).contains(&(speed / pitch))
-        {
+        let tempo = speed / pitch;
+        if !pitch.is_finite() || pitch <= 0. || !tempo.is_finite() || tempo <= 0. {
             return Err(MediaError::InvalidInput(
                 "Invalid audio playback rate".into(),
             ));
@@ -278,6 +288,9 @@ impl AudioDecodeSession {
             return Ok(Vec::new());
         }
         self.configure()?;
+        if self.finished && self.next_source_time.is_none() {
+            return Ok(Vec::new());
+        }
         let format = self.format;
         // Ignore rounding noise, but a one-sample repeat or skip is a real seek.
         let tolerance = Time::from_frame(Frame::ONE, format.frame_rate()) * (self.speed * 0.5);

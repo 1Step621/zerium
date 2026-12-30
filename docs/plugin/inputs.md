@@ -135,6 +135,7 @@ Items optionally declare one top-level `playback` block:
   "playback": {
     "source": { "type": "media", "id": "source" },
     "source_start": "source_start",
+    "source_duration": "span",
     "playback_speed": "rate",
     "end_behavior": "end_behavior"
   }
@@ -152,23 +153,46 @@ The remaining fields reference ordinary properties defined by the item:
 | Reference | Property type | Meaning |
 | --- | --- | --- |
 | `source_start` | `f32` | Nonnegative source start, seconds |
-| `playback_speed` | `f32` | Multiplier, 0.25–4 |
+| `source_duration` | `f64` | Positive number of source seconds before applying speed |
+| `playback_speed` | `f32` | Multiplier, 0–1000 (item schemas may narrow this range) |
 | `end_behavior` | Enum `[0, 1, 2]` | Stop, loop, hold |
 
-The source-start and playback-speed references must be distinct. All properties in this table
-must disable animation and set `scene_bindable: false`.
+Use distinct properties for each reference. Disable animation and set
+`scene_bindable` to `false` on all of them. For example, the `span` property above
+can be declared as follows.
+
+```json
+{
+  "id": "span",
+  "label": { "en-US": "Source duration", "ja-JP": "使用時間" },
+  "type": "f64",
+  "default": 5,
+  "scene_bindable": false,
+  "constraints": { "min": 0 },
+  "ui": { "unit": "s", "step": 0.01 }
+}
+```
 
 Every item stores its start and positive duration in integer timeline frames.
 Playback maps the local clip time to `source_start + local_seconds * playback_speed`.
+At zero speed, video stays at the source start and audio is silent.
+The built-in video, audio and image sequence items support speeds from 0× to 1000×.
+Audio processing
+chains SoundTouch stages when the rate or tempo exceeds a single stage's
+0.1–10 range. Extreme speeds can reduce audio quality and preview performance.
 The mapped interval may exceed the stream. At EOF, stop produces transparent
 video/silent audio; loop wraps; hold retains the last video frame and produces
 silent audio. EOF behavior does not change clip length.
 
-Changing source start, playback speed, source FPS, or a file reference preserves
-clip duration and animation timing. Trimming changes the clip interval and, when
-moving the left edge, the source start. Stretching changes the clip duration and
-playback speed together to preserve the sampled source range. Import initializes
-the duration once from the source's duration and the initial playback speed.
+Import initializes the referenced duration property from the primary source.
+At positive speed, editing either duration or speed sets clip length to
+`source_duration / playback_speed`, rounded up to whole frames. The left edge
+stays fixed and animations resize with the clip. At zero speed the clip keeps its current length. Restoring a positive
+speed uses the saved span. A change that would overlap a neighbor is rejected.
+
+Trimming a playing clip changes the span. Moving the left edge also adjusts
+the source start. Stretching preserves the span and updates the speed.
+Changing source start, source FPS or a file reference preserves clip length.
 
 Time controls are ordinary declared properties, using the same Inspector and
 Undo paths as other properties.

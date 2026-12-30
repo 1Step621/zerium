@@ -85,6 +85,7 @@ impl From<EnumPropertyType> for Vec<EnumVariant> {
 #[serde(rename_all = "snake_case")]
 pub enum ScalarPropertyType {
     File,
+    F64,
     F32,
     I32,
     U32,
@@ -99,7 +100,7 @@ impl ScalarPropertyType {
     pub(crate) const fn supports_animation(&self) -> bool {
         matches!(
             self,
-            Self::F32 | Self::I32 | Self::U32 | Self::Color | Self::Path
+            Self::F64 | Self::F32 | Self::I32 | Self::U32 | Self::Color | Self::Path
         )
     }
 
@@ -108,6 +109,7 @@ impl ScalarPropertyType {
             (Self::File, ScalarValue::File(path)) => path
                 .as_ref()
                 .is_none_or(|path| !path.as_os_str().is_empty()),
+            (Self::F64, ScalarValue::F64(value)) => value.is_finite(),
             (Self::F32, ScalarValue::F32(value)) => value.is_finite(),
             (Self::I32, ScalarValue::I32(_))
             | (Self::U32, ScalarValue::U32(_))
@@ -129,6 +131,7 @@ impl ScalarPropertyType {
             return None;
         }
         match self {
+            Self::F64 => Some(ScalarValue::F64(value)),
             Self::F32 => Some(ScalarValue::F32(value as f32)),
             Self::I32 => Some(ScalarValue::I32(value.round() as i32)),
             Self::U32 => Some(ScalarValue::U32(value.round() as u32)),
@@ -138,6 +141,7 @@ impl ScalarPropertyType {
 
     pub(super) fn native_bounds(&self) -> Option<(f64, f64)> {
         match self {
+            Self::F64 => Some((f64::MIN, f64::MAX)),
             Self::F32 => Some((f64::from(f32::MIN), f64::from(f32::MAX))),
             Self::I32 => Some((f64::from(i32::MIN), f64::from(i32::MAX))),
             Self::U32 => Some((0., f64::from(u32::MAX))),

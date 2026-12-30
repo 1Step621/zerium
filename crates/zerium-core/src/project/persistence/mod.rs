@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::plugin::PluginRegistry;
 
-const FORMAT_VERSION: u32 = 15;
+const FORMAT_VERSION: u32 = 16;
 
 pub enum LoadedDocument {
     Project(LoadedProject),

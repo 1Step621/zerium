@@ -17,8 +17,8 @@ impl Default for TimeMapping {
 }
 
 impl TimeMapping {
-    pub const MIN_SPEED: f64 = 0.25;
-    pub const MAX_SPEED: f64 = 4.;
+    pub const MIN_SPEED: f64 = 0.;
+    pub const MAX_SPEED: f64 = 1000.;
 
     pub fn new(source_offset: Time, speed: f32) -> Result<Self, MediaPlaybackError> {
         if !speed.is_finite() || !(Self::MIN_SPEED..=Self::MAX_SPEED).contains(&f64::from(speed)) {

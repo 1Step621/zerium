@@ -30,6 +30,7 @@ struct Number<T> {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum ScalarKind {
+    F64(Number<f64>),
     F32(Number<f32>),
     I32(Number<i32>),
     U32(Number<u32>),
@@ -85,6 +86,7 @@ impl<T: Default> Default for Number<T> {
 impl ScalarSchema {
     pub(crate) fn for_argument(ty: ScalarPropertyType) -> Self {
         let kind = match ty {
+            ScalarPropertyType::F64 => ScalarKind::F64(Number::default()),
             ScalarPropertyType::F32 => ScalarKind::F32(Number::default()),
             ScalarPropertyType::I32 => ScalarKind::I32(Number::default()),
             ScalarPropertyType::U32 => ScalarKind::U32(Number::default()),
@@ -115,6 +117,7 @@ impl ScalarSchema {
 
     pub fn ty(&self) -> ScalarPropertyType {
         match &self.kind {
+            ScalarKind::F64(_) => ScalarPropertyType::F64,
             ScalarKind::F32(_) => ScalarPropertyType::F32,
             ScalarKind::I32(_) => ScalarPropertyType::I32,
             ScalarKind::U32(_) => ScalarPropertyType::U32,
@@ -129,6 +132,7 @@ impl ScalarSchema {
 
     pub fn default_value(&self) -> ScalarValue {
         match &self.kind {
+            ScalarKind::F64(n) => ScalarValue::F64(n.default),
             ScalarKind::F32(n) => ScalarValue::F32(n.default),
             ScalarKind::I32(n) => ScalarValue::I32(n.default),
             ScalarKind::U32(n) => ScalarValue::U32(n.default),
@@ -159,6 +163,7 @@ impl ScalarSchema {
 
     pub fn animatable(&self) -> bool {
         match &self.kind {
+            ScalarKind::F64(n) => n.animatable,
             ScalarKind::F32(n) => n.animatable,
             ScalarKind::I32(n) => n.animatable,
             ScalarKind::U32(n) => n.animatable,
@@ -175,6 +180,7 @@ impl ScalarSchema {
             max: None,
         };
         match &self.kind {
+            ScalarKind::F64(n) => &n.constraints,
             ScalarKind::F32(n) => &n.constraints,
             ScalarKind::I32(n) => &n.constraints,
             ScalarKind::U32(n) => &n.constraints,
@@ -186,6 +192,7 @@ impl ScalarSchema {
     pub(super) fn into_argument_input(mut self) -> (Self, PropertyConstraints) {
         self.scene_bindable = true;
         let limits = match &mut self.kind {
+            ScalarKind::F64(n) => std::mem::take(&mut n.constraints),
             ScalarKind::F32(n) => std::mem::take(&mut n.constraints),
             ScalarKind::I32(n) => std::mem::take(&mut n.constraints),
             ScalarKind::U32(n) => std::mem::take(&mut n.constraints),
@@ -200,6 +207,7 @@ impl ScalarSchema {
             return Ok(false);
         }
         match (&mut self.kind, value) {
+            (ScalarKind::F64(n), ScalarValue::F64(v)) => n.default = v,
             (ScalarKind::F32(n), ScalarValue::F32(v)) => n.default = v,
             (ScalarKind::I32(n), ScalarValue::I32(v)) => n.default = v,
             (ScalarKind::U32(n), ScalarValue::U32(v)) => n.default = v,

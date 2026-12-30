@@ -59,8 +59,9 @@ A shader without shader-visible properties has no `ZeriumProps` or `props`.
 Tuples use fields `v0`, `v1`, and so on. Arrays use `properties.<id>_len` and
 `get_<id>(properties, index)`, imported from the owner's module.
 
-Files, strings and paths have no shader fields. Input capabilities turn their content
-into textures. Mixed tuples preserve the other scalars' original `vN` indices.
+Double-precision (`f64`) values, files, strings and paths have no shader fields.
+Input capabilities turn file, string and path content into textures.
+Mixed tuples preserve the other scalars' original `vN` indices.
 Properties and arrays containing only CPU values are omitted.
 
 ### Context and coordinates

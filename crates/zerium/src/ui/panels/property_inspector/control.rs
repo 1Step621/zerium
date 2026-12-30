@@ -155,7 +155,10 @@ impl ControlResolution<'_> {
         let ui = scalar.ui();
         let input = match (scalar.ty(), value) {
             (
-                ScalarPropertyType::F32 | ScalarPropertyType::I32 | ScalarPropertyType::U32,
+                ScalarPropertyType::F64
+                | ScalarPropertyType::F32
+                | ScalarPropertyType::I32
+                | ScalarPropertyType::U32,
                 value,
             ) => ScalarInput::Number {
                 applied_value: self.applied_argument_value_text(&address, &value),

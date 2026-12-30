@@ -25,6 +25,7 @@ impl SceneArgumentNumericSettings {
         max: Option<ScalarValue>,
     ) -> Option<Self> {
         let ty = match &default {
+            ScalarValue::F64(_) => ScalarPropertyType::F64,
             ScalarValue::F32(_) => ScalarPropertyType::F32,
             ScalarValue::I32(_) => ScalarPropertyType::I32,
             ScalarValue::U32(_) => ScalarPropertyType::U32,

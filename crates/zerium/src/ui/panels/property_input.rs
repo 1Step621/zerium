@@ -110,6 +110,7 @@ pub(super) fn file_picker(
 
 pub(super) fn numeric_text(value: &ScalarValue) -> Option<String> {
     match value {
+        ScalarValue::F64(value) => Some(value.to_string()),
         ScalarValue::F32(value) => Some(value.to_string()),
         ScalarValue::I32(value) => Some(value.to_string()),
         ScalarValue::U32(value) => Some(value.to_string()),
@@ -122,6 +123,7 @@ impl TryFrom<&ScalarPropertyType> for NumericInput {
 
     fn try_from(scalar: &ScalarPropertyType) -> Result<Self, Self::Error> {
         match scalar {
+            ScalarPropertyType::F64 => Ok(Self::F64),
             ScalarPropertyType::F32 => Ok(Self::F32),
             ScalarPropertyType::I32 => Ok(Self::I32),
             ScalarPropertyType::U32 => Ok(Self::U32),
@@ -133,6 +135,7 @@ impl TryFrom<&ScalarPropertyType> for NumericInput {
 impl From<NumericInput> for ScalarPropertyType {
     fn from(number: NumericInput) -> Self {
         match number {
+            NumericInput::F64 => Self::F64,
             NumericInput::F32 => Self::F32,
             NumericInput::I32 => Self::I32,
             NumericInput::U32 => Self::U32,
@@ -146,15 +149,15 @@ pub(super) fn numeric_input_spec(scalar: &ScalarSchema) -> Option<NumericInputSp
     let number = NumericInput::try_from(scalar_type).ok()?;
     let (min, max) = scalar.constraints().bounds(scalar_type)?;
     let step = match number {
-        NumericInput::I32 | NumericInput::U32 => f64::from(ui.step()).max(1.),
-        NumericInput::F32 => f64::from(ui.step()),
+        NumericInput::I32 | NumericInput::U32 => ui.step().max(1.),
+        NumericInput::F64 | NumericInput::F32 => ui.step(),
     };
     Some(NumericInputSpec {
         suffix: ui.unit().to_owned(),
         min,
         max,
         step,
-        drag_step: ui.drag_step().map(f64::from),
+        drag_step: ui.drag_step(),
         number,
     })
 }

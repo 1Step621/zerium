@@ -10,7 +10,7 @@ use crate::{
 pub(super) fn migrate(migration: &mut Migration<'_>) -> Result<(), ProjectError> {
     let file = &mut migration.file;
     let plugins = migration.plugins;
-    let rate = super::ordinals_to_v12::frame_rate(file)?;
+    let rate = super::frame_rate(file)?;
     file.remove("media_cache");
     visit_items(file, |item| migrate_item(item, plugins, rate))
 }

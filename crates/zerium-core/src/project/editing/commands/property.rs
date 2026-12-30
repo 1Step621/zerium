@@ -10,7 +10,7 @@ use crate::{
         },
     },
     property::{PropertyError, PropertySchema, ScalarValue},
-    time::Frame,
+    time::{Frame, FrameRate},
 };
 
 impl TimelineEditor {
@@ -36,7 +36,7 @@ impl TimelineEditor {
     ) -> Result<bool, TimelineEditError> {
         let schema = self.editable_schema(address.property())?;
         let mut edit = self.prepare_item_edit(address.item_id())?;
-        edit.set_property_value(address, schema, value)?;
+        edit.set_property_value(address, schema, value, self.frame_rate())?;
         let key = HistoryKey::Property(address.property().clone());
         self.commit_item_edits(Some(key), [edit])
     }
@@ -131,12 +131,13 @@ impl ValueEditTarget {
         item: &mut TimelineItem,
         schema: &PropertySchema,
         value: ScalarValue,
-    ) -> Result<(), PropertyError> {
+        rate: FrameRate,
+    ) -> Result<(), TimelineEditError> {
         match self {
-            Self::Property(address) => item.set_property_value(address, schema, value),
-            Self::Animation(plan) => {
-                item.set_key_values(&plan.address, schema, plan.targets.clone(), value)
-            }
+            Self::Property(address) => item.set_property_value(address, schema, value, rate),
+            Self::Animation(plan) => item
+                .set_key_values(&plan.address, schema, plan.targets.clone(), value)
+                .map_err(Into::into),
         }
     }
 }
@@ -269,7 +270,7 @@ impl TimelineEditor {
                 let item = editor
                     .item_edit_for(&mut edits, id)
                     .ok_or(TimelineEditError::ItemNotFound(id))?;
-                target.apply_to(item, schema, value.clone())?;
+                target.apply_to(item, schema, value.clone(), editor.frame_rate())?;
             }
             editor.commit_item_edits(None, edits.into_values())
         })

@@ -2,8 +2,8 @@
 use serde_json::{Map, Value, json};
 
 use super::{
-    Migration,
-    ordinals_to_v12::{duration_for_span, frame_rate, source_duration_property},
+    Migration, frame_rate,
+    ordinals_to_v12::{duration_for_span, source_duration_property},
     v2_to_v5::{plugin_item_ids, retime_animations, visit_items},
 };
 use crate::{

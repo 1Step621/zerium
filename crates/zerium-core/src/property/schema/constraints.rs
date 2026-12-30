@@ -24,13 +24,15 @@ impl PropertyConstraints {
     }
 
     /// The limits in the property's numeric type, returned as f64.
-    /// Float limits round to f32 precision. Integer limits round inward.
+    /// F32 limits round to single precision. Integer limits round inward.
     pub fn bounds(&self, ty: &ScalarPropertyType) -> Option<(f64, f64)> {
         let (native_min, native_max) = ty.native_bounds()?;
         let min = self.min.unwrap_or(native_min);
         let max = self.max.unwrap_or(native_max);
 
-        if let ScalarPropertyType::F32 = ty {
+        if let ScalarPropertyType::F64 = ty {
+            (min.is_finite() && max.is_finite() && min <= max).then_some((min, max))
+        } else if let ScalarPropertyType::F32 = ty {
             if !(native_min <= min && min <= max && max <= native_max) {
                 return None;
             }
@@ -55,6 +57,7 @@ impl PropertyConstraints {
             return Some(value.clone());
         }
         let ty = match value {
+            ScalarValue::F64(number) if number.is_finite() => ScalarPropertyType::F64,
             ScalarValue::F32(number) if number.is_finite() => ScalarPropertyType::F32,
             ScalarValue::I32(_) => ScalarPropertyType::I32,
             ScalarValue::U32(_) => ScalarPropertyType::U32,

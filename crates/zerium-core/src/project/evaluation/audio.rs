@@ -125,7 +125,17 @@ impl AudioPlan {
             let address = ScalarAddress::single(source.id(), None, id);
             bindings.resolve_scalar(source, &address, property, None, None, &mut Vec::new())
         };
-        let playback = source.playback(snapshot.frame_rate());
+        let rate = snapshot.frame_rate();
+        let playback = source.playback(rate);
+        let span = source
+            .source_duration()
+            .map(|span| match placement.extension {
+                Some(extension) => {
+                    span + Time::from_frame(extension.extra, rate) * playback.speed()
+                }
+                None => span,
+            });
+        let playback = playback.limit_to_source_span(span);
         let mut inputs = Vec::new();
         for input in schema.audio() {
             let Some(asset) = input.media_source().asset(&snapshot.media_cache, value) else {
